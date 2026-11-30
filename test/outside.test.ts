@@ -1,13 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkOutside, compileOutside } from "../src/outside";
 
 const root = mkdtempSync(join(tmpdir(), "pi-permit-outside-"));
 const inside = join(root, "project");
-// Under $HOME but outside both the workspace and the default allow list.
-const other = join(homedir(), "pi-permit-not-allowed");
+// Outside the workspace, the home directory and the default allow list.
+const other = "/pi-permit-not-allowed";
 writeFileSync(join(root, "outside.txt"), "x");
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -44,8 +44,8 @@ describe("checkOutside", () => {
   });
 
   test("user allowPaths extend the list", () => {
-    const custom = compileOutside({ mode: "ask", allowPaths: [join(homedir(), "pi-permit-vendor/**")] });
-    expect(checkOutside(custom, join(homedir(), "pi-permit-vendor", "lib.js"), inside, "write")).toBeUndefined();
+    const custom = compileOutside({ mode: "ask", allowPaths: ["/pi-permit-vendor/**"] });
+    expect(checkOutside(custom, "/pi-permit-vendor/lib.js", inside, "write")).toBeUndefined();
     expect(checkOutside(custom, other, inside, "write")?.mode).toBe("ask");
   });
 });

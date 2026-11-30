@@ -30,7 +30,7 @@ describe("schema", () => {
       defaultRules: ["deny", "basic", "-strict", "./rules/mine.json"],
       sets: { mine: "./rules/mine.json", inline: { description: "x", ask: [{ id: "a", program: "a" }], paths: [{ id: "p", patterns: [".env"] }] } },
       commands: { ask: [{ id: "git-push", program: "git", args: ["push"], reason: "x", terminate: false }] },
-      paths: [{ id: "env", patterns: [".env"], except: [".env.example"], protection: "read-only", ops: ["write"] }],
+      paths: [{ id: "env", patterns: [".env"], except: [".env.example"], protection: "read-only", action: "ask", ops: ["write"] }],
       outsideCwd: { mode: "ask", allowPaths: ["~/work/**"] },
     };
     expect([validate(doc), validate.errors]).toEqual([true, null]);
@@ -51,6 +51,7 @@ describe("schema", () => {
     const validate = ajv.compile(schema);
     expect(validate({ commands: { ask: [{ id: "x", progam: "git" }] } })).toBe(false);
     expect(validate({ paths: [{ id: "x", patterns: [".env"], protection: "deny" }] })).toBe(false);
+    expect(validate({ paths: [{ id: "x", patterns: [".env"], action: "deny" }] })).toBe(false);
     expect(validate({ outsideCwd: { mode: "maybe" } })).toBe(false);
     expect(validate({ unknownKey: true })).toBe(false);
   });

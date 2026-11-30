@@ -14,6 +14,7 @@ describe("decide", () => {
     expect(action("git reflog expire --all")).toBe("deny");
     expect(action("git gc --prune=now")).toBe("deny");
     expect(action("echo $(git gc --prune=now)")).toBe("deny");
+    expect(action("bash -c 'git filter-repo --path x'")).toBe("deny");
   });
 
   test("asks before git writes", () => {
@@ -24,6 +25,8 @@ describe("decide", () => {
       "git push origin main",
       "git push --force",
       "git -C /repo reset --hard",
+      "sh -lc 'git push origin main'",
+      "bash -o pipefail -c 'git push origin main'",
       "git restore .",
       "git checkout -- src/a.ts",
       "git clean -fdx",
@@ -115,6 +118,13 @@ describe("decide", () => {
     ]) {
       expect([command, action(command)]).toEqual([command, "allow"]);
     }
+  });
+
+  test("grant keys ignore combined short-flag order", () => {
+    const first = decide("rm -fr dist", config.commands);
+    const second = decide("rm -rf dist", config.commands);
+    expect(first.grants).toEqual(second.grants);
+    expect(first.grants[0]).toBe("rule:rm-recursive:-f,-r");
   });
 
   test("reports reasons and terminate for deny rules", () => {

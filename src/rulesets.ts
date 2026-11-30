@@ -96,18 +96,18 @@ function push(
 }
 
 /**
- * Expands `defaultRules` entries into ordered contributions.
- * `name` adds a set, `-name` removes one, `+name` is the same as `name`,
- * and `*.json` loads a rule file that uses the `commands` shape.
+ * Expands `defaultRules` entries into ordered contributions, appended to `collected`.
+ * `name` adds a set, `-name` removes one already collected, `+name` is the same as
+ * `name`, and `*.json` loads a rule file that uses the `commands` shape.
  */
 export function collectContributions(
+  collected: CollectedRules,
   entries: string[],
   manifest: RuleFile,
   manifestPath: string,
   warnings: string[],
-): CollectedRules {
+): void {
   const baseDir = dirname(manifestPath);
-  const collected: CollectedRules = { commands: [], paths: [] };
   const drop = (set: string) => {
     collected.commands = collected.commands.filter((item) => item.set !== set);
     collected.paths = collected.paths.filter((item) => item.set !== set);
@@ -131,13 +131,13 @@ export function collectContributions(
       continue;
     }
 
+    if (remove) {
+      drop(name);
+      continue;
+    }
     const ref = manifest.sets?.[name];
     if (!ref) {
       warnings.push(`unknown rule set: ${name}`);
-      continue;
-    }
-    if (remove) {
-      drop(name);
       continue;
     }
     drop(name);
@@ -146,10 +146,8 @@ export function collectContributions(
       if (loaded) push(collected, name, loaded, loaded.path);
       continue;
     }
-    push(collected, name, ref, manifestPath);
+    push(collected, name, { commands: ref, paths: ref.paths }, manifestPath);
   }
-
-  return collected;
 }
 
 function addSource(sources: string[], source: string | undefined): void {

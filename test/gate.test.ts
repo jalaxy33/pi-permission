@@ -1,16 +1,17 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { loadConfig } from "../src/config";
 import { evaluate } from "../src/gate";
+import { compilePathRules } from "../src/paths";
 
 const dir = mkdtempSync(join(tmpdir(), "pi-permit-gate-"));
 writeFileSync(join(dir, ".env"), "SECRET=1\n");
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const config = loadConfig(dir, false);
-const outside = join(homedir(), "pi-permit-gate-outside.txt");
+const outside = "/pi-permit-gate-outside.txt";
 const outsideDir = dirname(outside);
 
 const run = (toolName: string, input: Record<string, unknown>, grants: string[] = []) =>
@@ -78,11 +79,80 @@ describe("path rules", () => {
   });
 });
 
+describe("ask path rules", () => {
+  const askConfig = (rules: Parameters<typeof compilePathRules>[0]) => ({
+    ...config,
+    paths: compilePathRules(rules).rules,
+  });
+
+  test("prompts with a path grant key", () => {
+    const ask = askConfig([{ id: "env-ask", patterns: [".env"], action: "ask" }]);
+    expect(evaluate(ask, "read", { path: join(dir, ".env") }, dir)).toEqual({
+      kind: "prompt",
+      title: "Protected path",
+      reason: `pi-permit: env-ask protects ${join(dir, ".env")}`,
+      label: `read ${join(dir, ".env")}`,
+      grantKeys: ["path:env-ask:read"],
+    });
+  });
+
+  test("prompts for bash operands", () => {
+    const ask = askConfig([{ id: "env-ask", patterns: [".env"], action: "ask" }]);
+    expect(evaluate(ask, "bash", { command: "cat .env" }, dir)).toMatchObject({
+      kind: "prompt",
+      grantKeys: ["path:env-ask:read"],
+    });
+  });
+
+  test("a grant covers the rule and operation only", () => {
+    const ask = askConfig([{ id: "env-ask", patterns: [".env"], action: "ask" }]);
+    expect(evaluate(ask, "read", { path: join(dir, ".env") }, dir, () => true)).toEqual({
+      kind: "allow",
+    });
+    expect(
+      evaluate(ask, "bash", { command: "echo x >> .env" }, dir, (key) => key === "path:env-ask:read"),
+    ).toMatchObject({ kind: "prompt", grantKeys: ["path:env-ask:write"] });
+  });
+
+  test("a read grant does not mask a write in the same command", () => {
+    const ask = askConfig([{ id: "env-ask", patterns: [".env"], action: "ask" }]);
+    expect(
+      evaluate(
+        ask,
+        "bash",
+        { command: "cat .env && echo x >> .env" },
+        dir,
+        (key) => key === "path:env-ask:read",
+      ),
+    ).toMatchObject({ kind: "prompt", grantKeys: ["path:env-ask:write"] });
+  });
+
+  test("a grant on one rule leaves another ask rule asking", () => {
+    const ask = askConfig([
+      { id: "first", patterns: [".env"], action: "ask" },
+      { id: "second", patterns: [".env"], action: "ask" },
+    ]);
+    expect(
+      evaluate(ask, "read", { path: join(dir, ".env") }, dir, (key) => key === "path:first:read"),
+    ).toMatchObject({ kind: "prompt", grantKeys: ["path:second:read"] });
+  });
+
+  test("a block rule wins over an ask rule regardless of order", () => {
+    const mixed = askConfig([
+      { id: "env-ask", patterns: [".env"], action: "ask", ops: ["read"] },
+      { id: "env-block", patterns: [".env"], ops: ["write", "delete"] },
+    ]);
+    expect(evaluate(mixed, "read", { path: join(dir, ".env") }, dir).kind).toBe("prompt");
+    expect(evaluate(mixed, "write", { path: join(dir, ".env") }, dir).kind).toBe("block");
+  });
+});
+
 describe("outside workspace", () => {
   test("prompts with a grant key", () => {
     const decision = run("write", { path: outside });
     expect(decision).toEqual({
       kind: "prompt",
+      title: "Outside workspace",
       reason: `outside workspace: ${outside}`,
       label: `write ${outside}`,
       grantKeys: [`outside:${outsideDir}`],

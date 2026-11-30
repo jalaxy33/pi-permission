@@ -1,5 +1,6 @@
 import { parseArgs, type Args } from "./argv";
 import { matchRule } from "./match";
+import { MAX_NESTING, scriptAfterC } from "./ops";
 import { tokenize } from "./tokenize";
 import type { Action, CompiledRule, GateRules, Verdict } from "./types";
 
@@ -11,7 +12,12 @@ function allowed(): Verdict {
 
 /** A session grant covers one rule with the same flags, not every command it matches. */
 function grantKey(rule: CompiledRule, args: Args): string {
-  return `rule:${rule.id}:${[...args.flags].sort().join(",")}`;
+  return `rule:${rule.id}:${[...args.flags].filter(canonicalFlag).sort().join(",")}`;
+}
+
+/** `-rf` and `-fr` are the same flags; keep only the letters for grant keys. */
+function canonicalFlag(flag: string): boolean {
+  return !/^-[A-Za-z0-9]{2,}$/.test(flag);
 }
 
 function decideOne(argv: string[], rules: GateRules): Verdict {
@@ -43,20 +49,26 @@ function decideOne(argv: string[], rules: GateRules): Verdict {
   return allowed();
 }
 
-/** Strictest verdict across every simple command in the string. */
-export function decide(command: string, rules: GateRules): Verdict {
+function mergeInto(target: Verdict, source: Verdict): void {
+  for (const reason of source.reasons) {
+    if (!target.reasons.includes(reason)) target.reasons.push(reason);
+  }
+  for (const grant of source.grants) {
+    if (!target.grants.includes(grant)) target.grants.push(grant);
+  }
+  if (RANK[source.action] > RANK[target.action]) target.action = source.action;
+  if (source.terminate) target.terminate = true;
+}
+
+/** Strictest verdict across every simple command, including `sh -c` scripts. */
+export function decide(command: string, rules: GateRules, depth = 0): Verdict {
   const merged: Verdict = { action: "allow", reasons: [], grants: [], terminate: false };
 
   for (const simple of tokenize(command)) {
-    const verdict = decideOne(simple.argv, rules);
-    for (const reason of verdict.reasons) {
-      if (!merged.reasons.includes(reason)) merged.reasons.push(reason);
-    }
-    for (const grant of verdict.grants) {
-      if (!merged.grants.includes(grant)) merged.grants.push(grant);
-    }
-    if (RANK[verdict.action] > RANK[merged.action]) merged.action = verdict.action;
-    if (verdict.terminate) merged.terminate = true;
+    mergeInto(merged, decideOne(simple.argv, rules));
+
+    const script = scriptAfterC(simple.argv);
+    if (script && depth < MAX_NESTING) mergeInto(merged, decide(script, rules, depth + 1));
   }
 
   return merged;

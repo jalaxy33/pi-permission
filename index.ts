@@ -19,7 +19,7 @@ export default async function permit(pi: ExtensionAPI) {
 
   const confirm = (
     ctx: { hasUI: boolean; mode: string; ui: any; abort: () => void },
-    request: { command: string; reason: string; grantKeys: string[] },
+    request: { command: string; title: string; reason: string; grantKeys: string[] },
   ) =>
     ask({
       ...request,
@@ -50,6 +50,7 @@ export default async function permit(pi: ExtensionAPI) {
 
     const outcome = await confirm(ctx, {
       command: decision.label,
+      title: decision.title,
       reason: decision.reason,
       grantKeys: decision.grantKeys,
     });

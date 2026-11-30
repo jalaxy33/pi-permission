@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import permit from "../index";
 
@@ -199,7 +199,7 @@ describe("path rules", () => {
 });
 
 describe("outside workspace gate", () => {
-  const outside = join(homedir(), "pi-permit-outside-file.txt");
+  const outside = "/pi-permit-outside-file.txt";
 
   test("asks before writing outside the workspace", async () => {
     const env = setup({ hasUI: true, keys: ["n"] });
@@ -220,7 +220,7 @@ describe("outside workspace gate", () => {
     const env = setup({ hasUI: true, keys: ["a"] });
     await permit(env.stub);
     expect(await env.callTool("write", { path: outside })).toBeUndefined();
-    expect(await env.callTool("write", { path: join(homedir(), "other.txt") })).toBeUndefined();
+    expect(await env.callTool("write", { path: "/pi-permit-other.txt" })).toBeUndefined();
     expect(env.asked.length).toBe(1);
   });
 

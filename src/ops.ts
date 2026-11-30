@@ -64,7 +64,7 @@ const COPY = new Set(["cp", "mv", "rsync", "scp", "dd"]);
 const EXTENSION = /\.[A-Za-z0-9_]+$/;
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
 const MAX_GLOB_MATCHES = 50;
-const MAX_NESTING = 3;
+export const MAX_NESTING = 3;
 
 /** Conservative heuristic: anything that looks like a filesystem path. */
 export function looksLikePath(value: string, cwd: string): boolean {
@@ -196,10 +196,17 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
   return targets;
 }
 
-/** Script text of `sh -c "..."`, so nested commands are checked too. */
-function nestedScript(args: Args): string | undefined {
-  if (!SHELLS.has(args.program) || !args.flags.has("-c")) return undefined;
-  return args.positional[0];
+/**
+ * Script text of `sh -c "..."`, so nested commands are checked too.
+ * Reads the token after `-c`, not the first positional: `bash -o pipefail -c '...'`.
+ */
+export function scriptAfterC(argv: string[]): string | undefined {
+  const args = parseArgs(argv);
+  if (!args || !SHELLS.has(args.program)) return undefined;
+  const index = argv.findIndex(
+    (token, position) => position > 0 && /^-[A-Za-z0-9]*c[A-Za-z0-9]*$/.test(token),
+  );
+  return index > 0 ? argv[index + 1] : undefined;
 }
 
 /** All path targets of a command string, including `cd` tracking and `sh -c`. */
@@ -211,7 +218,7 @@ export function collectTargets(command: string, cwd: string, depth = 0): PathTar
     const args = parseArgs(simple.argv);
     if (!args) continue;
     targets.push(...targetsOf(args, simple, current));
-    const script = nestedScript(args);
+    const script = scriptAfterC(simple.argv);
     if (script && depth < MAX_NESTING) targets.push(...collectTargets(script, current, depth + 1));
     current = cwdAfterArgs(args, current);
   }

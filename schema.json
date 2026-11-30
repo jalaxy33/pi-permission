@@ -169,9 +169,17 @@
           }
         },
         "protection": {
+          "description": "`read-only` narrows a block rule to writes and deletes.",
           "enum": [
             "block",
             "read-only"
+          ]
+        },
+        "action": {
+          "description": "What a match does. Default block. A block rule on the same path wins over ask.",
+          "enum": [
+            "block",
+            "ask"
           ]
         },
         "ops": {

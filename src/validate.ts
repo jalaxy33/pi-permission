@@ -10,7 +10,7 @@ export const FIELDS = {
   outside: ["mode", "allowPaths"],
   commands: SECTIONS,
   rule: ["id", "program", "args", "anyFlag", "allFlags", "unlessFlag", "argvRegex", "reason", "terminate"],
-  pathRule: ["id", "patterns", "except", "protection", "ops", "onlyIfExists", "message"],
+  pathRule: ["id", "patterns", "except", "protection", "action", "ops", "onlyIfExists", "message"],
   set: ["description", "deny", "ask", "allow", "paths"],
 } as const;
 

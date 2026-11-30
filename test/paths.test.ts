@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkPath, compilePathRules, globToRegExp } from "../src/paths";
+import { checkPath, compilePathRules, globToRegExp, matchPath } from "../src/paths";
 import type { PathRule } from "../src/types";
 
 const root = mkdtempSync(join(tmpdir(), "pi-permit-paths-"));
@@ -56,6 +56,12 @@ describe("checkPath", () => {
     expect(checkPath(rules, "sneaky", root, "read")?.rule).toBe("abs");
   });
 
+  test("resolves symlinked ancestors for files that do not exist yet", () => {
+    symlinkSync(project, join(root, "link-to-project"));
+    const rules = compile([{ id: "abs", patterns: [join(project, "**")] }]);
+    expect(checkPath(rules, join(root, "link-to-project", "new.txt"), root, "read")?.rule).toBe("abs");
+  });
+
   test("read-only rules only block writes", () => {
     const rules = compile([{ id: "ro", patterns: [".env"], protection: "read-only" }]);
     expect(checkPath(rules, ".env", project, "read")).toBeUndefined();
@@ -77,5 +83,37 @@ describe("checkPath", () => {
   test("uses the rule message when present", () => {
     const rules = compile([{ id: "msg", patterns: [".env"], message: "hands off" }]);
     expect(checkPath(rules, ".env", project, "read")?.reason).toBe("hands off");
+  });
+
+  test("blocks by default", () => {
+    const rules = compile([{ id: "env", patterns: [".env"] }]);
+    expect(checkPath(rules, ".env", project, "read")?.action).toBe("block");
+  });
+
+  test("ask rules report their action", () => {
+    const rules = compile([{ id: "env", patterns: [".env"], action: "ask" }]);
+    expect(checkPath(rules, ".env", project, "read")?.action).toBe("ask");
+  });
+
+  test("matchPath returns every matching rule in order", () => {
+    const rules = compile([
+      { id: "first", patterns: [".env"] },
+      { id: "second", patterns: [".env"], action: "ask" },
+    ]);
+    expect(matchPath(rules, ".env", project, "read").map((hit) => hit.rule)).toEqual([
+      "first",
+      "second",
+    ]);
+  });
+
+  test("ask respects ops and read-only", () => {
+    const rules = compile([
+      { id: "env", patterns: [".env"], action: "ask", ops: ["read"] },
+      { id: "ro", patterns: ["*.pem"], action: "ask", protection: "read-only" },
+    ]);
+    expect(checkPath(rules, ".env", project, "read")?.action).toBe("ask");
+    expect(checkPath(rules, ".env", project, "write")).toBeUndefined();
+    expect(checkPath(rules, "key.pem", project, "read")).toBeUndefined();
+    expect(checkPath(rules, "key.pem", project, "write")?.action).toBe("ask");
   });
 });

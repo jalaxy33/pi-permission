@@ -114,6 +114,7 @@ function rule(width: number, label: string, dim: (text: string) => string): stri
 function createPromptComponent(
   command: string,
   reason: string,
+  title: string,
   theme: unknown,
   tui: unknown,
   done: Done,
@@ -131,7 +132,7 @@ function createPromptComponent(
   const bottomBorder = new Text("", 0, 0);
 
   container.addChild(new DynamicBorder((text: string) => fg("error", text)));
-  container.addChild(new Text(fg("error", bold("pi-permit · Dangerous command")), 1, 0));
+  container.addChild(new Text(fg("error", bold(`pi-permit · ${title}`)), 1, 0));
   container.addChild(new Spacer(1));
   container.addChild(new Text(fg("warning", `Reason: ${reason}`), 1, 0));
   container.addChild(new Spacer(1));
@@ -221,6 +222,8 @@ const OPTIONS = ["Allow once", "Allow for this session", "Deny", "Deny and stop"
 export interface PromptRequest {
   command: string;
   reason: string;
+  /** Heading line; defaults to "Dangerous command". */
+  title?: string;
   hasUI: boolean;
   grants: SessionGrants;
   /** Session grant keys; defaults to the command string. */
@@ -253,7 +256,8 @@ export async function ask(request: PromptRequest): Promise<Outcome> {
 
   if (request.custom) {
     const choice = (await request.custom(
-      (tui, theme, _keybindings, done) => createPromptComponent(command, reason, theme, tui, done),
+      (tui, theme, _keybindings, done) =>
+        createPromptComponent(command, reason, request.title ?? "Dangerous command", theme, tui, done),
       { blocked: { kind: "permission", message: `pi-permit: ${reason}` } },
     )) as Choice | undefined;
     return resolveChoice(choice, request);

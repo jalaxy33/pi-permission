@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { compileOutside } from "./outside";
 import { compilePathRules } from "./paths";
 import { compileRules } from "./match";
@@ -10,8 +10,16 @@ import {
   readJson,
   resolveContributions,
   resolvePathContributions,
+  resolveRulePath,
 } from "./rulesets";
-import { SECTIONS, type ConfigFile, type PathRule, type ResolvedConfig } from "./types";
+import {
+  SECTIONS,
+  type ConfigFile,
+  type PathRule,
+  type ResolvedConfig,
+  type RuleFile,
+  type RuleSetRef,
+} from "./types";
 
 export function globalConfigPath(): string {
   return join(homedir(), ".pi", "agent", "permit.json");
@@ -35,6 +43,15 @@ function pathRulesOf(config: ConfigFile): PathRule[] {
   return Array.isArray(config.paths) ? config.paths : [];
 }
 
+/** Set refs become absolute so a user file can name sets shipped next to the manifest. */
+function absoluteSets(file: RuleFile, baseDir: string): Record<string, RuleSetRef> {
+  const entries = Object.entries(file.sets ?? {}).map(([name, ref]) => [
+    name,
+    typeof ref === "string" ? resolveRulePath(ref, baseDir) : ref,
+  ]);
+  return Object.fromEntries(entries);
+}
+
 /** Adds the rules a config file contributes: its `defaultRules` first, then its own rules. */
 function collectFrom(
   collected: CollectedRules,
@@ -42,9 +59,7 @@ function collectFrom(
   path: string,
   warnings: string[],
 ): void {
-  const nested = collectContributions(file.defaultRules ?? [], file, path, warnings);
-  collected.commands.push(...nested.commands);
-  collected.paths.push(...nested.paths);
+  collectContributions(collected, file.defaultRules ?? [], file, path, warnings);
   for (const section of SECTIONS) {
     for (const rule of file.commands?.[section] ?? []) {
       collected.commands.push({ set: path, section, rule, source: path });
@@ -73,7 +88,8 @@ export function loadConfig(cwd: string, trusted: boolean): ResolvedConfig {
   sources.push(builtinPath);
 
   const collected: CollectedRules = { commands: [], paths: [] };
-  collectFrom(collected, builtin, builtinPath, warnings);
+  const builtinSets = absoluteSets(builtin, dirname(builtinPath));
+  collectFrom(collected, { ...builtin, sets: builtinSets }, builtinPath, warnings);
 
   const userScopes: ConfigFile[] = [];
   const scopePaths = [globalConfigPath()];
@@ -84,7 +100,12 @@ export function loadConfig(cwd: string, trusted: boolean): ResolvedConfig {
     if (!file) continue;
     userScopes.push(file);
     sources.push(path);
-    collectFrom(collected, file, path, warnings);
+    collectFrom(
+      collected,
+      { ...file, sets: { ...builtinSets, ...absoluteSets(file, dirname(path)) } },
+      path,
+      warnings,
+    );
   }
 
   const resolvedPaths = resolvePathContributions(collected.paths);

@@ -4,7 +4,7 @@ A permission gate for pi. Every tool call gets one of three answers: run it, ask
 
 It looks at three things, in this order:
 
-1. **Protected paths** — file tools and bash paths are matched against path rules. A match blocks, without asking.
+1. **Protected paths** — file tools and bash paths are matched against path rules. A match blocks, or asks when the rule says `"action": "ask"`; a block rule on the same path wins.
 2. **Writes outside the workspace** — a write or delete outside the session `cwd` asks first, unless the path is on the allow list.
 3. **Commands** — each command in a bash string is matched against command rules. Text inside heredocs, quotes and comments is never matched.
 
@@ -27,12 +27,12 @@ Then run `/reload`.
 | Key | Action |
 |---|---|
 | `y` / `Enter` | allow once |
-| `a` | allow this rule with these flags, or this directory, for the rest of the session |
+| `a` | allow this rule with these flags, this rule and operation, or this directory, for the rest of the session |
 | `n` / `Esc` / `Ctrl+C` | deny; the turn continues |
 | `s` | deny and stop the turn |
 | `j` / `k` / `↑` / `↓` · `o` | scroll · expand the command view |
 
-Without a UI the gate fails closed: a command that would ask is blocked instead.
+Without a UI the gate fails closed: a call that would ask is blocked instead.
 
 ## Commands
 
@@ -67,7 +67,7 @@ Shipped rules apply first, then global, then project; a later rule with the same
 }
 ```
 
-Both `allow` rules reuse shipped ids, so they replace the `strict` set's asks for `git add` and `git commit`. A path rule blocks a file; `allowPaths` stops the out-of-workspace prompt for a folder. `defaultRules` switches a whole shipped set on or off.
+Both `allow` rules reuse shipped ids, so they replace the `strict` set's asks for `git add` and `git commit`. A path rule blocks a file by default (`"action": "ask"` prompts instead); `allowPaths` stops the out-of-workspace prompt for a folder. `defaultRules` switches a whole shipped set on or off.
 
 Field-by-field reference and matching rules: [docs/configuration.md](docs/configuration.md).
 
@@ -90,7 +90,7 @@ For a quiet setup, turn off the `strict` set:
 A guard, not a sandbox. It sees the command text and the paths in it, so anything a program resolves on its own is out of reach.
 
 - `python -c "open('.env')"` passes.
-- Shell aliases, functions and `eval` are not expanded.
+- Shell aliases, functions and `eval` are not expanded. `sh -c '...'` is followed, but a wrapper in front of it (`env bash -c '...'`) is not unwrapped.
 - Reads outside the workspace are not gated: a path rule is the only check on what the agent may read.
 
 ## Development

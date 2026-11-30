@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultConfigPath, collectContributions, readJson, resolveContributions, resolvePathContributions, resolveRulePath } from "../src/rulesets";
+import type { CollectedRules } from "../src/rulesets";
 import type { RuleFile } from "../src/types";
 
 const builtinPath = defaultConfigPath();
@@ -11,7 +12,8 @@ const fixtureDir = fileURLToPath(new URL("./fixtures/", import.meta.url));
 
 function resolve(entries: string[], manifest: RuleFile = builtin, manifestPath = builtinPath) {
   const warnings: string[] = [];
-  const collected = collectContributions(entries, manifest, manifestPath, warnings);
+  const collected: CollectedRules = { commands: [], paths: [] };
+  collectContributions(collected, entries, manifest, manifestPath, warnings);
   const resolved = resolveContributions(collected.commands);
   const paths = resolvePathContributions(collected.paths);
   return {
@@ -136,5 +138,33 @@ describe("path rules in sets", () => {
     const manifest: RuleFile = { paths: [{ id: "secrets-env", patterns: [".env"], protection: "read-only" }] };
     const rules = resolve(["./.extra-paths.json"], manifest, join(fixtureDir, "manifest.json"));
     expect(rules.pathIds).toEqual(["secrets-env"]);
+  });
+
+  test("a later entry drops a set collected earlier", () => {
+    const collected: CollectedRules = { commands: [], paths: [] };
+    collectContributions(collected, ["deny", "basic"], builtin, builtinPath, []);
+    expect(resolveContributions(collected.commands).rules.ask.length).toBeGreaterThan(0);
+    expect(resolvePathContributions(collected.paths).rules.length).toBeGreaterThan(0);
+
+    collectContributions(collected, ["-basic"], {} as RuleFile, builtinPath, []);
+    expect(resolveContributions(collected.commands).rules.ask).toEqual([]);
+    expect(resolveContributions(collected.commands).rules.deny.length).toBe(3);
+    expect(resolvePathContributions(collected.paths).rules).toEqual([]);
+  });
+
+  test("inline sets contribute commands and paths", () => {
+    const manifest: RuleFile = {
+      sets: {
+        mine: {
+          description: "x",
+          ask: [{ id: "mine-ask", program: "x" }],
+          paths: [{ id: "mine-path", patterns: [".env"] }],
+        },
+      },
+    };
+    const collected: CollectedRules = { commands: [], paths: [] };
+    collectContributions(collected, ["mine"], manifest, join(fixtureDir, "permit.json"), []);
+    expect(resolveContributions(collected.commands).rules.ask.map((rule) => rule.id)).toEqual(["mine-ask"]);
+    expect(resolvePathContributions(collected.paths).rules.map((rule) => rule.id)).toEqual(["mine-path"]);
   });
 });

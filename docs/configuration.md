@@ -83,8 +83,9 @@ Matching notes:
 - `-rf` is expanded to `-r` and `-f`; `--hard` is also available as `hard`.
 - An option that takes a value stays positional, so `args` still sees the subcommand (`git -C dir push`).
 - One string can hold several commands (`&&`, `;`, `|`, substitutions); the strictest verdict wins.
+- `sh -c '...'` and other shell `-c` scripts are checked like top-level commands (three levels deep).
 - Precedence inside one simple command: `deny` → `allow` → `ask` → allow by default.
-- "Allow for this session" remembers the rule and the flags: after allowing `rm -r build`, `rm -r dist` runs without asking, while `rm -rf dist` asks again. A deny rule still blocks a granted command.
+- "Allow for this session" remembers the rule and the flags: after allowing `rm -r build`, `rm -r dist` runs without asking, while `rm -rf dist` asks again. Flag order does not matter, so `rm -fr` and `rm -rf` share one grant. A deny rule still blocks a granted command.
 
 ## Path rules
 
@@ -95,7 +96,7 @@ Matching notes:
       "id": "secrets-env",
       "patterns": [".env", ".env.*"],
       "except": [".env.example"],
-      "protection": "block",
+      "action": "ask",
       "ops": ["read", "write", "delete"],
       "onlyIfExists": false,
       "message": "ask the user to handle .env files"
@@ -109,12 +110,13 @@ Matching notes:
 | `id` | yes | identity for overrides and messages |
 | `patterns` | yes | globs; matching rules below |
 | `except` | no | patterns that cancel the rule |
+| `action` | no | `block` (default) or `ask`, which prompts instead of blocking |
 | `protection` | no | `block` (default) or `read-only`, which only blocks writes and deletes |
 | `ops` | no | operations covered: `read`, `write`, `delete`; default all three |
 | `onlyIfExists` | no | protect existing files only; default `false` |
-| `message` | no | text returned when the rule blocks |
+| `message` | no | text returned when the rule blocks or asks |
 
-Path rules always block; they never prompt.
+A path rule blocks by default and never prompts unless it sets `action: "ask"`. Blocks are resolved first, so a block rule on the same path beats an ask rule wherever the two sit in the array. "Allow for this session" remembers `path:<rule id>:<op>`: allowing a read leaves writes and deletes asking.
 
 Matching:
 

@@ -8,7 +8,7 @@ import { dirname } from "node:path";
 import { decide } from "./decide";
 import { collectTargets, type PathTarget } from "./ops";
 import { checkOutside } from "./outside";
-import { checkPath } from "./paths";
+import { matchPath, type PathHit } from "./paths";
 import type { PathOp, ResolvedConfig } from "./types";
 
 export const GATED_TOOLS = new Set(["bash", "powershell"]);
@@ -49,7 +49,7 @@ function grantedOutside(path: string, hasGrant: (key: string) => boolean): boole
 export type GateDecision =
   | { kind: "allow" }
   | { kind: "block"; reason: string; terminate?: boolean }
-  | { kind: "prompt"; reason: string; label: string; grantKeys: string[] };
+  | { kind: "prompt"; title: string; reason: string; label: string; grantKeys: string[] };
 
 function toolTargets(
   toolName: string,
@@ -69,6 +69,11 @@ function toolTargets(
   return { paths: collectTargets(command, cwd), label: command, text: command };
 }
 
+/** A grant covers one rule and one operation: allowing a read leaves writes asking. */
+function pathGrantKey(hit: PathHit, op: PathOp): string {
+  return `path:${hit.rule}:${op}`;
+}
+
 export function evaluate(
   config: ResolvedConfig,
   toolName: string,
@@ -81,11 +86,25 @@ export function evaluate(
   const targets = toolTargets(toolName, input, cwd);
 
   if (config.enabled.paths && targets) {
-    for (const target of targets.paths) {
-      const blocked = checkPath(config.paths, target.path, cwd, target.op, {
-        basenameOnly: target.basenameOnly,
-      });
-      if (blocked) return { kind: "block", reason: blocked.reason };
+    const hits = targets.paths.flatMap((target) =>
+      matchPath(config.paths, target.path, cwd, target.op, { basenameOnly: target.basenameOnly }).map(
+        (hit) => ({ hit, op: target.op }),
+      ),
+    );
+
+    // Blocks are resolved first, so a block rule beats an ask rule wherever either sits.
+    const blocked = hits.find(({ hit }) => hit.action === "block");
+    if (blocked) return { kind: "block", reason: blocked.hit.reason };
+
+    const ask = hits.find(({ hit, op }) => hit.action === "ask" && !hasGrant(pathGrantKey(hit, op)));
+    if (ask) {
+      return {
+        kind: "prompt",
+        title: "Protected path",
+        reason: ask.hit.reason,
+        label: `${ask.op} ${ask.hit.path}`,
+        grantKeys: [pathGrantKey(ask.hit, ask.op)],
+      };
     }
   }
 
@@ -95,7 +114,13 @@ export function evaluate(
       if (!hit || grantedOutside(hit.path, hasGrant)) continue;
       const reason = `outside workspace: ${hit.path}`;
       if (hit.mode === "block") return { kind: "block", reason: `pi-permit: ${reason}` };
-      return { kind: "prompt", reason, label: targets.label, grantKeys: [outsideGrantKey(hit.path)] };
+      return {
+        kind: "prompt",
+        title: "Outside workspace",
+        reason,
+        label: targets.label,
+        grantKeys: [outsideGrantKey(hit.path)],
+      };
     }
   }
 
@@ -114,5 +139,5 @@ export function evaluate(
     const hint = verdict.terminate ? "" : " Ask the user instead of retrying.";
     return { kind: "block", reason: `pi-permit: ${reason}.${hint}`, terminate: verdict.terminate };
   }
-  return { kind: "prompt", reason, label: text, grantKeys: verdict.grants };
+  return { kind: "prompt", title: "Dangerous command", reason, label: text, grantKeys: verdict.grants };
 }

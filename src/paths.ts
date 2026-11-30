@@ -2,8 +2,8 @@
 
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, normalize, relative, resolve } from "node:path";
-import type { CompiledPathRule, PathOp, PathRule } from "./types";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
+import type { CompiledPathRule, PathAction, PathOp, PathRule } from "./types";
 
 const ALL_OPS: PathOp[] = ["read", "write", "delete"];
 
@@ -78,18 +78,31 @@ interface Candidate {
   exists: boolean;
 }
 
+/**
+ * Real path of a target that may not exist yet: symlinked ancestors are resolved,
+ * the missing tail is appended unchanged.
+ */
+function realPathOf(abs: string): string | undefined {
+  let current = abs;
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      const real = realpathSync(current);
+      return tail.length > 0 ? join(real, ...tail.reverse()) : real;
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return undefined;
+      tail.push(basename(current));
+      current = parent;
+    }
+  }
+}
+
 export function resolveCandidate(rawPath: string, cwd: string): Candidate {
   const expanded = expandTilde(rawPath);
   const abs = normalize(isAbsolute(expanded) ? expanded : resolve(cwd, expanded));
   const exists = existsSync(abs);
-  let real: string | undefined;
-  if (exists) {
-    try {
-      real = realpathSync(abs);
-    } catch {
-      real = undefined;
-    }
-  }
+  const real = realPathOf(abs);
   return {
     abs,
     real,
@@ -97,7 +110,7 @@ export function resolveCandidate(rawPath: string, cwd: string): Candidate {
     relReal: real ? relative(cwd, real) : undefined,
     base: abs.split("/").pop() ?? abs,
     baseReal: real?.split("/").pop(),
-    exists: exists || real !== undefined,
+    exists,
   };
 }
 
@@ -114,24 +127,26 @@ function patternMatches(
   return paths.some((value) => typeof value === "string" && pattern.re.test(value));
 }
 
-export interface PathBlock {
+export interface PathHit {
   rule: string;
   reason: string;
   path: string;
+  action: PathAction;
 }
 
-/** Returns the first matching rule that blocks the operation. */
-export function checkPath(
+/** All matching rules for the operation, in rule order. */
+export function matchPath(
   rules: CompiledPathRule[],
   rawPath: string,
   cwd: string,
   op: PathOp,
   options: { basenameOnly?: boolean } = {},
-): PathBlock | undefined {
+): PathHit[] {
   const candidate = resolveCandidate(rawPath, cwd);
   const testable = (pattern: CompiledPathRule["compiled"][number]) =>
     !options.basenameOnly || pattern.kind === "base";
 
+  const hits: PathHit[] = [];
   for (const rule of rules) {
     const ops = rule.ops ?? ALL_OPS;
     if (!ops.includes(op)) continue;
@@ -139,12 +154,24 @@ export function checkPath(
     if (rule.compiledExcept.some((pattern) => testable(pattern) && patternMatches(pattern, candidate))) continue;
     if (!rule.compiled.some((pattern) => testable(pattern) && patternMatches(pattern, candidate))) continue;
     if ((rule.protection ?? "block") === "read-only" && op === "read") continue;
-    return {
+    hits.push({
       rule: rule.id,
       path: candidate.abs,
+      action: rule.action ?? "block",
       reason: rule.message ?? `pi-permit: ${rule.id} protects ${candidate.abs}`,
-    };
+    });
   }
 
-  return undefined;
+  return hits;
+}
+
+/** First matching rule, for callers that only need one. */
+export function checkPath(
+  rules: CompiledPathRule[],
+  rawPath: string,
+  cwd: string,
+  op: PathOp,
+  options: { basenameOnly?: boolean } = {},
+): PathHit | undefined {
+  return matchPath(rules, rawPath, cwd, op, options)[0];
 }

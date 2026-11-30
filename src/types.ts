@@ -81,6 +81,8 @@ export interface ConfigFile extends RuleFile {
 
 export type PathOp = "read" | "write" | "delete";
 export type Protection = "block" | "read-only";
+/** What a matching path rule does. Default: block. */
+export type PathAction = "block" | "ask";
 
 export interface PathRule {
   id: string;
@@ -92,6 +94,8 @@ export interface PathRule {
   protection?: Protection;
   /** Default: all operations. */
   ops?: PathOp[];
+  /** Default: block. A block rule on the same path wins over an ask rule. */
+  action?: PathAction;
   /** Only protect paths that already exist. Default false. */
   onlyIfExists?: boolean;
   message?: string;
