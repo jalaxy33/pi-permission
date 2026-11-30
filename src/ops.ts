@@ -156,6 +156,13 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
 
   if (args.program === "cd" || args.program === "pushd") return targets;
 
+  // The `-c` script is walked by collectTargets; its text is not an operand.
+  if (SHELLS.has(args.program)) {
+    const script = scriptAfterC(simple.argv);
+    for (const operand of args.positional) if (operand !== script) add(operand, "read");
+    return targets;
+  }
+
   if (DELETE.has(args.program)) {
     for (const operand of args.positional) add(operand, "delete");
     return targets;
@@ -209,6 +216,12 @@ export function scriptAfterC(argv: string[]): string | undefined {
   return index > 0 ? argv[index + 1] : undefined;
 }
 
+/** A path from a `cd`-relative command is pinned to the directory that command runs in. */
+function pin(target: PathTarget, current: string, cwd: string): PathTarget {
+  if (current === cwd || target.basenameOnly || isAbsolute(target.path)) return target;
+  return { ...target, path: resolve(current, target.path) };
+}
+
 /** All path targets of a command string, including `cd` tracking and `sh -c`. */
 export function collectTargets(command: string, cwd: string, depth = 0): PathTarget[] {
   const targets: PathTarget[] = [];
@@ -217,9 +230,11 @@ export function collectTargets(command: string, cwd: string, depth = 0): PathTar
   for (const simple of tokenize(command)) {
     const args = parseArgs(simple.argv);
     if (!args) continue;
-    targets.push(...targetsOf(args, simple, current));
+    for (const target of targetsOf(args, simple, current)) targets.push(pin(target, current, cwd));
     const script = scriptAfterC(simple.argv);
-    if (script && depth < MAX_NESTING) targets.push(...collectTargets(script, current, depth + 1));
+    if (script && depth < MAX_NESTING) {
+      for (const target of collectTargets(script, current, depth + 1)) targets.push(pin(target, current, cwd));
+    }
     current = cwdAfterArgs(args, current);
   }
 

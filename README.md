@@ -50,24 +50,34 @@ Two files are yours to edit:
 | `~/.pi/agent/permit.json` | all projects |
 | `<project>/.pi/permit.json` | one project, only after the project is trusted |
 
-Shipped rules apply first, then global, then project; a later rule with the same `id` replaces an earlier one.
-
 ```json
 {
   "commands": {
+    "deny": [
+      { "id": "db-reset", "program": "bunx", "args": ["reset"], "terminate": true }
+    ],
+    "ask": [
+      { "id": "db-migrate", "program": "bunx", "args": ["migrate"] }
+    ],
     "allow": [
+      // override default rules with the same ids
       { "id": "git-add", "program": "git", "args": ["add"] },
       { "id": "git-commit", "program": "git", "args": ["commit"] }
     ]
   },
   "paths": [
-    { "id": "my-env", "patterns": [".env"], "except": [".env.example"], "protection": "block" }
+    { "id": "my-config", "patterns": ["config/prod*.yml"], "except": ["config/prod.example.yml"], "action": "ask" },
+    // the default action is "block"
+    { "id": "my-migrations", "patterns": ["db/migrations/**"] },
+    // two way to set read-only files
+    { "id": "my-fixtures", "patterns": ["test/fixtures/*.json"], "protection": "read-only" },
+    { "id": "my-logs", "patterns": ["logs/*.log"], "ops": ["write", "delete"] },
+    // temporarily disable a path rule by setting `"enabled": false`
+    { "id": "your-path-rule", "patterns": ["some-file"], "enabled": false }
   ],
   "outsideCwd": { "allowPaths": ["~/work/shared/**"] }
 }
 ```
-
-Both `allow` rules reuse shipped ids, so they replace the `strict` set's asks for `git add` and `git commit`. A path rule blocks a file by default (`"action": "ask"` prompts instead); `allowPaths` stops the out-of-workspace prompt for a folder. `defaultRules` switches a whole shipped set on or off.
 
 Field-by-field reference and matching rules: [docs/configuration.md](docs/configuration.md).
 
@@ -90,8 +100,9 @@ For a quiet setup, turn off the `strict` set:
 A guard, not a sandbox. It sees the command text and the paths in it, so anything a program resolves on its own is out of reach.
 
 - `python -c "open('.env')"` passes.
-- Shell aliases, functions and `eval` are not expanded. `sh -c '...'` is followed, but a wrapper in front of it (`env bash -c '...'`) is not unwrapped.
+- Shell aliases, functions and `eval` are not expanded. `sh -c '...'` is followed, but a wrapper in front of a command (`env`, `command`, `nice`, `nohup`, …) is not unwrapped.
 - Reads outside the workspace are not gated: a path rule is the only check on what the agent may read.
+- Symlinks are followed: a link inside the workspace that points outside is treated as outside, and a path rule matches the file the link resolves to.
 
 ## Development
 

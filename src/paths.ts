@@ -1,6 +1,6 @@
 /** File path rules: glob matching against resolved absolute paths. */
 
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import type { CompiledPathRule, PathAction, PathOp, PathRule } from "./types";
@@ -80,9 +80,10 @@ interface Candidate {
 
 /**
  * Real path of a target that may not exist yet: symlinked ancestors are resolved,
- * the missing tail is appended unchanged.
+ * and so is a symlink whose own target is missing, since a write follows it there.
+ * The missing tail is appended unchanged.
  */
-function realPathOf(abs: string): string | undefined {
+function realPathOf(abs: string, seen = new Set<string>()): string | undefined {
   let current = abs;
   const tail: string[] = [];
   for (;;) {
@@ -90,6 +91,17 @@ function realPathOf(abs: string): string | undefined {
       const real = realpathSync(current);
       return tail.length > 0 ? join(real, ...tail.reverse()) : real;
     } catch {
+      if (!seen.has(current) && seen.size < 16) {
+        try {
+          if (lstatSync(current).isSymbolicLink()) {
+            seen.add(current);
+            const target = realPathOf(resolve(dirname(current), readlinkSync(current)), seen);
+            if (target) return tail.length > 0 ? join(target, ...tail.reverse()) : target;
+          }
+        } catch {
+          // Unreadable link: fall through to the parent.
+        }
+      }
       const parent = dirname(current);
       if (parent === current) return undefined;
       tail.push(basename(current));

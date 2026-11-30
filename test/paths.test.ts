@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkPath, compilePathRules, globToRegExp, matchPath } from "../src/paths";
+import { checkPath, compilePathRules, globToRegExp, matchPath, resolveCandidate } from "../src/paths";
 import type { PathRule } from "../src/types";
 
 const root = mkdtempSync(join(tmpdir(), "pi-permit-paths-"));
@@ -14,6 +14,7 @@ writeFileSync(join(project, ".env.example"), "SECRET=\n");
 writeFileSync(join(project, "src", "app.ts"), "export {};\n");
 writeFileSync(join(project, "config", "prod.yml"), "a: 1\n");
 symlinkSync(join(project, ".env"), join(root, "sneaky"));
+symlinkSync(join(project, ".env"), join(project, "dangling"));
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -60,6 +61,14 @@ describe("checkPath", () => {
     symlinkSync(project, join(root, "link-to-project"));
     const rules = compile([{ id: "abs", patterns: [join(project, "**")] }]);
     expect(checkPath(rules, join(root, "link-to-project", "new.txt"), root, "read")?.rule).toBe("abs");
+  });
+
+  test("follows a symlink whose target is outside the project", () => {
+    expect(checkPath(env, "../sneaky", project, "read")?.rule).toBe("env");
+  });
+
+  test("follows a dangling symlink to a protected name", () => {
+    expect(resolveCandidate("dangling", project).real).toBe(join(project, ".env"));
   });
 
   test("read-only rules only block writes", () => {

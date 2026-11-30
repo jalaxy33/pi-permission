@@ -20,6 +20,8 @@ export interface Rule {
   argvRegex?: string;
   reason?: string;
   terminate?: boolean;
+  /** `false` drops the rule after all files are merged; the rest can stay. */
+  enabled?: boolean;
 }
 
 export interface CompiledRule extends Rule {
@@ -99,6 +101,8 @@ export interface PathRule {
   /** Only protect paths that already exist. Default false. */
   onlyIfExists?: boolean;
   message?: string;
+  /** `false` drops the rule after all files are merged; `patterns` may then be omitted. */
+  enabled?: boolean;
 }
 
 export interface CompiledPathRule extends PathRule {
@@ -106,11 +110,19 @@ export interface CompiledPathRule extends PathRule {
   compiledExcept: Array<{ value: string; kind: "base" | "abs" | "rel"; re: RegExp }>;
 }
 
+export interface DisabledRule {
+  id: string;
+  /** File or set that switched the rule off. */
+  source: string;
+}
+
 export interface ResolvedConfig {
   enabled: { commands: boolean; paths: boolean };
   commands: GateRules;
   paths: CompiledPathRule[];
   outside: OutsideRule;
+  /** Rules switched off by `"enabled": false`, for `/permit`. */
+  disabled: DisabledRule[];
   /** Set when the shipped rules cannot be read: every gated tool is blocked. */
   fatal?: string;
   warnings: string[];

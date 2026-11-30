@@ -13,6 +13,15 @@ Shipped sets apply first, then global, then project. Within one file, a later ru
 
 Config is re-read on session start; `/permit:reload` reloads it without restarting pi.
 
+### Turning one rule off
+
+```json
+{ "paths": [{ "id": "secrets-env", "enabled": false }],
+  "commands": { "ask": [{ "id": "git-push", "enabled": false }] } }
+```
+
+`"enabled": false` drops that rule after every file is merged, so one line switches off a shipped rule without copying its patterns. The id is the one in the shipped file (see [`policy/`](../policy)); for example `secrets-env` in `basic.json` blocks `.env` and `.env.*`. Later files win as usual, so a project file can write `"enabled": true` to turn the rule back on. `patterns` and `program` may be omitted on a disabled rule. `/permit` lists the dropped rules with the file that dropped them; a disable with no rule behind it is reported as a warning, as is a disabled `deny` rule. To drop a whole set, use `defaultRules: ["-name"]` instead.
+
 ## `enabled`
 
 ```json
@@ -77,6 +86,7 @@ A rule file has the same shape as `permit.json` minus `enabled` and `outsideCwd`
 | `argvRegex` | no | regex over the joined argv of one simple command |
 | `reason` | no | shown in the prompt and in block messages |
 | `terminate` | no | `deny` only: end the turn instead of letting the agent retry |
+| `enabled` | no | `false` drops the rule after the merge; `program` may then be omitted |
 
 Matching notes:
 
@@ -115,6 +125,7 @@ Matching notes:
 | `ops` | no | operations covered: `read`, `write`, `delete`; default all three |
 | `onlyIfExists` | no | protect existing files only; default `false` |
 | `message` | no | text returned when the rule blocks or asks |
+| `enabled` | no | `false` drops the rule after the merge; `patterns` may then be omitted |
 
 A path rule blocks by default and never prompts unless it sets `action: "ask"`. Blocks are resolved first, so a block rule on the same path beats an ask rule wherever the two sit in the array. "Allow for this session" remembers `path:<rule id>:<op>`: allowing a read leaves writes and deletes asking.
 
@@ -126,8 +137,8 @@ Matching:
 | starts with `~` or `/` | the absolute path |
 | anything else (`config/*.yml`) | the path relative to the project root |
 
-- The target is resolved to an absolute path first: `~` expanded, `..` normalized.
-- If the path exists, its real path is matched as well, so symlinks do not bypass a rule.
+- The target is resolved to an absolute path first: `~` expanded, `..` normalized, and a path reached through `cd` in the same command pinned to that directory.
+- If the path exists, its real path is matched as well, so symlinks do not bypass a rule. A symlink whose target does not exist yet is followed too.
 - `*` does not cross `/`; `**` does.
 
 For bash commands the gate reads redirections, path arguments of known programs, path-looking arguments of unknown ones, `sed -i`, and nested `sh -c` (three levels); `cd` inside the string changes the directory for later commands. Globs are expanded before matching, so `cat .env*` is caught for files that exist; `$VAR` operands match by basename only.
@@ -147,6 +158,8 @@ Built-in allow list: `/tmp/**`, `/dev/**`, `~/.pi/agent/**`, `~/.cache/**`, `~/.
 
 Only writes and deletes are checked. Reads outside the workspace are not gated, and `mode: block` does not stop them either; use a path rule for files that must never be read.
 
+Paths are resolved to their real location first, so a symlink inside the workspace that points outside is outside, and the allow list is matched against where the write lands rather than the link itself. A symlink whose target does not exist yet counts too. A symlinked workspace stays inside: both the link and the real path of `cwd` count as inside.
+
 "Allow for this session" remembers the directory of the approved path, including everything below it.
 
 ## Shipped rule sets
@@ -165,4 +178,7 @@ Problems in a config file are reported as notifications at load time and listed 
 - unknown field name: reported and ignored by the loader;
 - unknown set name: skipped;
 - bad `argvRegex`: the rule is dropped and named in the warning;
-- a `deny` rule overridden by `ask` or `allow`: reported, since the safety floor just moved.
+- a `deny` rule overridden by `ask` or `allow`: reported, since the safety floor just moved;
+- `"enabled": false` on an id that no rule uses: reported, usually a typo;
+- `enabled` set to anything but `true` or `false`: reported, and the rule stays on;
+- a `deny` rule switched off with `"enabled": false`: reported, for the same reason as an override.

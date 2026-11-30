@@ -9,8 +9,8 @@ export const FIELDS = {
   enabled: ["commands", "paths"],
   outside: ["mode", "allowPaths"],
   commands: SECTIONS,
-  rule: ["id", "program", "args", "anyFlag", "allFlags", "unlessFlag", "argvRegex", "reason", "terminate"],
-  pathRule: ["id", "patterns", "except", "protection", "action", "ops", "onlyIfExists", "message"],
+  rule: ["id", "program", "args", "anyFlag", "allFlags", "unlessFlag", "argvRegex", "reason", "terminate", "enabled"],
+  pathRule: ["id", "patterns", "except", "protection", "action", "ops", "onlyIfExists", "message", "enabled"],
   set: ["description", "deny", "ask", "allow", "paths"],
 } as const;
 

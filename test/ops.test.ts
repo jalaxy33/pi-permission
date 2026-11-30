@@ -64,12 +64,26 @@ describe("extractTargets", () => {
     expect(targets("wc -l < .env")).toEqual([{ path: ".env", op: "read" }]);
   });
 
+  test("reads clobber and combined redirects", () => {
+    expect(targets("echo x >| .env")).toEqual([{ path: ".env", op: "write" }]);
+    expect(targets("echo x &> .env")).toEqual([{ path: ".env", op: "write" }]);
+    expect(targets("echo x &>> .env")).toEqual([{ path: ".env", op: "write" }]);
+  });
+
   test("unknown programs fall back to treating operands as reads", () => {
     expect(targets("mytool .env")).toEqual([{ path: ".env", op: "read" }]);
   });
 
   test("follows cd for later commands", () => {
     expect(targets("cd build && cat ../.env")).toEqual([{ path: "../.env", op: "read" }]);
+  });
+
+  test("pins targets to the directory reached by cd", () => {
+    expect(collectTargets("cd build && cat ../.env", project)).toEqual([{ path: join(project, ".env"), op: "read" }]);
+    expect(collectTargets("cd src && cat app.ts", project)).toEqual([{ path: join(project, "src", "app.ts"), op: "read" }]);
+    expect(collectTargets("cd build && echo x > out.txt", project)).toEqual([
+      { path: join(project, "build", "out.txt"), op: "write" },
+    ]);
   });
 });
 
@@ -85,6 +99,12 @@ describe("gap fixes", () => {
   test("recurses into sh -c", () => {
     const found = collectTargets('sh -c "cat .env"', project);
     expect(found.some((target) => target.path === ".env" && target.op === "read")).toBe(true);
+  });
+
+  test("keeps the cd of a `sh -c` script", () => {
+    expect(collectTargets("cd src && sh -c 'cat app.ts'", project)).toEqual([
+      { path: join(project, "src", "app.ts"), op: "read" },
+    ]);
   });
 
   test("recurses into bash -c deletes", () => {

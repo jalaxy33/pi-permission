@@ -75,8 +75,7 @@
     "commandRule": {
       "type": "object",
       "required": [
-        "id",
-        "program"
+        "id"
       ],
       "additionalProperties": false,
       "properties": {
@@ -133,8 +132,33 @@
         },
         "terminate": {
           "type": "boolean"
+        },
+        "enabled": {
+          "description": "false drops the rule after all files are merged, so a project can switch off a shipped rule. Use defaultRules \"-set\" to drop a whole set.",
+          "type": "boolean"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "not": {
+              "required": [
+                "enabled"
+              ],
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "program"
+            ]
+          }
+        }
+      ]
     },
     "pathRules": {
       "type": "array",
@@ -145,8 +169,7 @@
     "pathRule": {
       "type": "object",
       "required": [
-        "id",
-        "patterns"
+        "id"
       ],
       "additionalProperties": false,
       "properties": {
@@ -198,8 +221,33 @@
         },
         "message": {
           "type": "string"
+        },
+        "enabled": {
+          "description": "false drops the rule after all files are merged; patterns may then be omitted.",
+          "type": "boolean"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "not": {
+              "required": [
+                "enabled"
+              ],
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "patterns"
+            ]
+          }
+        }
+      ]
     },
     "setRef": {
       "oneOf": [

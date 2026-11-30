@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkOutside, compileOutside } from "../src/outside";
@@ -9,6 +9,9 @@ const inside = join(root, "project");
 // Outside the workspace, the home directory and the default allow list.
 const other = "/pi-permit-not-allowed";
 writeFileSync(join(root, "outside.txt"), "x");
+mkdirSync(inside, { recursive: true });
+symlinkSync(join(other, "outside.txt"), join(inside, "escape-link"));
+symlinkSync(inside, join(root, "linked-project"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const ask = compileOutside({ mode: "ask" });
@@ -41,6 +44,17 @@ describe("checkOutside", () => {
     expect(checkOutside(ask, "/tmp/anything/x", inside, "write")).toBeUndefined();
     expect(checkOutside(ask, "~/.pi/agent/permit.json", inside, "write")).toBeUndefined();
     expect(checkOutside(ask, "~/.cache/x", inside, "write")).toBeUndefined();
+  });
+
+  test("a symlink inside the workspace pointing outside is gated", () => {
+    expect(checkOutside(ask, "escape-link", inside, "write")?.path).toBe(join(inside, "escape-link"));
+    expect(checkOutside(ask, "escape-link", inside, "read")).toBeUndefined();
+  });
+
+  test("a symlinked workspace is still inside", () => {
+    const linked = join(root, "linked-project");
+    expect(checkOutside(ask, join(linked, "src", "new.ts"), linked, "write")).toBeUndefined();
+    expect(checkOutside(ask, join(inside, "src", "new.ts"), linked, "write")).toBeUndefined();
   });
 
   test("user allowPaths extend the list", () => {

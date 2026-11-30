@@ -159,10 +159,22 @@ export function tokenize(input: string): SimpleCommand[] {
       continue;
     }
 
+    if (ch === "&" && input[i + 1] === ">") {
+      // `&>file` / `&>>file` redirect both streams; the `&` belongs to the redirect.
+      const append = input[i + 2] === ">";
+      flushWord();
+      const redir = readRedirTarget(i + (append ? 3 : 2));
+      redirects.push({ op: append ? ">>" : ">", target: redir.target });
+      i = redir.next;
+      continue;
+    }
+
     if (ch === ">") {
       const append = input[i + 1] === ">";
+      // `>|` overrides noclobber and is the same write.
+      const clobber = input[i + 1] === "|";
       flushWord();
-      const redir = readRedirTarget(i + (append ? 2 : 1));
+      const redir = readRedirTarget(i + (append || clobber ? 2 : 1));
       redirects.push({ op: append ? ">>" : ">", target: redir.target });
       i = redir.next;
       continue;

@@ -5,7 +5,15 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expandTilde } from "./paths";
 import { checkFields, isObject } from "./validate";
-import { SECTIONS, type CommandsSection, type PathRule, type Rule, type RuleFile, type Section } from "./types";
+import {
+  SECTIONS,
+  type CommandsSection,
+  type DisabledRule,
+  type PathRule,
+  type Rule,
+  type RuleFile,
+  type Section,
+} from "./types";
 
 export interface Contribution {
   /** Logical name from `defaultRules` (set name or the path entry itself). */
@@ -154,15 +162,29 @@ function addSource(sources: string[], source: string | undefined): void {
   if (source && !sources.includes(source)) sources.push(source);
 }
 
-/** Path rules: later ones win by id. */
+/**
+ * `"enabled": false` switches a rule off; anything else keeps it on.
+ * A string like `"false"` is a common typo and would read as on, so it warns.
+ */
+function isOff(rule: { id: string; enabled?: unknown }, source: string, warnings: string[]): boolean {
+  if (rule.enabled === undefined || typeof rule.enabled === "boolean") return rule.enabled === false;
+  warnings.push(`${source}: rule "${rule.id}": enabled must be true or false, treating it as on`);
+  return false;
+}
+
+/** Path rules: later ones win by id. `"enabled": false` removes a rule after the merge. */
 export function resolvePathContributions(contributions: PathContribution[]): {
   rules: PathRule[];
+  disabled: DisabledRule[];
   warnings: string[];
   sources: string[];
 } {
   const warnings: string[] = [];
   const sources: string[] = [];
   const byId = new Map<string, PathRule>();
+  const sourceById = new Map<string, string>();
+  /** Ids that had a real definition, so a disable with no rule behind it can be reported. */
+  const declared = new Set<string>();
 
   for (const contribution of contributions) {
     addSource(sources, contribution.source);
@@ -171,21 +193,42 @@ export function resolvePathContributions(contributions: PathContribution[]): {
       warnings.push(`ignore rule without id from ${contribution.set}`);
       continue;
     }
-    byId.set(id, contribution.rule);
+    const source = contribution.source ?? contribution.set;
+    const off = isOff(contribution.rule, source, warnings);
+    if (!off) declared.add(id);
+    byId.set(id, off ? contribution.rule : { ...contribution.rule, enabled: true });
+    sourceById.set(id, source);
   }
 
-  return { rules: [...byId.values()], warnings, sources };
+  const rules: PathRule[] = [];
+  const disabled: DisabledRule[] = [];
+  for (const [id, rule] of byId) {
+    if (rule.enabled !== false) {
+      rules.push(rule);
+      continue;
+    }
+    const source = sourceById.get(id) ?? id;
+    disabled.push({ id, source });
+    if (!declared.has(id)) warnings.push(`${source}: enabled:false rule "${id}" matches no rule`);
+  }
+
+  return { rules, disabled, warnings, sources };
 }
 
-/** Command rules: later ones win by id, across sections. */
+/** Command rules: later ones win by id, across sections. `"enabled": false` drops one. */
 export function resolveContributions(contributions: Contribution[]): {
   rules: ResolvedRules;
+  disabled: DisabledRule[];
   warnings: string[];
   sources: string[];
 } {
   const warnings: string[] = [];
   const sources: string[] = [];
-  const byId = new Map<string, { section: Section; rule: Rule }>();
+  const byId = new Map<string, { section: Section; rule: Rule; source: string }>();
+  /** Ids that were ever a deny rule, so a moved safety floor is reported once, on the final state. */
+  const everDeny = new Set<string>();
+  /** Ids that had a real definition, so a disable with no rule behind it can be reported. */
+  const declared = new Set<string>();
 
   for (const contribution of contributions) {
     addSource(sources, contribution.source);
@@ -194,14 +237,32 @@ export function resolveContributions(contributions: Contribution[]): {
       warnings.push(`ignore rule without id from ${contribution.set}`);
       continue;
     }
-    const previous = byId.get(id);
-    if (previous?.section === "deny" && contribution.section !== "deny") {
-      warnings.push(`rule ${id} dropped from deny by ${contribution.set}`);
+    const source = contribution.source ?? contribution.set;
+    const off = isOff(contribution.rule, source, warnings);
+    if (!off) {
+      declared.add(id);
+      if (contribution.section === "deny") everDeny.add(id);
     }
-    byId.set(id, { section: contribution.section, rule: contribution.rule });
+    byId.set(id, {
+      section: contribution.section,
+      rule: off ? contribution.rule : { ...contribution.rule, enabled: true },
+      source,
+    });
   }
 
   const rules: ResolvedRules = { deny: [], ask: [], allow: [] };
-  for (const entry of byId.values()) rules[entry.section].push(entry.rule);
-  return { rules, warnings, sources };
+  const disabled: DisabledRule[] = [];
+  for (const [id, entry] of byId) {
+    const wasDeny = everDeny.has(id);
+    if (entry.rule.enabled === false) {
+      disabled.push({ id, source: entry.source });
+      if (!declared.has(id)) warnings.push(`${entry.source}: enabled:false rule "${id}" matches no rule`);
+      else if (wasDeny) warnings.push(`rule ${id} disabled by ${entry.source}`);
+      continue;
+    }
+    if (wasDeny && entry.section !== "deny") warnings.push(`rule ${id} dropped from deny by ${entry.source}`);
+    rules[entry.section].push(entry.rule);
+  }
+
+  return { rules, disabled, warnings, sources };
 }

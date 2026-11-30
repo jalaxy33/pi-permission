@@ -80,6 +80,7 @@ export function loadConfig(cwd: string, trusted: boolean): ResolvedConfig {
       commands: { deny: [], ask: [], allow: [] },
       paths: [],
       outside: compileOutside(undefined),
+      disabled: [],
       fatal: `pi-permit: cannot read ${builtinPath}`,
       warnings,
       sources,
@@ -139,6 +140,7 @@ export function loadConfig(cwd: string, trusted: boolean): ResolvedConfig {
     },
     paths: compiledPaths.rules,
     outside: compileOutside(pickOutside(userScopes)),
+    disabled: [...resolved.disabled, ...resolvedPaths.disabled],
     warnings,
     sources,
   };

@@ -64,6 +64,9 @@ export default async function permit(pi: ExtensionAPI) {
       ctx.ui.notify(
         [
           `pi-permit: ${deny.length} deny / ${askRules.length} ask / ${allow.length} allow rules, ${config.paths.length} path rules`,
+          ...(config.disabled.length > 0
+            ? [`disabled: ${config.disabled.map((entry) => `${entry.id} (${entry.source})`).join(", ")}`]
+            : []),
           `sources: ${config.sources.length > 0 ? config.sources.join(", ") : "defaults only"}`,
           `session grants: ${sessionGrants.size}`,
           ...(config.warnings.length > 0 ? [`warnings:\n  ${config.warnings.join("\n  ")}`] : []),
