@@ -111,6 +111,13 @@ describe("an approval names what was approved", () => {
     expect(grants("rm -r build")).toEqual(grants("rm -r dist"));
   });
 
+  test("one command is gated by one rule, not two packs", () => {
+    // `find -delete` and `xargs rm` used to be claimed by bulk-delete and
+    // dynamic-exec at once, so removing either rule changed nothing.
+    expect(grants("find . -delete")).toHaveLength(1);
+    expect(grants("xargs rm -rf")).toHaveLength(1);
+  });
+
   test("an unreadable command is keyed by its text", () => {
     expect(grants('"$CMD" --version')).not.toEqual(grants('"$CMD" rm -rf junk'));
     expect(grants("r[m] a")).not.toEqual(grants("r[m] b"));
