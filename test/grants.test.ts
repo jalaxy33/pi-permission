@@ -75,3 +75,16 @@ describe("a path approval names the file", () => {
     expect(read("b.log", (key) => keys.includes(key)).kind).toBe("prompt");
   });
 });
+
+describe("a checkpoint is approved per command line", () => {
+  test("one commit does not approve the next", () => {
+    expect(kind("git commit -m two", approve("git commit -m one"))).toBe("prompt");
+    expect(kind("git commit -m one", approve("git commit -m one"))).toBe("allow");
+  });
+
+  test("one staging command does not approve the next", () => {
+    expect(kind("git add -A", approve("git add -A"))).toBe("allow");
+    expect(kind("git add file.txt", approve("git add -A"))).toBe("prompt");
+    expect(kind("git add other.txt", approve("git add file.txt"))).toBe("prompt");
+  });
+});

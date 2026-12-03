@@ -26,7 +26,7 @@ export const FIELDS = {
   enabled: ["commands", "paths"],
   outside: ["mode", "allowPaths"],
   commands: SECTIONS,
-  rule: ["id", "program", "args", "subcommand", "anyFlag", "allFlags", "unlessFlag", "argvRegex", "reason", "terminate"],
+  rule: ["id", "program", "args", "subcommand", "anyFlag", "allFlags", "unlessFlag", "argvRegex", "scope", "reason", "terminate"],
   facts: ["ask"],
   factRule: ["id", "fact", "reason"],
   pathRule: ["id", "patterns", "except", "action", "ops", "onlyIfExists", "message"],

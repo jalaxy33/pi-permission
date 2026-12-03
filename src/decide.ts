@@ -184,7 +184,8 @@ function grantKey(rule: CompiledRule, args: Args): string {
   // A rule that matches on the whole line, or on a flag that carries code, is
   // about that exact invocation: `bun -e 'a'` must not approve `bun -e 'b'`.
   const carriesValue = rule.anyFlag?.some((flag) => flagCarriesCode(args.program, flag)) === true;
-  if (rule.argvRegex !== undefined || carriesValue) scope.push(scriptHash(args.joined));
+  const lineScoped = rule.argvRegex !== undefined || rule.scope === "line" || carriesValue;
+  if (lineScoped) scope.push(scriptHash(args.joined));
   const flags = [...args.flags].filter(canonicalFlag).sort().join(",");
   const scopePart = scope.length > 0 ? `:${scope.join(",")}` : "";
   return `rule:${rule.id}${scopePart}:${flags}`;

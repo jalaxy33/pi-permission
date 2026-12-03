@@ -97,8 +97,8 @@ describe("composition", () => {
     const config = item.load();
     expect(ids(config.commands.ask)).toContain("git-commit");
     expect(ids(config.commands.ask)).toContain("git-merge");
-    // Staging is one prompt too fine: the commit is the checkpoint.
-    expect(ids(config.commands.ask)).not.toContain("git-add");
+    // Staging and committing are separate checkpoints, each approved per line.
+    expect(ids(config.commands.ask)).toContain("git-add");
   });
 
   test("a preset entry can drop a ruleset", () => {

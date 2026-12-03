@@ -9,7 +9,8 @@
         "reason": "creates a commit",
         "subcommand": [
           "commit"
-        ]
+        ],
+        "scope": "line"
       },
       {
         "id": "git-merge",
