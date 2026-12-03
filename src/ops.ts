@@ -5,7 +5,9 @@ import * as fs from "node:fs";
 import { basename, isAbsolute, resolve } from "node:path";
 import { parseArgs, type Args } from "./argv";
 import { expandTilde } from "./paths";
-import { SHELL_VALUE_FLAGS, scriptOperand } from "./scripts";
+import { firstOperandIndex, SHELLS, scriptOperand } from "./scripts";
+
+export { SHELLS };
 import { type SimpleCommand, tokenize } from "./tokenize";
 import { unlayer } from "./unlayer";
 import type { PathOp } from "./types";
@@ -64,7 +66,6 @@ const DELETE = new Set(["rm", "unlink", "shred", "rmdir"]);
 const COPY = new Set(["cp", "mv", "rsync", "scp", "dd"]);
 
 const EXTENSION = /\.[A-Za-z0-9_]+$/;
-export const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
 const MAX_GLOB_MATCHES = 50;
 export const MAX_NESTING = 3;
 
@@ -223,19 +224,17 @@ export function scriptAfterC(argv: string[]): string | undefined {
     (token, position) => position > 0 && /^-[A-Za-z0-9]*c[A-Za-z0-9]*$/.test(token),
   );
   if (index <= 0) return undefined;
-  let firstOperand = -1;
-  for (let i = 1; i < argv.length; i += 1) {
-    const token = argv[i] as string;
-    if (SHELL_VALUE_FLAGS.has(token)) {
-      i += 1;
-      continue;
-    }
-    if (token.startsWith("-")) continue;
-    firstOperand = i;
-    break;
-  }
+  const firstOperand = firstOperandIndex(args.program, argv);
   if (firstOperand !== -1 && index > firstOperand) return undefined;
   return argv[index + 1];
+}
+
+/** Whether a shell only parses its script (`-n`) instead of running it. */
+export function isSyntaxCheck(program: string, argv: string[]): boolean {
+  if (!SHELLS.has(program)) return false;
+  const firstOperand = firstOperandIndex(program, argv);
+  const options = firstOperand === -1 ? argv.slice(1) : argv.slice(1, firstOperand);
+  return options.includes("-n") || options.includes("--noexec");
 }
 
 /** A path from a `cd`-relative command is pinned to the directory that command runs in. */
@@ -267,7 +266,7 @@ export function collectTargets(command: string, cwd: string, options: TargetOpti
     }
 
     // A shell's script input touches paths too; read it when the gate can.
-    if (SHELLS.has(args.program) && depth < MAX_NESTING) {
+    if (SHELLS.has(args.program) && !isSyntaxCheck(args.program, argv) && depth < MAX_NESTING) {
       const bodies = simple.heredocs ?? [];
       const operand = scriptOperand(args.program, argv);
       const file = operand === undefined ? undefined : options.readScript?.(operand);

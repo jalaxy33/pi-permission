@@ -60,7 +60,9 @@ describe("wrappers are peeled, so the inner command decides", () => {
     expect(action("nice --adjustment=5 ls")).toBe("allow");
     expect(action("setsid --wait ls")).toBe("allow");
     expect(action("stdbuf --output=L ls")).toBe("allow");
-    expect(action("time -v ls")).toBe("allow");
+    // `time -v` is not a bash keyword option, so it is not peeled.
+    expect(action("time -v ls")).toBe("ask");
+    expect(action("time -p ls")).toBe("allow");
   });
 
   test("a wrapper shape the table does not peel falls back to the wrapper rule", () => {

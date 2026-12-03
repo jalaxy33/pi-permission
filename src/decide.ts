@@ -1,7 +1,7 @@
 import { parseArgs, programWordIndex, type Args } from "./argv";
 import { matchRule } from "./match";
-import { MAX_NESTING, scriptAfterC, SHELLS } from "./ops";
-import { isCodeRunner, scriptHash, scriptOperand } from "./scripts";
+import { isSyntaxCheck, MAX_NESTING, scriptAfterC, SHELLS } from "./ops";
+import { flagCarriesCode, isCodeRunner, scriptHash, scriptOperand } from "./scripts";
 import { tokenizeDetailed, type SimpleCommand, type WordMeta } from "./tokenize";
 import { unlayer } from "./unlayer";
 import type { Action, CompiledRule, GateRules, Verdict } from "./types";
@@ -60,20 +60,33 @@ export function decideInput(
   if (!args) return undefined;
   const shell = SHELLS.has(args.program);
   if (!shell && !isCodeRunner(args.program)) return undefined;
-  // An option only belongs to the shell before the script name; `bash f.sh -n`
-  // still runs f.sh with `-n` as its argument.
-  const firstPositional = argv.findIndex((token, index) => index > 0 && !token.startsWith("-"));
-  const shellOptions = firstPositional === -1 ? argv.slice(1) : argv.slice(1, firstPositional);
-  if (scriptAfterC(argv) !== undefined) return undefined;
-  if (shell && shellOptions.includes("-n")) return undefined;
+  // `-n` only parses; `-c` names code inline. An option after the script name
+  // belongs to the script, not to the shell.
+  if (isSyntaxCheck(args.program, argv)) return undefined;
+
+  // A here-string replaces stdin, so a heredoc on the same command is not what
+  // the program reads.
+  const heredocs = simple.stdinText === undefined ? (simple.heredocs ?? []) : [];
+  const stdinFed =
+    simple.stdinPiped === true ||
+    simple.stdinText !== undefined ||
+    args.flags.has("-") ||
+    (shell && args.flags.has("-s")) ||
+    simple.redirects.some((redirect) => redirect.op === "<");
+
+  if (scriptAfterC(argv) !== undefined) {
+    // The inline code is judged by the caller. Its stdin is not.
+    if (heredocs.length > 0 || stdinFed) {
+      return unreadableScript(args.program, "it runs inline code that reads stdin, which the command text does not contain");
+    }
+    return undefined;
+  }
 
   let merged: Verdict | undefined;
   const collect = (verdict: Verdict | undefined) => {
     if (!verdict) return;
     merged = merged === undefined ? verdict : mergeVerdicts(merged, verdict);
   };
-
-  const heredocs = simple.heredocs ?? [];
   if (shell) {
     for (const body of heredocs) {
       collect(depth >= MAX_NESTING ? unreadable("nested script", body) : decide(body, rules, fallback, depth + 1, options));
@@ -112,13 +125,7 @@ export function decideInput(
     );
   }
 
-  const fromStdin =
-    simple.stdinPiped === true ||
-    simple.stdinText !== undefined ||
-    args.flags.has("-") ||
-    (shell && args.flags.has("-s")) ||
-    simple.redirects.some((redirect) => redirect.op === "<");
-  if (fromStdin) return unreadableScript(args.program, "its script arrives on stdin, which the command text does not contain");
+  if (stdinFed) return unreadableScript(args.program, "its script arrives on stdin, which the command text does not contain");
   return undefined;
 }
 
@@ -131,6 +138,10 @@ function grantKey(rule: CompiledRule, args: Args): string {
   const scope: string[] = [];
   if (rule.subcommand) scope.push(args.positional[0] ?? "");
   if (rule.args) scope.push(rule.args.find((word) => args.positional.includes(word)) ?? "");
+  // A rule that matches on the whole line, or on a flag that carries code, is
+  // about that exact invocation: `bun -e 'a'` must not approve `bun -e 'b'`.
+  const carriesValue = rule.anyFlag?.some((flag) => flagCarriesCode(args.program, flag)) === true;
+  if (rule.argvRegex || carriesValue) scope.push(scriptHash(args.joined));
   const flags = [...args.flags].filter(canonicalFlag).sort().join(",");
   const scopePart = scope.length > 0 ? `:${scope.join(",")}` : "";
   return `rule:${rule.id}${scopePart}:${flags}`;

@@ -122,16 +122,17 @@ Matching notes:
 - `$(...)`, backticks, `<(...)` and `>(...)` are parsed as commands and checked with the same rules, including inside double quotes. Single-quoted text stays text.
 - Text the splitter cannot resolve — an unterminated quote, `$(` or heredoc — asks with the reason `gate cannot inspect this command`. It is never treated as an allow.
 - Wrappers with a closed option table are peeled before matching, so the inner command decides: `time`, `nice`, `nohup`, `setsid`, `timeout`, `stdbuf`, `command`, and `env` when it only carries `VAR=VAL` words. A shape the table does not cover (`env -C dir`, `env -S`, `timeout -v`, `strace -o file`) is left whole and reaches the `dynamic-exec` rules, which ask.
-- Shell keywords are peeled too: `then`, `do`, `else`, `elif`, `if`, `while`, `until`, `!` and `{` precede a command; `for`, `in`, `case`, `fi`, `done`, `esac` and `}` never carry one. Word-exact and position zero only, so `cp a in` keeps its operand.
+- Shell keywords are peeled too: `then`, `do`, `else`, `elif`, `if`, `while`, `until`, `!`, `{` and `coproc` precede a command; `for`, `in`, `case`, `fi`, `done`, `esac` and `}` never carry one. Word-exact and position zero only, so `cp a in` keeps its operand. A `)` ends the command before it, so a subshell or a `case` arm is judged like any other command.
+- Bash syntax that names the command is read the way bash reads it: `$(...)`, backticks, `<(...)` and `>(...)` are commands; `$'...'` is decoded; a backslash-newline joins lines; `2>file` is a descriptor, not an argument; `${x:-a)b}` stays one word; a lone `[` is the test builtin, not a glob.
 - A word containing an expansion, escape or glob cannot name a program: `"$CMD"`, `\rm` and `r[m]` ask instead of matching. A quoted name (`'git'`) is still a name.
-- A program's script input is judged when the gate can see it:
+- A program's script input is judged when the gate can see it. When a here-string and a heredoc are on one command, the here-string is what the program reads.
   - a shell script in a file (`bash deploy.sh`) or a heredoc body on a shell (`bash <<EOF`) is tokenized and judged like the command line, and its paths go through the path rules;
   - a script in another language (`python job.py`) asks once per file content, granted as `opaque:<program>:file:<hash>`, or as `opaque:<program>:<path>` when the file cannot be read;
   - inline code written in the command (`python3 - <<'PY'`) asks and is granted as `opaque:<program>:heredoc`, because the text was on screen and can be approved;
   - a script that arrives on a pipe or a redirect (`curl … | bash`, `bash < f`, `sh -s`, `<<<`) asks and carries no grant key, because that text does not exist when the decision is made.
-- `-c` names inline code and is followed instead of read; `-n` parses without running, so it is not followed.
+- `-c` names inline code and is followed instead of read; when that code also reads stdin (`bash -c 'sh' <<EOF`), it asks. `-n`/`--noexec` parses without running, so neither the script nor its paths are followed. A clustered option keeps working: `bash -euo pipefail -c '…'` is still followed, and `bash -euo pipefail f.sh` still reads `f.sh`.
 - Precedence inside one simple command: `deny` → `allow` → `ask` → `defaultPermission.commands`.
-- "Allow for this session" remembers the rule and the flags: after allowing `rm -r build`, `rm -r dist` runs without asking, while `rm -rf dist` asks again. Flag order does not matter. A deny rule still blocks a granted command.
+- "Allow for this session" remembers the rule, the flags, and what the rule matched on: the subcommand (`terraform apply` does not approve `terraform destroy`), the argument, or — for a rule that matches the whole line or a flag carrying code — that exact line (`bun -e 'a'` does not approve `bun -e 'b'`). After allowing `rm -r build`, `rm -r dist` still runs without asking, while `rm -rf dist` asks again. Flag order does not matter, and a deny rule still blocks a granted command.
 
 ## Path rules
 
@@ -234,7 +235,7 @@ Fatal — the config cannot be honored and every gated tool is blocked:
 - an unknown `include` or `preset` id, or two equal ids in one `include` list;
 - the same rule id defined twice inside one ruleset or one config file;
 - the same rule id in two selected rulesets;
-- a config file or a selected ruleset file that is missing or not valid JSON.
+- a config file that is not valid JSON or cannot be read; a selected ruleset file that is missing or invalid.
 
 Warnings:
 

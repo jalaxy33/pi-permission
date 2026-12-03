@@ -23,7 +23,7 @@ interface PrefixSpec {
 }
 
 const SPECS: Record<string, PrefixSpec> = {
-  time: { flags: ["-p", "-v", "-q", "--verbose", "--quiet"] },
+  time: { flags: ["-p"] },
   nice: { valueFlags: ["-n", "--adjustment"], numericFlag: true },
   nohup: {},
   setsid: { flags: ["-f", "-c", "-w", "--fork", "--ctty", "--wait"] },
