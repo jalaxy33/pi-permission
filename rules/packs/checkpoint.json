@@ -1,0 +1,118 @@
+{
+  "$schema": "../../schema.json",
+  "description": "Moments that package a change: a commit, a pull request, a migration, an apply. Asking here is about seeing the change while it can still be reviewed, not about damage. Nothing in this pack is unrecoverable; the packs that guard damage stay separate.",
+  "commands": {
+    "ask": [
+      {
+        "id": "gh-pr",
+        "program": "gh",
+        "subcommand": ["pr"],
+        "argvRegex": "^gh\\s+pr\\s+(create|merge)\\b",
+        "reason": "opens or merges a pull request"
+      },
+      {
+        "id": "gh-release",
+        "program": "gh",
+        "subcommand": ["release"],
+        "argvRegex": "^gh\\s+release\\s+create\\b",
+        "reason": "publishes a release"
+      },
+      {
+        "id": "git-rebase",
+        "program": "git",
+        "subcommand": ["rebase"],
+        "unlessFlag": ["--continue", "--abort", "--skip", "--quit"],
+        "reason": "rewrites local history"
+      },
+      {
+        "id": "git-revert",
+        "program": "git",
+        "subcommand": ["revert"],
+        "unlessFlag": ["--continue", "--abort", "--skip", "--quit"],
+        "reason": "adds a commit that undoes another"
+      },
+      {
+        "id": "git-cherry-pick",
+        "program": "git",
+        "subcommand": ["cherry-pick"],
+        "unlessFlag": ["--continue", "--abort", "--skip", "--quit"],
+        "reason": "copies commits onto this branch"
+      },
+      {
+        "id": "git-tag-annotated",
+        "program": "git",
+        "subcommand": ["tag"],
+        "anyFlag": ["-a", "-s", "-m", "--annotate", "--sign", "--message"],
+        "reason": "names a point in history"
+      },
+      {
+        "id": "migrate-prisma",
+        "program": "prisma",
+        "subcommand": ["migrate", "db"],
+        "argvRegex": "\\b(deploy|dev|reset|push)\\b",
+        "reason": "changes the database schema"
+      },
+      {
+        "id": "migrate-alembic",
+        "program": "alembic",
+        "subcommand": ["upgrade", "downgrade", "stamp"],
+        "reason": "changes the database schema"
+      },
+      {
+        "id": "migrate-rails",
+        "program": ["rails", "rake"],
+        "args": ["db:migrate", "db:rollback", "db:reset", "db:setup", "db:seed"],
+        "reason": "changes the database schema"
+      },
+      {
+        "id": "migrate-goose",
+        "program": "goose",
+        "subcommand": ["up", "down", "redo", "reset"],
+        "reason": "changes the database schema"
+      },
+      {
+        "id": "migrate-sqlx",
+        "program": "sqlx",
+        "subcommand": ["migrate"],
+        "args": ["run", "revert"],
+        "reason": "changes the database schema"
+      },
+      {
+        "id": "migrate-sqlx-database",
+        "program": "sqlx",
+        "subcommand": ["database"],
+        "reason": "changes the database schema"
+      },
+      {
+        "id": "migrate-flyway",
+        "program": "flyway",
+        "subcommand": ["migrate", "undo", "repair", "clean"],
+        "reason": "changes the database schema"
+      },
+      {
+        "id": "migrate-knex",
+        "program": "knex",
+        "args": ["migrate:latest", "migrate:up", "migrate:rollback", "migrate:down"],
+        "reason": "changes the database schema"
+      },
+      {
+        "id": "migrate-django",
+        "program": "manage.py",
+        "subcommand": ["migrate"],
+        "reason": "changes the database schema"
+      },
+      {
+        "id": "kubectl-change",
+        "program": "kubectl",
+        "subcommand": ["apply", "patch", "replace", "rollout", "set", "scale", "create"],
+        "reason": "changes cluster state"
+      },
+      {
+        "id": "helm-change",
+        "program": "helm",
+        "subcommand": ["upgrade", "install", "rollback"],
+        "reason": "changes a release"
+      }
+    ]
+  }
+}

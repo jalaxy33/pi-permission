@@ -20,7 +20,7 @@ function project() {
 const ids = (rules: Array<{ id: string }>) => rules.map((rule) => rule.id);
 
 describe("shipped index", () => {
-  test("defines the four levels and the ten rulesets", () => {
+  test("defines the four levels and the shipped rulesets", () => {
     expect(Object.keys(builtin.presets ?? {})).toEqual(["minimal", "standard", "cautious", "paranoid"]);
     expect(Object.values(builtin.presets ?? {}).map((preset) => preset.level)).toEqual([1, 2, 3, 4]);
     expect(Object.keys(builtin.rulesets ?? {})).toEqual([
@@ -33,6 +33,7 @@ describe("shipped index", () => {
       "publish",
       "database",
       "infra",
+      "checkpoint",
       "unreadable",
       "dynamic-exec",
     ]);

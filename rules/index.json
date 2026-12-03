@@ -11,6 +11,7 @@
     "publish": "./packs/publish.json",
     "database": "./packs/database.json",
     "infra": "./packs/infra.json",
+    "checkpoint": "./packs/checkpoint.json",
     "unreadable": "./packs/unreadable.json",
     "dynamic-exec": "./packs/dynamic-exec.json"
   },
@@ -65,6 +66,7 @@
         "git-remote",
         "publish",
         "git-local",
+        "checkpoint",
         "unreadable",
         "dynamic-exec"
       ]
