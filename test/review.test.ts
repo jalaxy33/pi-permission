@@ -107,8 +107,10 @@ describe("an approval names what was approved", () => {
     expect(grants("git push origin main")).toEqual(["rule:git-push:push:"]);
   });
 
-  test("a rule without a subcommand still covers its whole flag set", () => {
-    expect(grants("rm -r build")).toEqual(grants("rm -r dist"));
+  test("a rule without a selector names the object the user saw", () => {
+    expect(grants("rm -r build")).not.toEqual(grants("rm -r dist"));
+    expect(grants("rm -r build")).toEqual(["rule:rm-recursive:build:-r"]);
+    expect(grants("sudo ls /root")).toEqual(["rule:sudo:ls:"]);
   });
 
   test("one command is gated by one rule, not two packs", () => {

@@ -148,7 +148,7 @@ describe("decide", () => {
     const first = run("rm -fr dist");
     const second = run("rm -rf dist");
     expect(first.grants).toEqual(second.grants);
-    expect(first.grants[0]).toBe("rule:rm-recursive:-f,-r");
+    expect(first.grants[0]).toBe("rule:rm-recursive:dist:-f,-r");
   });
 
   test("reports reasons and terminate for deny rules", () => {
@@ -196,6 +196,6 @@ describe("defaultPermission.commands", () => {
     const verdict = decide("mytool && sudo ls", config.commands, "ask");
     expect(verdict.action).toBe("ask");
     expect(verdict.grants).toContain("default:mytool:");
-    expect(verdict.grants).toContain("rule:sudo:");
+    expect(verdict.grants).toContain("rule:sudo:ls:");
   });
 });

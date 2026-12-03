@@ -67,7 +67,7 @@ describe("wrappers are peeled, so the inner command decides", () => {
 
   test("a wrapper shape the table does not peel falls back to the wrapper rule", () => {
     expect(run("time -o /tmp/x git push").grants[0]).toStartWith("rule:exec-wrapper:");
-    expect(run("timeout 5").grants).toEqual(["rule:exec-wrapper:"]);
+    expect(run("timeout 5").grants).toEqual(["rule:exec-wrapper:5:"]);
   });
 });
 

@@ -99,9 +99,12 @@ function toolTargets(
   return { paths: collectTargets(command, cwd, { readScript: read, isFile }), label: command, text: command };
 }
 
-/** A grant covers one rule and one operation: allowing a read leaves writes asking. */
-function pathGrantKey(hit: PathHit, op: PathOp): string {
-  return `path:${hit.rule}:${op}`;
+/**
+ * The approval names the file: a rule that asks about one path must not
+ * approve every other path it could match (`cat a.log` is not `cat b.log`).
+ */
+function pathGrantKey(hit: PathHit, op: PathOp, path: string): string {
+  return `path:${hit.rule}:${op}:${path}`;
 }
 
 interface PathAsk {
@@ -127,6 +130,8 @@ function decidePaths(
     const hits = matchPath(config.paths, target.path, cwd, target.op, {
       basenameOnly: target.basenameOnly,
     });
+    // `$VAR` operands cannot be resolved, so the basename is all there is.
+    const abs = target.basenameOnly ? target.path : resolveCandidate(target.path, cwd).abs;
 
     const denied = hits.find((hit) => hit.action === "deny");
     if (denied) {
@@ -148,7 +153,7 @@ function decidePaths(
           op: target.op,
           path: hit.path,
           reason: hit.reason,
-          grantKey: pathGrantKey(hit, target.op),
+          grantKey: pathGrantKey(hit, target.op, abs),
           fromRule: true,
         });
       }
@@ -156,7 +161,7 @@ function decidePaths(
     }
 
     const fallback = config.defaultPermission.paths;
-    const path = target.basenameOnly ? target.path : resolveCandidate(target.path, cwd).abs;
+    const path = abs;
     if (fallback === "allow") {
       trace?.({ where: "paths", action: "allow", source: { kind: "default", scope: "paths" }, subject: path });
       continue;
@@ -279,6 +284,7 @@ export function evaluate(
     readScript: read,
     isFile,
     facts: config.facts.ask,
+    cwd,
     trace,
   });
   if (verdict.action === "allow") return { kind: "allow" };

@@ -103,11 +103,13 @@ describe("extension", () => {
     expect(env.asked.length).toBe(2);
   });
 
-  test("session grant skips later prompts for the same rule and flags", async () => {
-    const env = await setup({ hasUI: true, keys: ["a"] });
+  test("session grant skips the same command and keeps a different path asking", async () => {
+    const env = await setup({ hasUI: true, keys: ["a", "a"] });
     expect(await env.call("rm -r build")).toBeUndefined();
+    expect(await env.call("rm -r build")).toBeUndefined();
+    // The approval named build, so dist is a new decision.
     expect(await env.call("rm -r dist")).toBeUndefined();
-    expect(env.asked.length).toBe(1);
+    expect(env.asked.length).toBe(2);
   });
 
   test("deny blocks without terminating", async () => {

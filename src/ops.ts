@@ -280,8 +280,11 @@ export function collectTargets(command: string, cwd: string, options: TargetOpti
     // A shell's script input touches paths too; read it when the gate can.
     if (SHELLS.has(args.program) && !isSyntaxCheck(args.program, argv)) {
       const bodies = simple.heredocs ?? [];
-      const operand = scriptOperand(args.program, argv, options.isFile);
-      const file = operand === undefined ? undefined : options.readScript?.(operand);
+      // The reader resolves against the session directory, so hand it the path
+      // this command actually runs: `cd sub && bash build` reads sub/build.
+      const here = (path: string) => (isAbsolute(path) || path.startsWith("~") ? path : resolve(current, path));
+      const operand = scriptOperand(args.program, argv, (path) => options.isFile?.(here(path)) === true);
+      const file = operand === undefined ? undefined : options.readScript?.(here(operand));
       for (const text of file === undefined ? bodies : [...bodies, file]) {
         const key = `${current}\u0000${scriptHash(text)}`;
         if (seen.has(key)) continue;

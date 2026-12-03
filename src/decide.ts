@@ -1,6 +1,7 @@
+import { isAbsolute, resolve } from "node:path";
 import { parseArgs, programWordIndex, type Args } from "./argv";
 import { matchRule } from "./match";
-import { isSyntaxCheck, scriptAfterC, scriptOptionIndex, SHELLS } from "./ops";
+import { cwdAfter, isSyntaxCheck, scriptAfterC, scriptOptionIndex, SHELLS } from "./ops";
 import { flagCarriesCode, isCodeRunner, scriptHash, scriptOperand } from "./scripts";
 import { tokenizeDetailed, type SimpleCommand, type WordMeta } from "./tokenize";
 import { unlayer } from "./unlayer";
@@ -35,6 +36,16 @@ function verdict(action: Action, matched: boolean): Verdict {
   return { action, reasons: [], grants: [], terminate: false, matched };
 }
 
+/**
+ * A relative path resolved against the directory the command runs in. `~` is
+ * left alone: the reader expands it, and resolving it here would make it
+ * relative to the wrong directory.
+ */
+function pinned(path: string, base: string | undefined): string {
+  if (!base || isAbsolute(path) || path.startsWith("~")) return path;
+  return resolve(base, path);
+}
+
 /** A `-c` script that reads a variable runs code this gate never sees. */
 function hasRuntimeExpansion(script: string): boolean {
   return /\$(?!\()/.test(script);
@@ -63,7 +74,7 @@ function stdinSubject(simple: SimpleCommand, options: DecideOptions): string {
   if (simple.stdinText !== undefined) return scriptHash(simple.stdinText);
   const redirect = simple.redirects.find((candidate) => candidate.op === "<");
   if (!redirect) return "";
-  const text = options.readScript?.(redirect.target);
+  const text = options.readScript?.(pinned(redirect.target, options.cwd));
   return text === undefined ? "" : scriptHash(text);
 }
 
@@ -118,15 +129,19 @@ export function decideInput(
     }
   }
 
-  const operand = scriptOperand(args.program, argv, options.isFile);
+  const isFile = options.isFile
+    ? (path: string) => options.isFile?.(pinned(path, options.cwd)) === true
+    : undefined;
+  const operand = scriptOperand(args.program, argv, isFile);
   if (operand !== undefined) {
+    const file = pinned(operand, options.cwd);
     // The file is keyed by its name: a script that names itself is read once.
-    const fileKey = `file:${operand}`;
+    const fileKey = `file:${file}`;
     if (!seen.has(fileKey)) {
       seen.add(fileKey);
-      const text = options.readScript?.(operand);
+      const text = options.readScript?.(file);
       if (text === undefined) {
-        collect(askFact(options.facts ?? [], "script-file", operand, options.trace));
+        collect(askFact(options.facts ?? [], "script-file", file, options.trace));
       } else if (shell) {
         const key = scriptHash(text);
         if (!seen.has(key)) {
@@ -162,10 +177,14 @@ function grantKey(rule: CompiledRule, args: Args): string {
   const scope: string[] = [];
   if (rule.subcommand) scope.push(args.positional[0] ?? "");
   if (rule.args) scope.push(rule.args.find((word) => args.positional.includes(word)) ?? "");
+  // A rule that names no subcommand, argument or line is about the object the
+  // user saw: `sudo ls` must not approve `sudo cat`, and `rm -r build` must
+  // not approve `rm -r /home`.
+  if (!rule.subcommand && !rule.args && rule.argvRegex === undefined) scope.push(args.positional[0] ?? "");
   // A rule that matches on the whole line, or on a flag that carries code, is
   // about that exact invocation: `bun -e 'a'` must not approve `bun -e 'b'`.
   const carriesValue = rule.anyFlag?.some((flag) => flagCarriesCode(args.program, flag)) === true;
-  if (rule.argvRegex || carriesValue) scope.push(scriptHash(args.joined));
+  if (rule.argvRegex !== undefined || carriesValue) scope.push(scriptHash(args.joined));
   const flags = [...args.flags].filter(canonicalFlag).sort().join(",");
   const scopePart = scope.length > 0 ? `:${scope.join(",")}` : "";
   return `rule:${rule.id}${scopePart}:${flags}`;
@@ -255,6 +274,8 @@ export interface DecideOptions {
   isFile?: (path: string) => boolean;
   /** The config's fact rules: what an unreadable fact does. */
   facts?: FactRule[];
+  /** Directory the command runs in, so `cd sub && bash deploy.sh` reads sub's file. */
+  cwd?: string;
   /** Script texts already judged in this call, so a cycle stops instead of repeating. */
   seen?: Set<string>;
   /** Receives every decision as it is made. Never read back. */
@@ -274,11 +295,12 @@ export function decide(
   // names itself stops instead of repeating, and a repeated verdict adds
   // nothing.
   const seen = options.seen ?? new Set<string>();
-  const inner: DecideOptions = { ...options, seen };
   const facts = options.facts ?? [];
   const split = tokenizeDetailed(command);
+  let current = options.cwd ?? "";
 
   for (const simple of split.commands) {
+    const inner: DecideOptions = { ...options, seen, cwd: current === "" ? undefined : current };
     const argv = unlayer(simple.argv);
     if (!argv) continue;
     // `FOO=1 "$CMD" x` puts the program one word later than the segment start.
@@ -292,6 +314,7 @@ export function decide(
     const input = decideInput(simple, argv, rules, fallback, depth, inner);
     if (input) mergeInto(merged, input);
 
+    if (current !== "") current = cwdAfter(simple, current);
     const script = scriptAfterC(argv);
     if (script === undefined) continue;
     // An empty `-c` value is a script the shell built: `bash -c "$(cat p.sh)"`.

@@ -59,7 +59,7 @@ describe("command gate", () => {
 
   test("prompts carry the grant keys of every matched rule", () => {
     const decision = run("bash", { command: "rm -r build" });
-    expect(decision).toMatchObject({ kind: "prompt", grantKeys: ["rule:rm-recursive:-r"] });
+    expect(decision).toMatchObject({ kind: "prompt", grantKeys: ["rule:rm-recursive:build:-r"] });
   });
 
   test("a granted ask rule does not lift a deny rule elsewhere in the chain", () => {
@@ -146,7 +146,7 @@ describe("path rules", () => {
       title: "Protected path",
       reason: `pi-permission: env-ask protects ${join(item.project, ".env")}`,
       label: `read ${join(item.project, ".env")}`,
-      grantKeys: ["path:env-ask:read"],
+      grantKeys: [`path:env-ask:read:${join(item.project, ".env")}`],
     });
   });
 
@@ -155,8 +155,8 @@ describe("path rules", () => {
       paths: pathRules([{ id: "env-ask", patterns: [".env"], action: "ask" }]),
     });
     expect(
-      evaluate(ask, "bash", { command: "echo x >> .env" }, item.project, (key) => key === "path:env-ask:read"),
-    ).toMatchObject({ kind: "prompt", grantKeys: ["path:env-ask:write"] });
+      evaluate(ask, "bash", { command: "echo x >> .env" }, item.project, (key) => key === `path:env-ask:read:${join(item.project, ".env")}`),
+    ).toMatchObject({ kind: "prompt", grantKeys: [`path:env-ask:write:${join(item.project, ".env")}`] });
   });
 
   test("a deny rule wins over an allow rule", () => {
@@ -189,8 +189,8 @@ describe("path rules", () => {
       ]),
     });
     expect(
-      evaluate(mixed, "read", { path: join(item.project, ".env") }, item.project, (key) => key === "path:first:read"),
-    ).toMatchObject({ kind: "prompt", grantKeys: ["path:second:read"] });
+      evaluate(mixed, "read", { path: join(item.project, ".env") }, item.project, (key) => key === `path:first:read:${join(item.project, ".env")}`),
+    ).toMatchObject({ kind: "prompt", grantKeys: [`path:second:read:${join(item.project, ".env")}`] });
   });
 });
 

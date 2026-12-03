@@ -132,7 +132,7 @@ Matching notes:
   - a script that arrives on stdin (`curl … | bash`, `bash < f`, `sh -s`, `<<<`, `<(…)`) is a `script-stdin` fact. A redirect or a here-string gives it a subject, so it can be remembered; a pipe does not.
 - `-c` names inline code and is followed instead of read; when that code also reads stdin (`bash -c 'sh' <<EOF`), it is a `script-stdin` fact. `-n`/`--noexec` parses without running, so neither the script nor its paths are followed. A clustered option keeps working: `bash -euo pipefail -c '…'` is still followed, and `bash -euo pipefail f.sh` still reads `f.sh`. A bare operand that names a file is a script (`bash build`), and one that does not is left to the shell (`bash missing` is not a prompt).
 - Precedence inside one simple command: `deny` → `allow` → `ask` → `defaultPermission.commands`.
-- "Allow for this session" remembers the rule, the flags, and what the rule matched on: the subcommand (`terraform apply` does not approve `terraform destroy`), the argument, or — for a rule that matches the whole line or a flag carrying code — that exact line (`bun -e 'a'` does not approve `bun -e 'b'`). After allowing `rm -r build`, `rm -r dist` still runs without asking, while `rm -rf dist` asks again. Flag order does not matter, and a deny rule still blocks a granted command. A fact rule remembers `fact:<rule id>:<subject>`, where the subject is the file content, the script text or the command line; a fact with no subject (a pipe) offers no session option at all.
+- "Allow for this session" remembers the rule, the flags, and what the user saw: the subcommand (`terraform apply` does not approve `terraform destroy`), the argument, the first argument of a rule that names no subcommand or argument (`sudo ls` does not approve `sudo cat`, `rm -r build` does not approve `rm -r dist`), or — for a rule that matches the whole line or a flag carrying code — that exact line (`bun -e 'a'` does not approve `bun -e 'b'`). Flag order does not matter, and a deny rule still blocks a granted command. A fact rule remembers `fact:<rule id>:<subject>`, where the subject is the file content, the script text or the command line; a fact with no subject (a pipe) offers no session option at all.
 
 ## Facts
 
@@ -211,7 +211,7 @@ Matching:
 
 For bash commands the gate reads redirections, path arguments of known programs, path-looking arguments of unknown ones, `sed -i`, `mv` sources (as deletes), nested `sh -c` and script files, stopping when a script repeats; `cd` inside the string changes the directory for later commands. Globs are expanded before matching, so `cat .env*` is caught for files that exist; `$VAR` operands match by basename only, with or without a file extension.
 
-"Allow for this session" remembers `path:<rule id>:<op>`: allowing a read leaves writes and deletes asking.
+"Allow for this session" remembers `path:<rule id>:<op>:<absolute path>`: a read of one file leaves writes, deletes and every other file asking.
 
 ## `defaultPermission`
 

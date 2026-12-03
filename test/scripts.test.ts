@@ -81,7 +81,7 @@ describe("a script the command feeds to an interpreter", () => {
 
   test("a script that cannot be read is granted by path", () => {
     const decision = gate("bash missing.sh");
-    expect(decision).toMatchObject({ kind: "prompt", grantKeys: ["fact:unreadable-script-file:missing.sh"] });
+    expect(decision).toMatchObject({ kind: "prompt", grantKeys: [`fact:unreadable-script-file:${join(item.project, "missing.sh")}`] });
   });
 
   test("a target without source code is not a script", () => {
@@ -143,5 +143,51 @@ describe("a script the shell substitutes", () => {
 
   test("nesting is followed by content, not by a depth limit", () => {
     expect(action(`sh -c "sh -c \\"sh -c 'git push'\\""`)).toBe("prompt");
+  });
+});
+
+describe("a command runs in the directory it reached", () => {
+  item.file("sub/deploy.sh", "rm -rf build\n");
+  item.file("sub/deploy", "rm -rf build\n");
+  item.file("deploy.sh", "echo safe\n");
+
+  test("cd sub reads sub's script, not the one at the root", () => {
+    expect(action("bash deploy.sh")).toBe("allow");
+    expect(action("cd sub && bash deploy.sh")).toBe("prompt");
+  });
+
+  test("a bare operand that is a file is looked for in the same directory", () => {
+    expect(action("cd sub && bash deploy")).toBe("prompt");
+    // There is no `deploy` at the root, so this is not a script.
+    expect(action("bash deploy")).toBe("allow");
+  });
+
+  test("a home path is left for the reader to expand", () => {
+    const seen: string[] = [];
+    decide("bash ~/deploy.sh", config.commands, "allow", 0, {
+      cwd: "/tmp/elsewhere",
+      facts: config.facts.ask,
+      readScript: (path) => {
+        seen.push(path);
+        return "echo hi\n";
+      },
+    });
+    expect(seen).toEqual(["~/deploy.sh"]);
+  });
+
+  test("an unreadable script is named by the path it was looked for at", () => {
+    const decision = gate("cd sub && bash missing.sh");
+    expect(decision.kind).toBe("prompt");
+    expect(decision.kind === "prompt" && decision.grantKeys[0]).toBe(
+      `fact:unreadable-script-file:${join(item.project, "sub", "missing.sh")}`,
+    );
+  });
+});
+
+describe("the path layer reads the same script the command runs", () => {
+  item.file("sub/readenv", "cat .env\n");
+
+  test("a bare script after cd is read for path rules too", () => {
+    expect(gate("cd sub && bash readenv").kind).toBe("block");
   });
 });
