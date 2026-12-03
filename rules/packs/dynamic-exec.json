@@ -1,6 +1,6 @@
 {
   "$schema": "../../schema.json",
-  "description": "Programs that run another command, or code the gate cannot read. A wrapper hides the real program from the rule matcher, so it asks instead of guessing.",
+  "description": "Programs that run another command, or code the gate cannot read. A wrapper with a closed option table is peeled before matching, so this ruleset holds what stays whole: a command that only exists at runtime, or code in another language.",
   "commands": {
     "allow": [
       {
@@ -25,15 +25,9 @@
       {
         "id": "exec-wrapper",
         "program": [
-          "time",
-          "nice",
-          "nohup",
-          "setsid",
-          "timeout",
           "watch",
           "strace",
           "ltrace",
-          "stdbuf",
           "ionice",
           "chrt",
           "taskset",

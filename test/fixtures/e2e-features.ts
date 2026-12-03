@@ -148,8 +148,8 @@ const kind = (decision: { kind: string }) => decision.kind;
   check("o3 read outside passes", kind(p.run("read", { path: join(work, "loose.txt") })) === "allow");
   check("o4 allowPaths passes", kind(p.run("write", { path: join(shared, "button.tsx") })) === "allow");
   check("o5 /tmp is allowed by default", kind(p.run("write", { path: "/tmp/pi-permission-loose.txt" })) === "allow");
-  check("o6 a grant covers the directory", kind(p.run("write", { path: join(work, "a", "b.txt") }, [`outside:${work}/a`])) === "allow");
-  check("o7 the grant does not cover a sibling", kind(p.run("write", { path: join(work, "c.txt") }, [`outside:${work}/a`])) === "prompt");
+  check("o6 a grant covers the exact path", kind(p.run("write", { path: join(work, "a", "b.txt") }, [`outside:${join(work, "a", "b.txt")}`])) === "allow");
+  check("o7 the grant does not cover a sibling", kind(p.run("write", { path: join(work, "c.txt") }, [`outside:${join(work, "a", "b.txt")}`])) === "prompt");
 
   symlinkSync(join(work, "loose.txt"), join(p.proj, "escape-link"));
   check("o8 symlink to outside asks", kind(p.run("write", { path: "escape-link" })) === "prompt");
@@ -341,8 +341,9 @@ async function harness(
   await h.start();
   const outsideDir = join(work, "granted");
   check("u16 outside write allowed", (await h.call("write", { path: join(outsideDir, "a.txt") })) === undefined);
-  check("u17 the grant covers the directory", (await h.call("write", { path: join(outsideDir, "b", "c.txt") })) === undefined);
-  check("u18 one prompt for both", h.asked.length === 1, h.asked);
+  check("u17 the grant covers that path again", (await h.call("write", { path: join(outsideDir, "a.txt") })) === undefined);
+  check("u18 a sibling asks again", (await h.call("write", { path: join(outsideDir, "b.txt") })) === undefined);
+  check("u19 two prompts, one per path", h.asked.length === 2, h.asked);
 }
 
 {
@@ -350,7 +351,7 @@ async function harness(
   await h.start();
   await h.permission();
   const line = h.notes.join("\n");
-  check("u19 /permission names the preset", line.includes("preset cautious (level 3)"), line);
+  check("u20 /permission names the preset", line.includes("preset cautious (level 3)"), line);
   check("u20 /permission counts rules", /pi-permission: preset cautious \(level 3\) · \d+ deny \/ \d+ ask \/ \d+ allow rules, \d+ path rules/.test(line), line);
   check("u21 /permission lists rulesets", line.includes("rulesets: irreversible"), line);
   check("u22 /permission names sources", line.includes("sources:"), line);

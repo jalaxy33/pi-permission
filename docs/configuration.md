@@ -118,7 +118,8 @@ Matching notes:
 - `sh -c '...'` and other shell `-c` scripts are checked like top-level commands, three levels deep. A deeper script, and a script that reads a variable (`sh -c "$DEPLOY"`), asks.
 - `$(...)`, backticks, `<(...)` and `>(...)` are parsed as commands and checked with the same rules, including inside double quotes. Single-quoted text stays text.
 - Text the splitter cannot resolve — an unterminated quote, `$(` or heredoc — asks with the reason `gate cannot inspect this command`. It is never treated as an allow.
-- A wrapper in front of a command (`env`, `command`, `nice`, `nohup`, `timeout`, …) hides the real program from `program`. The `dynamic-exec` ruleset asks about those programs instead of trying to unwrap them: unwrapping has to know each wrapper's option table, and `env -C dir`, `nice -n 5`, `xargs -I {}` all defeat positional skipping.
+- Wrappers with a closed option table are peeled before matching, so the inner command decides: `time`, `nice`, `nohup`, `setsid`, `timeout`, `stdbuf`, `command`, and `env` when it only carries `VAR=VAL` words. A shape the table does not cover (`env -C dir`, `env -S`, `timeout -v`, `strace -o file`) is left whole and reaches the `dynamic-exec` rules, which ask.
+- Shell keywords are peeled too: `then`, `do`, `else`, `elif`, `if`, `while`, `until`, `!` and `{` precede a command; `for`, `in`, `case`, `fi`, `done`, `esac` and `}` never carry one. Word-exact and position zero only, so `cp a in` keeps its operand.
 - Precedence inside one simple command: `deny` → `allow` → `ask` → `defaultPermission.commands`.
 - "Allow for this session" remembers the rule and the flags: after allowing `rm -r build`, `rm -r dist` runs without asking, while `rm -rf dist` asks again. Flag order does not matter. A deny rule still blocks a granted command.
 
@@ -165,7 +166,7 @@ Matching:
 - If the path exists, its real path is matched as well, so symlinks do not bypass a rule. A symlink whose target does not exist yet is followed too.
 - `*` does not cross `/`; `**` does.
 
-For bash commands the gate reads redirections, path arguments of known programs, path-looking arguments of unknown ones, `sed -i`, `mv` sources (as deletes), and nested `sh -c` (three levels); `cd` inside the string changes the directory for later commands. Globs are expanded before matching, so `cat .env*` is caught for files that exist; `$VAR` operands match by basename only.
+For bash commands the gate reads redirections, path arguments of known programs, path-looking arguments of unknown ones, `sed -i`, `mv` sources (as deletes), and nested `sh -c` (three levels); `cd` inside the string changes the directory for later commands. Globs are expanded before matching, so `cat .env*` is caught for files that exist; `$VAR` operands match by basename only, with or without a file extension.
 
 "Allow for this session" remembers `path:<rule id>:<op>`: allowing a read leaves writes and deletes asking.
 
@@ -203,7 +204,7 @@ Built-in allow list: `/tmp/**`, `/dev/**`, `~/.pi/agent/**`, `~/.cache/**`, `~/.
 
 Only writes and deletes are checked. Reads outside the workspace are not gated, and `mode: block` does not stop them either; use a path rule for files that must never be read.
 
-Paths are resolved to their real location first, so a symlink inside the workspace that points outside is outside, and the allow list is matched against where the write lands rather than the link itself. A symlinked workspace stays inside. "Allow for this session" remembers the directory of the approved path, including everything below it.
+Paths are resolved to their real location first, so a symlink inside the workspace that points outside is outside, and the allow list is matched against where the write lands rather than the link itself. A symlinked workspace stays inside. "Allow for this session" remembers the exact path that was approved. A directory grant belongs in `outsideCwd.allowPaths`, where it is written down and visible.
 
 ## `enabled`
 

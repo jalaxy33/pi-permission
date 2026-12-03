@@ -2,6 +2,7 @@ import { parseArgs, type Args } from "./argv";
 import { matchRule } from "./match";
 import { MAX_NESTING, scriptAfterC } from "./ops";
 import { tokenizeDetailed } from "./tokenize";
+import { unlayer } from "./unlayer";
 import type { Action, CompiledRule, GateRules, Verdict } from "./types";
 
 const RANK: Record<Action, number> = { allow: 0, ask: 1, deny: 2 };
@@ -100,9 +101,11 @@ export function decide(command: string, rules: GateRules, fallback: Action = "al
   for (const hazard of split.hazards) mergeInto(merged, unreadable(hazard));
 
   for (const simple of split.commands) {
-    mergeInto(merged, decideOne(simple.argv, rules, fallback));
+    const argv = unlayer(simple.argv);
+    if (!argv) continue;
+    mergeInto(merged, decideOne(argv, rules, fallback));
 
-    const script = scriptAfterC(simple.argv);
+    const script = scriptAfterC(argv);
     if (!script) continue;
     if (depth >= MAX_NESTING) {
       mergeInto(merged, unreadable("nested script"));

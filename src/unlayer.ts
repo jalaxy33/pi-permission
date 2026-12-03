@@ -1,0 +1,48 @@
+/**
+ * Peels the layers between a command string and the program that runs.
+ *
+ * Two things hide a program from the rule matcher:
+ *
+ * - shell keywords, which the splitter leaves in front of the command
+ *   (`if true; then rm -rf x; fi` puts `then` where the program should be);
+ * - wrapper programs whose own argv carries the real command.
+ *
+ * Only wrappers with a closed option table are peeled here. `env -S`, `xargs`,
+ * `find -exec`, `busybox`, `eval` and `source` build or hide their command at
+ * runtime, so they stay whole and remain a reason to ask.
+ */
+
+import { stripPrefixes } from "./prefixes";
+
+/** Segments that never carry a command of their own. */
+const SKIP_WORDS = new Set(["for", "in", "case", "fi", "done", "esac", "}"]);
+
+/** Keywords that precede a command; the command follows them. */
+const PREFIX_WORDS = new Set(["then", "do", "else", "elif", "if", "while", "until", "!", "{"]);
+
+/**
+ * The innermost command of one simple command, or undefined when the segment
+ * holds no command at all. Word-exact, position zero only: `cp a in` keeps `in`
+ * as an operand.
+ */
+export function unlayer(argv: string[]): string[] | undefined {
+  let current = argv;
+
+  for (let step = 0; step < 4; step += 1) {
+    const head = current[0];
+    if (head === undefined) return current;
+    if (SKIP_WORDS.has(head)) return undefined;
+    if (PREFIX_WORDS.has(head)) {
+      current = current.slice(1);
+      continue;
+    }
+    const stripped = stripPrefixes(current);
+    if (stripped !== current && stripped.length > 0) {
+      current = stripped;
+      continue;
+    }
+    return current;
+  }
+
+  return current;
+}

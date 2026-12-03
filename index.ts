@@ -8,6 +8,8 @@ export default async function permission(pi: ExtensionAPI) {
   const sessionGrants = new SessionGrants();
 
   const reload = (cwd: string, trusted: boolean, notify: (message: string) => void) => {
+    // Grants name decisions made under the old rules; they cannot outlive a reload.
+    sessionGrants.clear();
     config = loadConfig(cwd, trusted);
     for (const warning of config.warnings) notify(`pi-permission: ${warning}`);
   };

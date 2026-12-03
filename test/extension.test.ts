@@ -207,11 +207,13 @@ describe("outside workspace gate", () => {
     expect(await env.callTool("write", { path: outside })).toBeUndefined();
   });
 
-  test("a session grant covers the directory", async () => {
-    const env = await setup({ hasUI: true, keys: ["a"] });
+  test("a session grant covers the exact path only", async () => {
+    const env = await setup({ hasUI: true, keys: ["a", "n"] });
     expect(await env.callTool("write", { path: outside })).toBeUndefined();
-    expect(await env.callTool("write", { path: "/pi-permission-other.txt" })).toBeUndefined();
-    expect(env.asked.length).toBe(1);
+    expect(await env.callTool("write", { path: outside })).toBeUndefined();
+    const sibling = await env.callTool("write", { path: "/pi-permission-other.txt" });
+    expect(sibling?.block).toBe(true);
+    expect(env.asked.length).toBe(2);
   });
 
   test("reads outside the workspace do not prompt", async () => {

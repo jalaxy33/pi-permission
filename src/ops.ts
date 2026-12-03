@@ -6,6 +6,7 @@ import { basename, isAbsolute, resolve } from "node:path";
 import { parseArgs, type Args } from "./argv";
 import { expandTilde } from "./paths";
 import { type SimpleCommand, tokenize } from "./tokenize";
+import { unlayer } from "./unlayer";
 import type { PathOp } from "./types";
 
 const READ = new Set([
@@ -91,11 +92,15 @@ function expandGlob(value: string, cwd: string): string[] {
   }
 }
 
-/** `$VAR` operands cannot be resolved: keep the literal basename for matching. */
+/**
+ * `$VAR` operands cannot be resolved: keep the literal basename for matching, so
+ * `cat "$HOME/.ssh/id_rsa"` still reaches the rule for `id_rsa`.
+ */
 function unresolvedBasename(value: string): string | undefined {
-  const suffix = basename(value);
+  const cut = Math.max(value.lastIndexOf("/"), value.lastIndexOf("\\"));
+  const suffix = cut === -1 ? value : value.slice(cut + 1);
   if (!suffix || suffix.startsWith("$")) return undefined;
-  return EXTENSION.test(suffix) ? suffix : undefined;
+  return suffix;
 }
 
 function flagValueOf(token: string): string | undefined {
@@ -230,10 +235,13 @@ export function collectTargets(command: string, cwd: string, depth = 0): PathTar
   let current = cwd;
 
   for (const simple of tokenize(command)) {
-    const args = parseArgs(simple.argv);
+    const argv = unlayer(simple.argv);
+    if (!argv) continue;
+    const args = parseArgs(argv);
     if (!args) continue;
-    for (const target of targetsOf(args, simple, current)) targets.push(pin(target, current, cwd));
-    const script = scriptAfterC(simple.argv);
+    const peeled = { ...simple, argv };
+    for (const target of targetsOf(args, peeled, current)) targets.push(pin(target, current, cwd));
+    const script = scriptAfterC(argv);
     if (script && depth < MAX_NESTING) {
       for (const target of collectTargets(script, current, depth + 1)) targets.push(pin(target, current, cwd));
     }

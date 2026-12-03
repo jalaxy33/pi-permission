@@ -29,7 +29,7 @@ Then run `/reload`.
 | Key | Action |
 |---|---|
 | `y` / `Enter` | allow once |
-| `a` | allow this rule with these flags, this rule and operation, or this directory, for the rest of the session |
+| `a` | allow this rule with these flags, this rule and operation, or this exact path, for the rest of the session |
 | `n` / `Esc` / `Ctrl+C` | deny; the turn continues |
 | `s` | deny and stop the turn |
 | `j` / `k` / `↑` / `↓` · `o` | scroll · expand the command view |
@@ -100,7 +100,7 @@ Field-by-field reference and matching rules: [docs/configuration.md](docs/config
 | `publish` | package publishing (`npm`, `bun`, `pnpm`, `yarn`, `cargo`, `gem`), `gh delete` |
 | `database` | `dropdb`, SQL `DROP`/`TRUNCATE`, Redis `FLUSH` |
 | `infra` | terraform apply/destroy, kubectl delete/drain, helm uninstall, docker volume/prune |
-| `dynamic-exec` | programs that run another command or inline code: `env`, `command`, `eval`, `source`, `timeout`, `nice`, `nohup`, `setsid`, `strace`, `xargs`, `busybox`, `find -exec`/`-delete`, `python -c`, `node -e`, `deno eval`, `perl -e`, `awk 'BEGIN{system(...)}'`, `pwsh` |
+| `dynamic-exec` | programs whose real command cannot be read: `env` with flags, `eval`, `source`, `exec`, `strace`, `xargs`, `busybox`, `find -exec`/`-delete`, `python -c`, `node -e`, `deno eval`, `perl -e`, `awk 'BEGIN{system(...)}'`, `pwsh` |
 
 ## Presets
 
@@ -111,11 +111,15 @@ Field-by-field reference and matching rules: [docs/configuration.md](docs/config
 | `cautious` | 3 | `standard` + `bulk-delete`, `database`, `infra`, `git-remote`, `publish` |
 | `paranoid` | 4 | `cautious` + `git-local` |
 
-Every preset also includes `dynamic-exec`. It does not add risk levels, it closes a hole in reading the command: `timeout 60 git push` puts `timeout` where the matcher looks for `git`, so the gate asks about the wrapper rather than letting the real command through. Refusing to guess is the only answer that holds for every wrapper.
+Every preset also includes `dynamic-exec`. It does not add risk levels, it closes a hole in reading the command: a program can hide the real command behind another one, and asking about the wrapper is the only answer that works for the ones with no closed option table.
 
 The shipped default is `standard`: `git add`/`commit` and `rm -rf node_modules` stay quiet, while `sudo`, `.env`, device writes and git history rewrites are still gated. Move up a level for more prompts, or list the rulesets you want.
 
-If you do not want wrapper prompts, drop the ruleset for your config and accept that `timeout 60 git push` runs unguarded:
+Wrappers with a closed option table are peeled before matching, so the inner command decides and the prompt names it: `timeout 60 git push` asks because it is a push, `time ls` runs because it is `ls`. Peeling covers `time`, `nice`, `nohup`, `setsid`, `timeout`, `stdbuf`, `command`, and `env` in its `VAR=VAL` form. `env -S`, `xargs`, `find -exec`, `busybox`, `eval` and `source` stay whole: their command exists only at runtime.
+
+Shell keywords are peeled the same way, so `if …; then rm -rf x; fi` and `for f in *; do rm -rf "$f"; done` are judged by the command they run.
+
+If you do not want the remaining prompts, drop the ruleset for your config and accept that those programs run unguarded:
 
 ```json
 { "preset": { "id": "paranoid", "remove": ["dynamic-exec"] } }
@@ -127,6 +131,7 @@ A guard, not a sandbox. It sees the command text and the paths in it, so anythin
 
 - Downloaded code is not inspected: `npx some-package`, `curl … | sh` and `at`/`cron` hand off to something the gate never reads.
 - Shell aliases and functions are not expanded. `sh -c '...'` is followed three levels deep and then treated as unreadable, and a script that reads a variable (`sh -c "$DEPLOY"`) asks.
+- A word that contains an expansion cannot name a program: `"$CMD" rm -rf x` asks instead of matching a program called `$CMD`.
 - A program can read anything the user can once it runs: `python tools/build.py` is allowed, and the script may open `.env` itself. `dynamic-exec` only covers inline code (`python -c`), which is why the pack exists.
 - Reads outside the workspace are not gated: a path rule is the only check on what the agent may read.
 - Symlinks are followed: a link inside the workspace that points outside is treated as outside, and a path rule matches the file the link resolves to.

@@ -246,7 +246,7 @@ describe("outside workspace", () => {
       title: "Outside workspace",
       reason: `outside workspace: ${outside}`,
       label: `write ${outside}`,
-      grantKeys: [`outside:${outsideDir}`],
+      grantKeys: [`outside:${outside}`],
     });
   });
 
@@ -254,13 +254,14 @@ describe("outside workspace", () => {
     expect(run("read", { path: outside })).toEqual({ kind: "allow" });
   });
 
-  test("an outside grant allows the directory and below it", () => {
-    expect(run("write", { path: outside }, [`outside:${outsideDir}`])).toEqual({ kind: "allow" });
-    expect(run("write", { path: join(outsideDir, "sibling.txt") }, [`outside:${outsideDir}`])).toEqual({
-      kind: "allow",
+  test("an outside grant names one path, not its directory", () => {
+    // Approving `tee /root/.bashrc` must not also approve a sibling write.
+    expect(run("write", { path: outside }, [`outside:${outside}`])).toEqual({ kind: "allow" });
+    expect(run("write", { path: join(outsideDir, "sibling.txt") }, [`outside:${outside}`])).toMatchObject({
+      kind: "prompt",
     });
-    expect(run("write", { path: join(outsideDir, "nested", "deeper.txt") }, [`outside:${outsideDir}`])).toEqual({
-      kind: "allow",
+    expect(run("write", { path: join(outsideDir, "nested", "deeper.txt") }, [`outside:${outside}`])).toMatchObject({
+      kind: "prompt",
     });
   });
 

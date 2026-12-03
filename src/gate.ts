@@ -30,20 +30,13 @@ function isDirectory(path: string): boolean {
   }
 }
 
-/** The session grant for an outside path covers its directory: a file one level up. */
+/**
+ * The session grant for an outside path names that path only. Approving
+ * `tee /root/.bashrc` must not also approve `tee /root/.ssh/authorized_keys`;
+ * a directory grant belongs in `outsideCwd.allowPaths`, where it is visible.
+ */
 function outsideGrantKey(path: string): string {
-  return `outside:${isDirectory(path) ? path : dirname(path)}`;
-}
-
-/** A granted directory also covers everything below it. */
-function grantedOutside(path: string, hasGrant: (key: string) => boolean): boolean {
-  let dir = path;
-  while (true) {
-    if (hasGrant(`outside:${dir}`)) return true;
-    const parent = dirname(dir);
-    if (parent === dir) return false;
-    dir = parent;
-  }
+  return `outside:${path}`;
 }
 
 export type GateDecision =
@@ -185,7 +178,7 @@ export function evaluate(
   if (targets) {
     for (const target of targets.paths) {
       const hit = checkOutside(config.outside, target.path, cwd, target.op);
-      if (!hit || grantedOutside(hit.path, hasGrant)) continue;
+      if (!hit || hasGrant(outsideGrantKey(hit.path))) continue;
       const reason = `outside workspace: ${hit.path}`;
       if (hit.mode === "block") return { kind: "block", reason: `pi-permission: ${reason}` };
       return {
