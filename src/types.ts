@@ -25,8 +25,6 @@ export interface Rule {
   unlessFlag?: string[];
   /** Last resort: regex over the joined argv of one simple command. */
   argvRegex?: string;
-  /** `"line"`: an approval covers this command line only, not the subcommand. */
-  scope?: "line";
   reason?: string;
   terminate?: boolean;
 }

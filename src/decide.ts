@@ -2,7 +2,7 @@ import { isAbsolute, resolve } from "node:path";
 import { parseArgs, programWordIndex, type Args } from "./argv";
 import { matchRule } from "./match";
 import { cwdAfter, isSyntaxCheck, scriptAfterC, scriptOptionIndex, SHELLS } from "./ops";
-import { flagCarriesCode, isCodeRunner, scriptHash, scriptOperand } from "./scripts";
+import { isCodeRunner, scriptHash, scriptOperand } from "./scripts";
 import { tokenizeDetailed, type SimpleCommand, type WordMeta } from "./tokenize";
 import { unlayer } from "./unlayer";
 import type { Action, CompiledRule, FactKind, FactRule, GateRules, Section, Trace, Verdict } from "./types";
@@ -169,36 +169,30 @@ export function decideInput(
 }
 
 /**
- * A session grant covers one rule with the same flags, and with the same
- * subcommand or argument the rule matched on: `terraform apply` must not
- * approve `terraform destroy`.
+ * The command as one canonical string: flags sorted, words in order. Two
+ * spellings of the same command (`rm -fr x`, `rm -rf x`) are one decision.
+ */
+function commandLine(args: Args): string {
+  // A cluster is already present as its letters (`-rf` comes with `-r`, `-f`),
+  // so dropping it keeps flag order and clustering out of the key.
+  const flags = [...args.flags]
+    .filter((flag) => flag.startsWith("-") && !/^-[A-Za-z0-9]{2,}$/.test(flag))
+    .sort();
+  return [args.program, ...flags, ...args.positional].join(" ");
+}
+
+/**
+ * An approval names the command line the user saw, and nothing wider: the
+ * same rule on another line is a new decision. Approving one command must
+ * never cover a command that was not shown.
  */
 function grantKey(rule: CompiledRule, args: Args): string {
-  const scope: string[] = [];
-  if (rule.subcommand) scope.push(args.positional[0] ?? "");
-  if (rule.args) scope.push(rule.args.find((word) => args.positional.includes(word)) ?? "");
-  // A rule that names no subcommand, argument or line is about the object the
-  // user saw: `sudo ls` must not approve `sudo cat`, and `rm -r build` must
-  // not approve `rm -r /home`.
-  if (!rule.subcommand && !rule.args && rule.argvRegex === undefined) scope.push(args.positional[0] ?? "");
-  // A rule that matches on the whole line, or on a flag that carries code, is
-  // about that exact invocation: `bun -e 'a'` must not approve `bun -e 'b'`.
-  const carriesValue = rule.anyFlag?.some((flag) => flagCarriesCode(args.program, flag)) === true;
-  const lineScoped = rule.argvRegex !== undefined || rule.scope === "line" || carriesValue;
-  if (lineScoped) scope.push(scriptHash(args.joined));
-  const flags = [...args.flags].filter(canonicalFlag).sort().join(",");
-  const scopePart = scope.length > 0 ? `:${scope.join(",")}` : "";
-  return `rule:${rule.id}${scopePart}:${flags}`;
+  return `rule:${rule.id}:${scriptHash(commandLine(args))}`;
 }
 
-/** `-rf` and `-fr` are the same flags; keep only the letters for grant keys. */
-function canonicalFlag(flag: string): boolean {
-  return flag.startsWith("-") && !/^-[A-Za-z0-9]{2,}$/.test(flag);
-}
-
-/** Fallback grants key on the program: approving one unmatched command grants that program. */
+/** The fallback names the line too, for the same reason. */
 function fallbackGrant(args: Args): string {
-  return `default:${args.program}:${[...args.flags].filter(canonicalFlag).sort().join(",")}`;
+  return `default:${scriptHash(commandLine(args))}`;
 }
 
 function decideOne(argv: string[], rules: GateRules, fallback: Action, trace?: Trace): Verdict {

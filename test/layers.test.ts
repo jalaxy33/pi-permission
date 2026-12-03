@@ -44,7 +44,8 @@ describe("wrappers are peeled, so the inner command decides", () => {
   ])("asks about the peeled command, not the wrapper: %s", (command) => {
     const verdict = run(command);
     expect(verdict.action).toBe("ask");
-    expect(verdict.grants).toEqual(["rule:git-push:push:"]);
+    // Every wrapper is peeled down to the same inner command, so one key.
+    expect(verdict.grants).toEqual(run("git push").grants);
   });
 
   test("a shape the table does not cover stays a wrapper question", () => {
@@ -55,8 +56,8 @@ describe("wrappers are peeled, so the inner command decides", () => {
   });
 
   test("long forms are peeled too", () => {
-    expect(run("timeout --preserve-status 5 git push").grants).toEqual(["rule:git-push:push:"]);
-    expect(run("timeout --signal=KILL 5 git push").grants).toEqual(["rule:git-push:push:"]);
+    expect(run("timeout --preserve-status 5 git push").grants).toEqual(run("git push").grants);
+    expect(run("timeout --signal=KILL 5 git push").grants).toEqual(run("git push").grants);
     expect(action("nice --adjustment=5 ls")).toBe("allow");
     expect(action("setsid --wait ls")).toBe("allow");
     expect(action("stdbuf --output=L ls")).toBe("allow");
@@ -67,7 +68,7 @@ describe("wrappers are peeled, so the inner command decides", () => {
 
   test("a wrapper shape the table does not peel falls back to the wrapper rule", () => {
     expect(run("time -o /tmp/x git push").grants[0]).toStartWith("rule:exec-wrapper:");
-    expect(run("timeout 5").grants).toEqual(["rule:exec-wrapper:5:"]);
+    expect(run("timeout 5").grants[0]).toMatch(/^rule:exec-wrapper:[0-9a-f]{16}$/);
   });
 });
 

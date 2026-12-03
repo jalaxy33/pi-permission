@@ -151,12 +151,6 @@
           "description": "Regex over the joined argv of one simple command.",
           "type": "string"
         },
-        "scope": {
-          "description": "line: an approval covers this command line only, not the subcommand.",
-          "enum": [
-            "line"
-          ]
-        },
         "reason": {
           "type": "string"
         },

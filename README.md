@@ -87,7 +87,7 @@ The default is `standard`.
 | `database` | `dropdb`, SQL `DROP`/`TRUNCATE`, Redis `FLUSH` |
 | `infra` | terraform, kubectl delete/drain, helm uninstall, docker prune |
 | `unreadable` | commands the gate can see but not read: a program name built at runtime, a script file, an inline heredoc, a script on stdin, `-c` code the shell builds, an unparsed shell |
-| `checkpoint` | moments that package a change, so it can still be reviewed: `git add` and `git commit` (each approved per command line), `rebase`/`revert`/`cherry-pick`, annotated tags, `gh pr create`/`merge`, `gh release create`, database migrations, `kubectl apply`, `helm upgrade` |
+| `checkpoint` | moments that package a change, so it can still be reviewed: `git add` and `git commit`, `rebase`/`revert`/`cherry-pick`, annotated tags, `gh pr create`/`merge`, `gh release create`, database migrations, `kubectl apply`, `helm upgrade` |
 | `dynamic-exec` | commands whose real program cannot be read: `env -S`, `xargs`, `find -exec`, `eval`, `source`, `python -c`, `node -e`, `pwsh`, `cmd`, `busybox`, `ssh host cmd`, `docker exec` |
 
 ## Limits

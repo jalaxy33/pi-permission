@@ -21,6 +21,13 @@ const run = (toolName: string, input: Record<string, unknown>, grants: string[] 
   evaluate(config, toolName, input, item.project, (key) => grants.includes(key));
 
 const withConfig = (patch: Partial<ResolvedConfig>): ResolvedConfig => ({ ...config, ...patch });
+
+/** The keys an approval of this command would remember. */
+function promptKeys(command: string): string[] {
+  const decision = run("bash", { command });
+  if (decision.kind !== "prompt") throw new Error(`${command} did not prompt: ${decision.kind}`);
+  return decision.grantKeys;
+}
 const pathRules = (rules: PathRule[]) => compilePathRules(rules).rules;
 
 describe("command gate", () => {
@@ -42,30 +49,28 @@ describe("command gate", () => {
     });
   });
 
-  test("session grants skip the prompt", () => {
-    expect(run("bash", { command: "git push origin main" }, ["rule:git-push:push:"])).toEqual({
-      kind: "allow",
-    });
+  test("session grants skip the prompt for that command line", () => {
+    const keys = promptKeys("git push origin main");
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toMatch(/^rule:git-push:[0-9a-f]{16}$/);
+    expect(run("bash", { command: "git push origin main" }, keys)).toEqual({ kind: "allow" });
   });
 
-  test("a grant covers the same rule and flags only", () => {
-    expect(run("bash", { command: "git push --force origin main" }, ["rule:git-push:push:"])).toMatchObject({
-      kind: "prompt",
-    });
-    expect(run("bash", { command: "git push --force origin main" }, ["rule:git-push:push:--force"])).toEqual({
-      kind: "allow",
-    });
+  test("a grant covers the same command line only", () => {
+    const keys = promptKeys("git push --force origin main");
+    expect(run("bash", { command: "git push origin main" }, keys)).toMatchObject({ kind: "prompt" });
+    expect(run("bash", { command: "git push --force origin main" }, keys)).toEqual({ kind: "allow" });
   });
 
   test("prompts carry the grant keys of every matched rule", () => {
-    const decision = run("bash", { command: "rm -r build" });
-    expect(decision).toMatchObject({ kind: "prompt", grantKeys: ["rule:rm-recursive:build:-r"] });
+    const keys = promptKeys("rm -r build");
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toMatch(/^rule:rm-recursive:[0-9a-f]{16}$/);
   });
 
   test("a granted ask rule does not lift a deny rule elsewhere in the chain", () => {
-    expect(run("bash", { command: "git push && git filter-repo --force" }, ["rule:git-push:push:"])).toMatchObject({
-      kind: "block",
-    });
+    const keys = promptKeys("git push");
+    expect(run("bash", { command: "git push && git filter-repo --force" }, keys)).toMatchObject({ kind: "block" });
   });
 
   test("commands can be disabled wholesale", () => {
@@ -79,18 +84,21 @@ describe("command fallback", () => {
     expect(run("bash", { command: "mytool --x" })).toEqual({ kind: "allow" });
   });
 
-  test("ask turns unmatched programs into prompts with a program grant", () => {
+  test("ask turns unmatched programs into prompts with a grant for that line", () => {
     const ask = withConfig({ defaultPermission: { commands: "ask", paths: "allow" } });
     const decision = evaluate(ask, "bash", { command: "mytool --x a" }, item.project);
     expect(decision).toMatchObject({
       kind: "prompt",
       title: "Unmatched command",
       reason: "no command rule allows mytool",
-      grantKeys: ["default:mytool:--x"],
     });
-    expect(
-      evaluate(ask, "bash", { command: "mytool --x a" }, item.project, (key) => key === "default:mytool:--x"),
-    ).toEqual({ kind: "allow" });
+    const keys = decision.kind === "prompt" ? decision.grantKeys : [];
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toMatch(/^default:[0-9a-f]{16}$/);
+    const granted = (key: string) => keys.includes(key);
+    expect(evaluate(ask, "bash", { command: "mytool --x a" }, item.project, granted)).toEqual({ kind: "allow" });
+    // Another line is another decision.
+    expect(evaluate(ask, "bash", { command: "mytool --x b" }, item.project, granted)).toMatchObject({ kind: "prompt" });
   });
 
   test("deny blocks everything without an allow rule", () => {

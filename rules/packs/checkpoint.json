@@ -7,7 +7,6 @@
         "id": "git-add",
         "program": "git",
         "subcommand": ["add"],
-        "scope": "line",
         "reason": "stages changes"
       },
       {

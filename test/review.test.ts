@@ -101,16 +101,20 @@ describe("a script file is judged, together with what else the command runs", ()
 });
 
 describe("an approval names what was approved", () => {
-  test("a rule matched on a subcommand or argument keeps it in the key", () => {
-    expect(grants("terraform apply")).toEqual(["rule:terraform-apply:apply:"]);
-    expect(grants("terraform destroy")).toEqual(["rule:terraform-apply:destroy:"]);
-    expect(grants("git push origin main")).toEqual(["rule:git-push:push:"]);
+  test("an approval names the command line, and nothing wider", () => {
+    expect(grants("terraform apply")).not.toEqual(grants("terraform destroy"));
+    expect(grants("git push origin main")).not.toEqual(grants("git push origin dev"));
+    expect(grants("rm -r build")).not.toEqual(grants("rm -r dist"));
+    expect(grants("sudo ls /root")).not.toEqual(grants("sudo cat /etc/shadow"));
+    expect(grants("git commit -m one")).not.toEqual(grants("git commit -m two"));
+    expect(grants("git add a.txt")).not.toEqual(grants("git add b.txt"));
   });
 
-  test("a rule without a selector names the object the user saw", () => {
-    expect(grants("rm -r build")).not.toEqual(grants("rm -r dist"));
-    expect(grants("rm -r build")).toEqual(["rule:rm-recursive:build:-r"]);
-    expect(grants("sudo ls /root")).toEqual(["rule:sudo:ls:"]);
+  test("the same command line is one key", () => {
+    expect(grants("git push origin main")).toEqual(grants("git push origin main"));
+    // Flag order is a spelling difference, not a different command.
+    expect(grants("rm -fr dist")).toEqual(grants("rm -rf dist"));
+    expect(grants("git push origin main")[0]).toMatch(/^rule:git-push:[0-9a-f]{16}$/);
   });
 
   test("one command is gated by one rule, not two packs", () => {

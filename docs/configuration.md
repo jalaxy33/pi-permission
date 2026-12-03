@@ -109,7 +109,6 @@ See [README](../README.md#rulesets) for what each pack gates and [README](../REA
 | `allFlags` | no | matches only when all of these flags are present |
 | `unlessFlag` | no | never matches when any of these flags is present |
 | `argvRegex` | no | regex over the joined argv of one simple command |
-| `scope` | no | `line`: an approval covers this command line only (`git commit -m a` does not approve `git commit -m b`) |
 | `reason` | no | shown in the prompt and in block messages |
 | `terminate` | no | `deny` only: end the turn instead of letting the agent retry |
 
@@ -133,7 +132,7 @@ Matching notes:
   - a script that arrives on stdin (`curl … | bash`, `bash < f`, `sh -s`, `<<<`, `<(…)`) is a `script-stdin` fact. A redirect or a here-string gives it a subject, so it can be remembered; a pipe does not.
 - `-c` names inline code and is followed instead of read; when that code also reads stdin (`bash -c 'sh' <<EOF`), it is a `script-stdin` fact. `-n`/`--noexec` parses without running, so neither the script nor its paths are followed. A clustered option keeps working: `bash -euo pipefail -c '…'` is still followed, and `bash -euo pipefail f.sh` still reads `f.sh`. A bare operand that names a file is a script (`bash build`), and one that does not is left to the shell (`bash missing` is not a prompt).
 - Precedence inside one simple command: `deny` → `allow` → `ask` → `defaultPermission.commands`.
-- "Allow for this session" remembers the rule, the flags, and what the user saw: the subcommand (`terraform apply` does not approve `terraform destroy`), the argument, the first argument of a rule that names no subcommand or argument (`sudo ls` does not approve `sudo cat`, `rm -r build` does not approve `rm -r dist`), or — for a rule that matches the whole line or a flag carrying code — that exact line (`bun -e 'a'` does not approve `bun -e 'b'`). A rule marked `scope: "line"` remembers the whole command line: one `git commit -m …` does not approve the next, and each `git add …` asks again. Flag order does not matter, and a deny rule still blocks a granted command. A fact rule remembers `fact:<rule id>:<subject>`, where the subject is the file content, the script text or the command line; a fact with no subject (a pipe) offers no session option at all.
+- "Allow for this session" remembers the exact command line: the same words in the same order, with flags in any order and clustered or not (`rm -fr x` is `rm -rf x`). It never covers a command the user was not shown: `sudo ls /root` does not approve `sudo cat /etc/shadow`, `git commit -m a` does not approve `git commit -m b`, and `git push origin main` does not approve `git push origin dev`. Repeating the same line in the session does not ask again; a deny rule still blocks a granted command. A fact rule remembers `fact:<rule id>:<subject>`, where the subject is the file content, the script text or the command line; a fact with no subject (a pipe) offers no session option at all.
 
 ## Facts
 
