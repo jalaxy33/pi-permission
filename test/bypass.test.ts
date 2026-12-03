@@ -153,3 +153,22 @@ describe("ordinary commands stay quiet", () => {
     expect(action(command)).toBe("allow");
   });
 });
+
+describe("a command another host, container or shell runs", () => {
+  test.each([
+    "ssh host 'rm -rf /data'",
+    "ssh -t me@host git push",
+    "ssh -p 2222 me@host git push",
+    "docker exec web rm -rf /data",
+    "docker compose exec web rm -rf /data",
+    "cmd.exe /c del /f /s /q C:\\Users\\me\\x",
+  ])("asks about %s", (command) => {
+    expect(action(command)).toBe("ask");
+  });
+
+  // `ssh host` runs nothing remote. `ssh -p 2222 host` cannot be told apart
+  // from `ssh HOST CMD` by text alone, so it asks: erring towards the rule.
+  test.each(["ssh host", "docker ps", "docker compose up -d"])("stays quiet about %s", (command) => {
+    expect(action(command)).toBe("allow");
+  });
+});

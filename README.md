@@ -87,13 +87,14 @@ The default is `standard`.
 | `database` | `dropdb`, SQL `DROP`/`TRUNCATE`, Redis `FLUSH` |
 | `infra` | terraform, kubectl delete/drain, helm uninstall, docker prune |
 | `unreadable` | commands the gate can see but not read: a program name built at runtime, a script file, an inline heredoc, a script on stdin, `-c` code the shell builds, an unparsed shell |
-| `dynamic-exec` | commands whose real program cannot be read: `env -S`, `xargs`, `find -exec`, `eval`, `source`, `python -c`, `node -e`, `pwsh`, `busybox` |
+| `dynamic-exec` | commands whose real program cannot be read: `env -S`, `xargs`, `find -exec`, `eval`, `source`, `python -c`, `node -e`, `pwsh`, `cmd`, `busybox`, `ssh host cmd`, `docker exec` |
 
 ## Limits
 
 A guard, not a sandbox: it reads the command text, and a program's own behaviour is out of reach.
 
-- Not covered: code downloaded and run later (`npx`, `at`, `cron`), remote execution (`ssh host '…'`, `docker exec`), project scripts (`make`, `npm run`), `rm` without `-r`.
+- Not covered: code downloaded and run later (`npx`, `at`, `cron`), project scripts (`make`, `npm run`), `rm` without `-r`, a program that is itself a script (`./deploy`).
+- `ssh host cmd` and `docker exec …` ask, together with `cmd.exe` and `pwsh`; a bare `ssh host` does not, but `ssh -p 2222 host` does, because the gate has no option table for `ssh`.
 - A script on a pipe (`curl … | bash`) asks and cannot be granted; a redirect or a here-string can, because the text is on disk or in the command. `python job.py` asks once per script file; a changed file asks again.
 - Reads outside the workspace pass; only a path rule stops them.
 - Only `bash`, `powershell` and the file tools are inspected.

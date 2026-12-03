@@ -61,8 +61,27 @@
       },
       {
         "id": "exec-shell-host",
-        "program": ["pwsh", "powershell", "osascript"],
+        "program": ["pwsh", "powershell", "osascript", "cmd"],
         "reason": "runs code the gate cannot parse"
+      },
+      {
+        "id": "exec-remote",
+        "program": "ssh",
+        "argvRegex": "^ssh\\s+(?:-(?:[pioFlLRDWbceJm])\\s+\\S+\\s+)*(?:-[^\\s]+\\s+)*(?:[^\\s@]+@)?[^\\s]+\\s+\\S",
+        "reason": "runs a command on another machine"
+      },
+      {
+        "id": "exec-container",
+        "program": ["docker", "podman", "nerdctl"],
+        "subcommand": ["exec"],
+        "reason": "runs a command inside a container"
+      },
+      {
+        "id": "exec-compose",
+        "program": ["docker", "podman", "nerdctl"],
+        "subcommand": ["compose"],
+        "argvRegex": "(^|\\s)exec(\\s|$)",
+        "reason": "runs a command inside a container"
       },
       {
         "id": "exec-python",
