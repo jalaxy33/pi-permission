@@ -60,9 +60,11 @@ describe("inline code the gate cannot read", () => {
     expect(action(command)).toBe("ask");
   });
 
-  test("leaves ordinary scripts alone", () => {
-    expect(action("python3 tools/build.py")).toBe("allow");
-    expect(action("node server.js")).toBe("allow");
+  test("a project script is an opaque input, a test runner is not", () => {
+    // Source code the gate cannot parse asks once per file; a runner with no
+    // script argument reads nothing new.
+    expect(action("python3 tools/build.py")).toBe("ask");
+    expect(action("node server.js")).toBe("ask");
     expect(action("bun test")).toBe("allow");
     expect(action("git -c user.name=me log")).toBe("allow");
   });

@@ -1,7 +1,8 @@
-import { parseArgs, type Args } from "./argv";
+import { parseArgs, programWordIndex, type Args } from "./argv";
 import { matchRule } from "./match";
-import { MAX_NESTING, scriptAfterC } from "./ops";
-import { tokenizeDetailed } from "./tokenize";
+import { MAX_NESTING, scriptAfterC, SHELLS } from "./ops";
+import { isCodeRunner, scriptHash, scriptOperand } from "./scripts";
+import { tokenizeDetailed, type SimpleCommand, type WordMeta } from "./tokenize";
 import { unlayer } from "./unlayer";
 import type { Action, CompiledRule, GateRules, Verdict } from "./types";
 
@@ -26,6 +27,68 @@ function unreadable(what: string): Verdict {
 /** A `-c` script that reads a variable runs code this gate never sees. */
 function hasRuntimeExpansion(script: string): boolean {
   return /\$(?!\()/.test(script);
+}
+
+/** A program name built from a substitution, escape or glob is not a name. */
+function unreadableProgram(meta: WordMeta | undefined): Verdict | undefined {
+  if (!meta) return undefined;
+  if (meta.expansion || meta.escape || meta.glob) return unreadable("program name is not a literal");
+  return undefined;
+}
+
+/** Source code the gate can see but not read. */
+function unreadableScript(program: string, why: string, grant?: string): Verdict {
+  const result = verdict("ask", true);
+  result.reasons = [`${why}. The gate cannot read the ${program} script`];
+  if (grant !== undefined) result.grants = [grant];
+  return result;
+}
+
+/** The script a command runs, when it comes from somewhere other than `-c`. */
+export function decideInput(
+  simple: SimpleCommand,
+  argv: string[],
+  rules: GateRules,
+  fallback: Action,
+  depth: number,
+  options: DecideOptions,
+): Verdict | undefined {
+  const args = parseArgs(argv);
+  if (!args) return undefined;
+  const shell = SHELLS.has(args.program);
+  if (!shell && !isCodeRunner(args.program)) return undefined;
+  // `-c` names the code inline, and `-n` only parses; neither runs a file.
+  if (scriptAfterC(argv) !== undefined) return undefined;
+  if (shell && args.flags.has("-n")) return undefined;
+
+  if (shell && simple.heredoc !== undefined) {
+    if (depth >= MAX_NESTING) return unreadable("nested script");
+    return decide(simple.heredoc, rules, fallback, depth + 1, options);
+  }
+
+  const operand = scriptOperand(args.positional);
+  if (operand !== undefined) {
+    const text = options.readScript?.(operand);
+    if (text === undefined) {
+      return unreadableScript(args.program, `cannot read ${operand}`, `opaque:${args.program}:${operand}`);
+    }
+    if (depth >= MAX_NESTING) return unreadable("nested script");
+    if (shell) return decide(text, rules, fallback, depth + 1, options);
+    return unreadableScript(
+      args.program,
+      `${operand} is not shell code, so it is not parsed`,
+      `opaque:${args.program}:file:${scriptHash(text)}`,
+    );
+  }
+
+  const fromStdin =
+    simple.stdinPiped === true ||
+    simple.stdinText !== undefined ||
+    args.flags.has("-") ||
+    (shell && args.flags.has("-s")) ||
+    simple.redirects.some((redirect) => redirect.op === "<");
+  if (fromStdin) return unreadableScript(args.program, "its script arrives on stdin, which the command text does not contain");
+  return undefined;
 }
 
 /** A session grant covers one rule with the same flags, not every command it matches. */
@@ -94,7 +157,18 @@ function mergeInto(target: Verdict, source: Verdict): void {
  * Strictest verdict across every simple command, including `sh -c` scripts.
  * `fallback` is `defaultPermission.commands`: what an unmatched program does.
  */
-export function decide(command: string, rules: GateRules, fallback: Action = "allow", depth = 0): Verdict {
+export interface DecideOptions {
+  /** Reads a script file named by a command. Undefined when it cannot be read. */
+  readScript?: (path: string) => string | undefined;
+}
+
+export function decide(
+  command: string,
+  rules: GateRules,
+  fallback: Action = "allow",
+  depth = 0,
+  options: DecideOptions = {},
+): Verdict {
   const merged: Verdict = { action: "allow", reasons: [], grants: [], terminate: false, matched: false };
 
   const split = tokenizeDetailed(command);
@@ -103,7 +177,14 @@ export function decide(command: string, rules: GateRules, fallback: Action = "al
   for (const simple of split.commands) {
     const argv = unlayer(simple.argv);
     if (!argv) continue;
+    // `FOO=1 "$CMD" x` puts the program one word later than the segment start.
+    const wordIndex = programWordIndex(argv);
+    const meta = wordIndex === -1 ? undefined : simple.words[simple.argv.length - argv.length + wordIndex];
+    mergeInto(merged, unreadableProgram(meta) ?? verdict("allow", false));
     mergeInto(merged, decideOne(argv, rules, fallback));
+
+    const input = decideInput(simple, argv, rules, fallback, depth, options);
+    if (input) mergeInto(merged, input);
 
     const script = scriptAfterC(argv);
     if (!script) continue;
@@ -111,7 +192,7 @@ export function decide(command: string, rules: GateRules, fallback: Action = "al
       mergeInto(merged, unreadable("nested script"));
       continue;
     }
-    mergeInto(merged, decide(script, rules, fallback, depth + 1));
+    mergeInto(merged, decide(script, rules, fallback, depth + 1, options));
     if (hasRuntimeExpansion(script)) mergeInto(merged, unreadable("script expansion"));
   }
 

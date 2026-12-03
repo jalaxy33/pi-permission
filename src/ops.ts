@@ -63,7 +63,7 @@ const DELETE = new Set(["rm", "unlink", "shred", "rmdir"]);
 const COPY = new Set(["cp", "mv", "rsync", "scp", "dd"]);
 
 const EXTENSION = /\.[A-Za-z0-9_]+$/;
-const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
+export const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
 const MAX_GLOB_MATCHES = 50;
 export const MAX_NESTING = 3;
 

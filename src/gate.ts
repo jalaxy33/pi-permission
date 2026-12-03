@@ -3,15 +3,30 @@
  * Pure: no prompting, no session state — the caller acts on the verdict.
  */
 
-import { statSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { decide } from "./decide";
 import { collectTargets, type PathTarget } from "./ops";
 import { checkOutside } from "./outside";
-import { matchPath, resolveCandidate, type PathHit } from "./paths";
+import { expandTilde, matchPath, resolveCandidate, type PathHit } from "./paths";
 import type { PathOp, ResolvedConfig } from "./types";
 
 export const GATED_TOOLS = new Set(["bash", "powershell"]);
+
+/** A script larger than this is not read; it becomes an opaque ask instead. */
+const MAX_SCRIPT_BYTES = 64 * 1024;
+
+function readScript(path: string, cwd: string): string | undefined {
+  const expanded = expandTilde(path);
+  const absolute = isAbsolute(expanded) ? expanded : resolve(cwd, expanded);
+  try {
+    const stats = statSync(absolute);
+    if (!stats.isFile() || stats.size > MAX_SCRIPT_BYTES) return undefined;
+    return readFileSync(absolute, "utf8");
+  } catch {
+    return undefined;
+  }
+}
 
 const FILE_TOOL_OPS: Record<string, PathOp> = {
   read: "read",
@@ -195,7 +210,9 @@ export function evaluate(
   const text = targets?.text;
   if (!text) return { kind: "allow" };
 
-  const verdict = decide(text, config.commands, config.defaultPermission.commands);
+  const verdict = decide(text, config.commands, config.defaultPermission.commands, 0, {
+    readScript: (path) => readScript(path, cwd),
+  });
   if (verdict.action === "allow") return { kind: "allow" };
   if (verdict.action === "ask" && verdict.grants.length > 0 && verdict.grants.every(hasGrant)) {
     return { kind: "allow" };

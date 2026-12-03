@@ -16,6 +16,14 @@ const GLOBAL_VALUE_FLAGS: Record<string, Set<string>> = {
   git: new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"]),
 };
 
+/** Index of the word that names the program; -1 for a line of assignments only. */
+export function programWordIndex(argv: string[]): number {
+  for (let i = 0; i < argv.length; i++) {
+    if (!ASSIGNMENT.test(argv[i] as string)) return i;
+  }
+  return -1;
+}
+
 function programOf(argv: string[]): { program: string; index: number } | undefined {
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i] as string;

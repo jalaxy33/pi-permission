@@ -127,15 +127,17 @@ If you do not want the remaining prompts, drop the ruleset for your config and a
 
 ## Limits
 
-A guard, not a sandbox. It sees the command text and the paths in it, so anything a program resolves on its own is out of reach.
+A guard, not a sandbox. The strongest thing it can promise is that nothing the command text leaves unreadable runs silently. It cannot promise to block everything that should be blocked: a program resolves its own behaviour once it runs.
 
-- Downloaded code is not inspected: `npx some-package`, `curl … | sh` and `at`/`cron` hand off to something the gate never reads.
-- Shell aliases and functions are not expanded. `sh -c '...'` is followed three levels deep and then treated as unreadable, and a script that reads a variable (`sh -c "$DEPLOY"`) asks.
-- A word that contains an expansion cannot name a program: `"$CMD" rm -rf x` asks instead of matching a program called `$CMD`.
-- A program can read anything the user can once it runs: `python tools/build.py` is allowed, and the script may open `.env` itself. `dynamic-exec` only covers inline code (`python -c`), which is why the pack exists.
+- It only reads the command text. A program name built from a substitution, escape or glob asks instead of matching (`"$CMD"`, `\rm`, `r[m]`); a name in quotes is still a name.
+- A shell script is read and judged like a command line: `bash deploy.sh`, `bash <<EOF` and `sh -c '...'` (three levels) are followed. `-n` is not followed, since it runs nothing.
+- Another language is asked about, not parsed: `python job.py` asks once per file content, and `python -c`, `node -e`, `awk 'BEGIN{system(...)}'` are covered by `dynamic-exec`. Once allowed, the script can still read anything the user can, `.env` included.
+- A script on stdin is not visible in the command text, so `curl … | bash`, `bash < deploy.sh`, `sh -s` and `<<<` ask and cannot be granted for the session.
+- Not covered at all: downloaded code run later (`npx some-package`, `at`, `cron`), remote or nested execution (`ssh host '…'`, `docker exec`, `flock`), project-defined scripts (`make`, `npm run`, `bun run`), and `rm` without `-r`.
+- Shell aliases and functions are not expanded; `shellCommandPrefix` from Pi's settings is executed but never judged, and the gate warns when it is set.
 - Reads outside the workspace are not gated: a path rule is the only check on what the agent may read.
 - Symlinks are followed: a link inside the workspace that points outside is treated as outside, and a path rule matches the file the link resolves to.
-- Tools other than `bash`, `powershell` and the file tools (`read`, `grep`, `find`, `ls`, `write`, `edit`) are not inspected.
+- Only `bash`, `powershell` and the file tools (`read`, `grep`, `find`, `ls`, `write`, `edit`) are inspected. The `codemode` script itself is not judged — its nested tool calls are — and `models.classify` inside a script never reaches the gate.
 
 ## Development
 
