@@ -40,7 +40,6 @@ describe("decide", () => {
 
   test("asks before git writes", () => {
     for (const command of [
-      "git add -A",
       "git commit -m x",
       "cd repo && git commit -m x",
       "git push origin main",

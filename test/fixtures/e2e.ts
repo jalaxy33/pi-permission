@@ -58,7 +58,7 @@ const ids = (rules: Array<{ id: string }>) => rules.map((rule) => rule.id);
   check("defaults are quiet", config.warnings.length === 0, config.warnings);
   check("default preset is standard", config.preset?.name === "standard" && config.preset?.level === 2, config.preset);
   check("default deny rules", ids(config.commands.deny).length === 4, ids(config.commands.deny));
-  check("default ask rules avoid git workflow", !ids(config.commands.ask).includes("git-add"), ids(config.commands.ask));
+  check("default ask rules avoid git workflow", !ids(config.commands.ask).includes("git-commit"), ids(config.commands.ask));
   check("default path rules", ids(config.paths).join(",") === "secrets-env,private-keys", ids(config.paths));
 }
 
@@ -94,12 +94,12 @@ const ids = (rules: Array<{ id: string }>) => rules.map((rule) => rule.id);
 // Removing a rule or a whole ruleset.
 {
   const p = project("remove");
-  p.config({ preset: { id: "cautious", remove: ["bulk-delete"] }, include: [{ id: "git-local", remove: ["git-add"] }] });
+  p.config({ preset: { id: "cautious", remove: ["bulk-delete"] }, include: [{ id: "git-local", remove: ["git-commit"] }] });
   const config = p.load();
   check("preset member removed", !config.rulesets.some((entry) => entry.id === "bulk-delete"), config.rulesets);
-  check("rule removed from include", !ids(config.commands.ask).includes("git-add"), ids(config.commands.ask));
-  check("other rules stay", ids(config.commands.ask).includes("git-commit"), ids(config.commands.ask));
-  check("removal is reported", config.rulesets.find((entry) => entry.id === "git-local")?.removed.includes("git-add") === true, config.rulesets);
+  check("rule removed from include", !ids(config.commands.ask).includes("git-commit"), ids(config.commands.ask));
+  check("other rules stay", ids(config.commands.ask).includes("git-merge"), ids(config.commands.ask));
+  check("removal is reported", config.rulesets.find((entry) => entry.id === "git-local")?.removed.includes("git-commit") === true, config.rulesets);
 }
 
 // User rulesets: inline and files.

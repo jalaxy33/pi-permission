@@ -39,7 +39,7 @@ describe("schema", () => {
         inline: { description: "x", commands: { ask: [{ id: "a", program: "a" }] }, paths: [{ id: "p", patterns: [".env"] }] },
       },
       preset: { id: "cautious", remove: ["bulk-delete"] },
-      include: ["mine", { id: "git-local", remove: ["git-add"] }],
+      include: ["mine", { id: "git-local", remove: ["git-commit"] }],
       defaultPermission: { commands: "ask", paths: "deny" },
       enabled: { commands: true, paths: true },
       commands: { ask: [{ id: "git-push", program: "git", args: ["push"], reason: "x", terminate: false }] },

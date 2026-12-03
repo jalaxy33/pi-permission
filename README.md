@@ -81,7 +81,7 @@ The default is `standard`.
 | `secrets` | `.env` files and private keys |
 | `privilege` | `sudo`, `doas`, `pkexec`, privileged containers, recursive `chmod 777`/`chown` |
 | `bulk-delete` | `rm -r`, `find -delete`, `xargs rm`, `truncate`, `rsync --delete`, `git clean`, stash drop, worktree remove |
-| `git-local` | `git add`, `commit`, `merge`, `reset --hard`, discard, branch and tag delete |
+| `git-local` | `commit`, `merge`, `reset --hard`, discard, branch and tag delete |
 | `git-remote` | `git push`; `--force-with-lease` stays allowed |
 | `publish` | package publishing, `gh delete` |
 | `database` | `dropdb`, SQL `DROP`/`TRUNCATE`, Redis `FLUSH` |

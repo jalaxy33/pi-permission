@@ -72,7 +72,7 @@ describe("shipped index", () => {
     expect(ids(config.commands.ask)).toContain("sudo");
     expect(ids(config.commands.ask)).not.toContain("rm-recursive");
     expect(ids(config.commands.ask)).not.toContain("git-push");
-    expect(ids(config.commands.ask)).not.toContain("git-add");
+    expect(ids(config.commands.ask)).not.toContain("git-commit");
     expect(ids(config.paths)).toEqual(["secrets-env", "private-keys"]);
     expect(config.rulesets.map((entry) => entry.id)).toEqual(["irreversible", "secrets", "privilege", "unreadable", "dynamic-exec"]);
   });
@@ -86,7 +86,7 @@ describe("composition", () => {
     expect(config.warnings).toEqual([]);
     expect(ids(config.commands.ask)).toContain("git-push");
     expect(ids(config.commands.ask)).toContain("rm-recursive");
-    expect(ids(config.commands.ask)).not.toContain("git-add");
+    expect(ids(config.commands.ask)).not.toContain("git-commit");
     expect(ids(config.commands.allow)).toEqual(["git-push-lease", "env-print", "command-query"]);
   });
 
@@ -94,8 +94,10 @@ describe("composition", () => {
     const item = project();
     item.config({ preset: "paranoid" });
     const config = item.load();
-    expect(ids(config.commands.ask)).toContain("git-add");
     expect(ids(config.commands.ask)).toContain("git-commit");
+    expect(ids(config.commands.ask)).toContain("git-merge");
+    // Staging is one prompt too fine: the commit is the checkpoint.
+    expect(ids(config.commands.ask)).not.toContain("git-add");
   });
 
   test("a preset entry can drop a ruleset", () => {
@@ -117,18 +119,17 @@ describe("composition", () => {
 
   test("an include entry adds a ruleset and removes rules from it", () => {
     const item = project();
-    item.config({ include: [{ id: "git-local", remove: ["git-add", "git-commit"] }] });
+    item.config({ include: [{ id: "git-local", remove: ["git-commit"] }] });
     const config = item.load();
     expect(config.warnings).toEqual([]);
-    expect(ids(config.commands.ask)).not.toContain("git-add");
     expect(ids(config.commands.ask)).not.toContain("git-commit");
     expect(ids(config.commands.ask)).toContain("git-merge");
-    expect(config.rulesets.find((entry) => entry.id === "git-local")?.removed).toEqual(["git-add", "git-commit"]);
+    expect(config.rulesets.find((entry) => entry.id === "git-local")?.removed).toEqual(["git-commit"]);
   });
 
   test("removing a rule that is not in the ruleset warns", () => {
     const item = project();
-    item.config({ include: [{ id: "git-local", remove: ["git-add", "nope"] }] });
+    item.config({ include: [{ id: "git-local", remove: ["git-commit", "nope"] }] });
     const config = item.load();
     expect(config.warnings).toEqual(['ruleset "git-local": remove "nope" matches no rule']);
   });
@@ -140,7 +141,7 @@ describe("composition", () => {
     const config = item.load();
     expect(config.rulesets.map((entry) => entry.id)).not.toContain("git-local");
     expect(config.rulesets.map((entry) => entry.id)).toContain("secrets");
-    expect(ids(config.commands.ask)).not.toContain("git-add");
+    expect(ids(config.commands.ask)).not.toContain("git-commit");
   });
 
   test("preset replaces the value from a lower scope", () => {

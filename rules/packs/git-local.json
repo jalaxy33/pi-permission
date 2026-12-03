@@ -1,16 +1,8 @@
 {
   "$schema": "../../schema.json",
-  "description": "Local git state changes that discard work.",
+  "description": "Local git state changes: commits and discards.",
   "commands": {
     "ask": [
-      {
-        "id": "git-add",
-        "program": "git",
-        "reason": "stages changes",
-        "subcommand": [
-          "add"
-        ]
-      },
       {
         "id": "git-commit",
         "program": "git",

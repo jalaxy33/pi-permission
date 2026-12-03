@@ -138,7 +138,7 @@ export interface Preset {
   include: string[];
 }
 
-/** `{ "id": "git-local", "remove": ["git-add"] }` */
+/** `{ "id": "git-local", "remove": ["git-commit"] }` */
 export interface IncludeEntry {
   id: string;
   /** Rule ids to drop from the referenced ruleset. */
