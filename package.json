@@ -1,6 +1,6 @@
 {
   "name": "@jalaxy33/pi-permission",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Permission gate for pi: command, path and workspace rules",
   "license": "MIT",
   "type": "module",

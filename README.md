@@ -125,6 +125,19 @@ If you do not want the remaining prompts, drop the ruleset for your config and a
 { "preset": { "id": "paranoid", "remove": ["dynamic-exec"] } }
 ```
 
+## Upgrading to 0.5.0
+
+The release is a fix for commands that slipped past the gate, and it changes what you see:
+
+- Programs are normalized before matching: `bash.exe`, `git.exe`, `C:/bin/bash.exe` are now the programs they name.
+- `if`, `for`, `then`, `do`, `!` and `{` no longer hide the command they precede.
+- Wrappers with a closed option table are peeled, so `timeout 60 git push` asks because it is a push and `time ls` runs. The same wrapper approvals no longer cover other commands.
+- A program name built from a substitution, escape or glob (`"$CMD"`, `\rm`, `r[m]`) asks instead of falling through.
+- A program's script input is judged: `bash deploy.sh` and `bash <<EOF` are read, `python job.py` asks once per file content, and stdin (`curl … | bash`) asks without a grant.
+- The `powershell` tool asks and cannot be granted, rather than being read as bash.
+- A config file that is not valid JSON is fatal instead of dropping its rules.
+- An outside-workspace grant names the exact path, not its directory.
+
 ## Limits
 
 A guard, not a sandbox. The strongest thing it can promise is that nothing the command text leaves unreadable runs silently. It cannot promise to block everything that should be blocked: a program resolves its own behaviour once it runs.
