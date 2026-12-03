@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { loadConfig, type ResolvedConfig } from "./src/config";
+import { explain, formatExplanation } from "./src/explain";
 import { evaluate } from "./src/gate";
 import { ask, SessionGrants } from "./src/prompt";
 
@@ -68,11 +69,11 @@ export default async function permission(pi: ExtensionAPI) {
         entry.removed.map((id) => `${entry.id}:${id}`),
       );
       const rulesets = config.rulesets
-        .map((entry) => `${entry.id} (${entry.rules} rules, ${entry.paths} paths)`)
+        .map((entry) => `${entry.id} (${entry.rules} rules, ${entry.paths} paths${entry.facts > 0 ? `, ${entry.facts} facts` : ""})`)
         .join(", ");
       ctx.ui.notify(
         [
-          `pi-permission: preset ${preset} · ${deny.length} deny / ${askRules.length} ask / ${allow.length} allow rules, ${config.paths.length} path rules`,
+          `pi-permission: preset ${preset} · ${deny.length} deny / ${askRules.length} ask / ${allow.length} allow rules, ${config.paths.length} path rules, ${config.facts.ask.length} fact rules`,
           `defaults: commands=${config.defaultPermission.commands}, paths=${config.defaultPermission.paths}`,
           `rulesets: ${rulesets || "none"}`,
           ...(removed.length > 0 ? [`removed: ${removed.join(", ")}`] : []),
@@ -86,12 +87,25 @@ export default async function permission(pi: ExtensionAPI) {
     },
   });
 
+  pi.registerCommand("permission:check", {
+    description: "Show how the gate would decide one command, and why",
+    handler: async (args, ctx) => {
+      const command = String(args ?? "").trim();
+      if (command === "") {
+        ctx.ui.notify("pi-permission: pass a command, for example /permission:check git push", "info");
+        return;
+      }
+      const explanation = explain(config, "bash", { command }, ctx.cwd, (key) => sessionGrants.has(key));
+      ctx.ui.notify(formatExplanation(explanation, command), explanation.verdict === "allow" ? "info" : "warning");
+    },
+  });
+
   pi.registerCommand("permission:reload", {
     description: "Reload permission.json from disk",
     handler: async (_args, ctx) => {
       reload(ctx.cwd, ctx.isProjectTrusted(), (message) => ctx.ui.notify(message, "warning"));
       ctx.ui.notify(
-        `pi-permission: ${config.commands.deny.length + config.commands.ask.length} rules loaded`,
+        `pi-permission: ${config.commands.deny.length + config.commands.ask.length} rules loaded, ${config.facts.ask.length} fact rules`,
         "info",
       );
     },

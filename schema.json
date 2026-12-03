@@ -56,6 +56,9 @@
     "paths": {
       "$ref": "#/$defs/pathRules"
     },
+    "facts": {
+      "$ref": "#/$defs/facts"
+    },
     "outsideCwd": {
       "$ref": "#/$defs/outsideCwd"
     }
@@ -162,6 +165,47 @@
         "$ref": "#/$defs/pathRule"
       }
     },
+    "facts": {
+      "description": "What the gate can see but not read. A rule here makes such a command ask; removing it stops the prompt.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ask": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/factRule"
+          }
+        }
+      }
+    },
+    "factRule": {
+      "type": "object",
+      "required": [
+        "id",
+        "fact"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fact": {
+          "description": "One value per code path that produces an unreadable fact.",
+          "enum": [
+            "program-name",
+            "script-file",
+            "script-heredoc",
+            "script-stdin",
+            "script-expansion",
+            "unparsed-tool"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
     "pathRule": {
       "type": "object",
       "required": [
@@ -230,6 +274,9 @@
         },
         "paths": {
           "$ref": "#/$defs/pathRules"
+        },
+        "facts": {
+          "$ref": "#/$defs/facts"
         }
       }
     },

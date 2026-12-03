@@ -1,0 +1,38 @@
+{
+  "$schema": "../../schema.json",
+  "description": "Commands the gate can see but not read. The code states the fact; a rule here decides whether that fact asks. Removing a rule stops its prompt.",
+  "facts": {
+    "ask": [
+      {
+        "id": "unreadable-unparsed-tool",
+        "fact": "unparsed-tool",
+        "reason": "this shell's text is not parsed"
+      },
+      {
+        "id": "unreadable-program-name",
+        "fact": "program-name",
+        "reason": "the program name is built at runtime"
+      },
+      {
+        "id": "unreadable-script-file",
+        "fact": "script-file",
+        "reason": "this script is not shell code"
+      },
+      {
+        "id": "unreadable-script-heredoc",
+        "fact": "script-heredoc",
+        "reason": "inline code in a language the gate does not parse"
+      },
+      {
+        "id": "unreadable-script-stdin",
+        "fact": "script-stdin",
+        "reason": "the script arrives on stdin"
+      },
+      {
+        "id": "unreadable-script-expansion",
+        "fact": "script-expansion",
+        "reason": "the script is built by the shell"
+      }
+    ]
+  }
+}

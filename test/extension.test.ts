@@ -78,7 +78,7 @@ async function setup(options: { hasUI: boolean; keys?: string[]; mode?: string }
 describe("extension", () => {
   test("registers commands", async () => {
     const env = await setup({ hasUI: false });
-    expect(env.commands).toEqual(["permission", "permission:reload"]);
+    expect(env.commands).toEqual(["permission", "permission:check", "permission:reload"]);
   });
 
   test("lets safe commands through without prompting", async () => {

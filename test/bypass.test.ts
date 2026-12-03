@@ -9,7 +9,7 @@ item.config({ preset: "paranoid" });
 const config = item.load();
 
 function action(command: string): string {
-  return decide(command, config.commands, config.defaultPermission.commands).action;
+  return decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts.ask }).action;
 }
 
 describe("wrappers no longer hide the real program", () => {
@@ -123,14 +123,16 @@ describe("command relays that only report", () => {
   });
 });
 
-describe("unreadable text asks", () => {
+describe("text bash never executes is not asked about", () => {
+  // An unterminated quote is a syntax error: bash runs nothing, so there is
+  // no operation for a rule to gate.
   test.each([
     `echo "unterminated`,
     "echo $(unterminated",
     "echo `unterminated",
     "cat <<EOF\nno closing delimiter",
-  ])("asks about %s", (command) => {
-    expect(action(command)).toBe("ask");
+  ])("does not ask about %s", (command) => {
+    expect(action(command)).toBe("allow");
   });
 
   test("a closed heredoc body is not a command", () => {

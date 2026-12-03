@@ -17,8 +17,8 @@ item.file("safe.sh", "set -e\necho safe\n");
 item.file("job.py", "print(1)\n");
 
 const gate = (command: string) => evaluate(config, "bash", { command }, item.project).kind;
-const action = (command: string) => decide(command, config.commands, config.defaultPermission.commands).action;
-const grants = (command: string) => decide(command, config.commands, config.defaultPermission.commands).grants;
+const action = (command: string) => decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts.ask }).action;
+const grants = (command: string) => decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts.ask }).grants;
 
 describe("bash syntax that used to hide the command", () => {
   test("a subshell is the command inside it", () => {

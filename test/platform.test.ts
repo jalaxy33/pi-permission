@@ -15,7 +15,7 @@ item.config({ preset: "paranoid" });
 const config = item.load();
 
 function action(command: string): string {
-  return decide(command, config.commands, config.defaultPermission.commands).action;
+  return decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts.ask }).action;
 }
 
 describe("program names from other shells", () => {
@@ -93,12 +93,20 @@ describe("the powershell tool is not parsed", () => {
     );
     expect(decision.kind).toBe("prompt");
     if (decision.kind === "prompt") {
-      expect(decision.reason).toContain("PowerShell");
-      expect(decision.grantKeys).toEqual([]);
+      expect(decision.reason).toContain("not parsed");
+      expect(decision.grantKeys).toHaveLength(1);
+      expect(decision.grantKeys[0]).toMatch(/^fact:unreadable-unparsed-tool:[0-9a-f]{16}$/);
     }
   });
 
   test("an empty command is not a prompt", () => {
     expect(evaluate(config, "powershell", { command: "  " }, item.project).kind).toBe("allow");
+  });
+});
+
+describe("facts follow the command switch", () => {
+  test("turning commands off turns the unparsed shell off too", () => {
+    const withConfig = { ...config, enabled: { commands: false, paths: true } };
+    expect(evaluate(withConfig, "powershell", { command: "Get-ChildItem" }, item.project).kind).toBe("allow");
   });
 });

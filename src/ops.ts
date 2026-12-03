@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import { basename, isAbsolute, resolve } from "node:path";
 import { parseArgs, type Args } from "./argv";
 import { expandTilde } from "./paths";
-import { firstOperandIndex, SHELLS, scriptOperand } from "./scripts";
+import { firstOperandIndex, scriptHash, SHELLS, scriptOperand } from "./scripts";
 
 export { SHELLS };
 import { type SimpleCommand, tokenize } from "./tokenize";
@@ -67,7 +67,6 @@ const COPY = new Set(["cp", "mv", "rsync", "scp", "dd"]);
 
 const EXTENSION = /\.[A-Za-z0-9_]+$/;
 const MAX_GLOB_MATCHES = 50;
-export const MAX_NESTING = 3;
 
 /** Conservative heuristic: anything that looks like a filesystem path. */
 export function looksLikePath(value: string, cwd: string): boolean {
@@ -218,15 +217,21 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
  * A `-c` after the script name is the script's own argument, not a shell option.
  */
 export function scriptAfterC(argv: string[]): string | undefined {
+  const index = scriptOptionIndex(argv);
+  return index < 0 ? undefined : argv[index + 1];
+}
+
+/** Index of the option that names inline code (`-c`, `-lc`), or -1. */
+export function scriptOptionIndex(argv: string[]): number {
   const args = parseArgs(argv);
-  if (!args || !SHELLS.has(args.program)) return undefined;
+  if (!args || !SHELLS.has(args.program)) return -1;
   const index = argv.findIndex(
     (token, position) => position > 0 && /^-[A-Za-z0-9]*c[A-Za-z0-9]*$/.test(token),
   );
-  if (index <= 0) return undefined;
+  if (index <= 0) return -1;
   const firstOperand = firstOperandIndex(args.program, argv);
-  if (firstOperand !== -1 && index > firstOperand) return undefined;
-  return argv[index + 1];
+  if (firstOperand !== -1 && index > firstOperand) return -1;
+  return index;
 }
 
 /** Whether a shell only parses its script (`-n`) instead of running it. */
@@ -246,11 +251,16 @@ function pin(target: PathTarget, current: string, cwd: string): PathTarget {
 export interface TargetOptions {
   /** Reads a script file named by a command. Undefined when it cannot be read. */
   readScript?: (path: string) => string | undefined;
+  /** Whether a bare operand names a file, so `bash build` reads `build`. */
+  isFile?: (path: string) => boolean;
+  /** Script texts already judged, keyed by directory and content, so a cycle stops. */
+  seen?: Set<string>;
 }
 
 /** All path targets of a command string, including `cd` tracking and `sh -c`. */
-export function collectTargets(command: string, cwd: string, options: TargetOptions = {}, depth = 0): PathTarget[] {
+export function collectTargets(command: string, cwd: string, options: TargetOptions = {}): PathTarget[] {
   const targets: PathTarget[] = [];
+  const seen = options.seen ?? new Set<string>();
   let current = cwd;
 
   for (const simple of tokenize(command)) {
@@ -261,17 +271,22 @@ export function collectTargets(command: string, cwd: string, options: TargetOpti
     const peeled = { ...simple, argv };
     for (const target of targetsOf(args, peeled, current)) targets.push(pin(target, current, cwd));
     const script = scriptAfterC(argv);
-    if (script && depth < MAX_NESTING) {
-      for (const target of collectTargets(script, current, options, depth + 1)) targets.push(pin(target, current, cwd));
+    const scriptKey = script === undefined ? "" : `${current}\u0000${scriptHash(script)}`;
+    if (script !== undefined && !seen.has(scriptKey)) {
+      seen.add(scriptKey);
+      for (const target of collectTargets(script, current, { ...options, seen })) targets.push(pin(target, current, cwd));
     }
 
     // A shell's script input touches paths too; read it when the gate can.
-    if (SHELLS.has(args.program) && !isSyntaxCheck(args.program, argv) && depth < MAX_NESTING) {
+    if (SHELLS.has(args.program) && !isSyntaxCheck(args.program, argv)) {
       const bodies = simple.heredocs ?? [];
-      const operand = scriptOperand(args.program, argv);
+      const operand = scriptOperand(args.program, argv, options.isFile);
       const file = operand === undefined ? undefined : options.readScript?.(operand);
       for (const text of file === undefined ? bodies : [...bodies, file]) {
-        for (const target of collectTargets(text, current, options, depth + 1)) targets.push(pin(target, current, cwd));
+        const key = `${current}\u0000${scriptHash(text)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        for (const target of collectTargets(text, current, { ...options, seen })) targets.push(pin(target, current, cwd));
       }
     }
     current = cwdAfterArgs(args, current);

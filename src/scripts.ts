@@ -103,7 +103,11 @@ export function firstOperandIndex(program: string, argv: string[]): number {
  * The positional that names source code. `bash --init-file safe.sh danger.sh`
  * names `danger.sh`; `bun test x.ts` and `python -m pytest x.py` name none.
  */
-export function scriptOperand(program: string, argv: string[]): string | undefined {
+export function scriptOperand(
+  program: string,
+  argv: string[],
+  isFile?: (path: string) => boolean,
+): string | undefined {
   const index = firstOperandIndex(program, argv);
   if (index === -1) return undefined;
   const moduleFlags = MODULE_FLAGS[programFamily(program)];
@@ -113,7 +117,9 @@ export function scriptOperand(program: string, argv: string[]): string | undefin
   if (SCRIPT_NAME.test(token) || token.startsWith("./") || token.startsWith("../") || token.startsWith("/")) {
     return token;
   }
-  return undefined;
+  // `bash build` runs a file called build. A name that is not a file is not a
+  // script: bash reports it, and asking about it would be noise.
+  return isFile?.(token) === true ? token : undefined;
 }
 
 export function scriptHash(text: string): string {

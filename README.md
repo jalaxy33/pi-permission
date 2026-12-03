@@ -66,7 +66,7 @@ Without a UI, a call that would ask is blocked.
 
 | Preset | Includes |
 |---|---|
-| `minimal` | `irreversible`, `secrets`, `dynamic-exec` |
+| `minimal` | `irreversible`, `secrets`, `unreadable`, `dynamic-exec` |
 | `standard` | `minimal` + `privilege` |
 | `cautious` | `standard` + `bulk-delete`, `database`, `infra`, `git-remote`, `publish` |
 | `paranoid` | `cautious` + `git-local` |
@@ -86,6 +86,7 @@ The default is `standard`.
 | `publish` | package publishing, `gh delete` |
 | `database` | `dropdb`, SQL `DROP`/`TRUNCATE`, Redis `FLUSH` |
 | `infra` | terraform, kubectl delete/drain, helm uninstall, docker prune |
+| `unreadable` | commands the gate can see but not read: a program name built at runtime, a script file, an inline heredoc, a script on stdin, `-c` code the shell builds, an unparsed shell |
 | `dynamic-exec` | commands whose real program cannot be read: `env -S`, `xargs`, `find -exec`, `eval`, `source`, `python -c`, `node -e`, `pwsh`, `busybox` |
 
 ## Limits
@@ -93,9 +94,13 @@ The default is `standard`.
 A guard, not a sandbox: it reads the command text, and a program's own behaviour is out of reach.
 
 - Not covered: code downloaded and run later (`npx`, `at`, `cron`), remote execution (`ssh host '…'`, `docker exec`), project scripts (`make`, `npm run`), `rm` without `-r`.
-- A script on stdin (`curl … | bash`) asks and cannot be granted. `python job.py` asks once per script file; a changed file asks again.
+- A script on a pipe (`curl … | bash`) asks and cannot be granted; a redirect or a here-string can, because the text is on disk or in the command. `python job.py` asks once per script file; a changed file asks again.
 - Reads outside the workspace pass; only a path rule stops them.
 - Only `bash`, `powershell` and the file tools are inspected.
+
+## Checking one command
+
+`/permission:check <command>` in a session, or `bun src/explain.ts -- '<command>'` outside it, prints the decision and the trace behind it: the rules that matched, the facts, the grant keys, and which rulesets are active. `--json`, `--cwd DIR`, `--home DIR`, `--trusted` and `--grant KEY` are available.
 
 ## Development
 

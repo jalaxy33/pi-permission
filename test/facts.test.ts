@@ -1,0 +1,102 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { defaultConfigPath, readJson } from "../src/rulesets";
+import { cleanup, workspace } from "./support";
+
+const created: Array<ReturnType<typeof workspace>> = [];
+afterAll(() => {
+  for (const item of created) cleanup(item);
+});
+
+const shippedIds = Object.keys(readJson(defaultConfigPath(), [])!.rulesets ?? {});
+
+/** A project with no shipped ruleset: only the facts this test declares are loaded. */
+function project(extra: Record<string, unknown>) {
+  const item = workspace("pi-permission-facts-");
+  created.push(item);
+  item.config({ preset: { id: "paranoid", remove: shippedIds }, ...extra });
+  return item;
+}
+
+const fact = (id: string, kind: string) => ({ id, fact: kind });
+
+describe("facts are data like any other rule", () => {
+  test("a ruleset file with only facts loads", () => {
+    const item = project({ rulesets: { mine: "./rules/mine.json" }, include: ["mine"] });
+    item.file(".pi/rules/mine.json", JSON.stringify({ facts: { ask: [fact("mine-hazard", "program-name")] } }));
+    const config = item.load();
+    expect(config.fatal).toBeUndefined();
+    expect(config.warnings).toEqual([]);
+    expect(config.facts.ask).toEqual([fact("mine-hazard", "program-name")]);
+    expect(config.rulesets.find((entry) => entry.id === "mine")).toMatchObject({ rules: 0, paths: 0, facts: 1 });
+  });
+
+  test("an inline ruleset may carry facts", () => {
+    const item = project({
+      rulesets: { mine: { facts: { ask: [fact("mine-fact", "script-file")] } } },
+      include: ["mine"],
+    });
+    const config = item.load();
+    expect(config.fatal).toBeUndefined();
+    expect(config.facts.ask.map((rule) => rule.id)).toEqual(["mine-fact"]);
+  });
+
+  test("a config rule overrides a bundle rule by id", () => {
+    const item = project({
+      rulesets: { mine: { facts: { ask: [{ id: "u", fact: "program-name", reason: "bundled" }] } } },
+      include: ["mine"],
+      facts: { ask: [{ id: "u", fact: "script-file", reason: "mine" }] },
+    });
+    const config = item.load();
+    expect(config.fatal).toBeUndefined();
+    expect(config.facts.ask).toEqual([{ id: "u", fact: "script-file", reason: "mine" }]);
+  });
+
+  test("an include entry removes one fact rule by id", () => {
+    const item = project({
+      rulesets: { mine: { facts: { ask: [fact("keep", "program-name"), fact("drop", "script-file")] } } },
+      include: [{ id: "mine", remove: ["drop"] }],
+    });
+    const config = item.load();
+    expect(config.fatal).toBeUndefined();
+    expect(config.facts.ask.map((rule) => rule.id)).toEqual(["keep"]);
+    expect(config.rulesets.find((entry) => entry.id === "mine")?.removed).toEqual(["drop"]);
+  });
+
+  test("an empty config has no fact rules", () => {
+    expect(project({}).load().facts.ask).toEqual([]);
+  });
+});
+
+describe("a fact rule the loader cannot honor is fatal", () => {
+  test("an unknown fact kind", () => {
+    const item = project({ rulesets: { mine: { facts: { ask: [fact("u", "made-up")] } } }, include: ["mine"] });
+    expect(item.load().fatal).toContain("unknown fact");
+  });
+
+  test("a missing id", () => {
+    const item = project({ rulesets: { mine: { facts: { ask: [{ fact: "program-name" }] } } }, include: ["mine"] });
+    expect(item.load().fatal).toContain("a fact rule needs an id");
+  });
+
+  test("the same id twice in one ruleset", () => {
+    const item = project({
+      rulesets: { mine: { facts: { ask: [fact("u", "program-name"), fact("u", "script-file")] } } },
+      include: ["mine"],
+    });
+    expect(item.load().fatal).toContain('defines rule "u" twice');
+  });
+
+  test("the same id in two selected rulesets", () => {
+    const item = project({
+      rulesets: { a: { facts: { ask: [fact("u", "program-name")] } }, b: { facts: { ask: [fact("u", "script-file")] } } },
+      include: ["a", "b"],
+    });
+    expect(item.load().fatal).toContain('is defined by both "a" and "b"');
+  });
+
+  test("a facts entry that is not an object", () => {
+    const item = project({ rulesets: { mine: "./rules/mine.json" }, include: ["mine"] });
+    item.file(".pi/rules/mine.json", JSON.stringify({ facts: [] }));
+    expect(item.load().fatal).toContain('"facts" must be an object');
+  });
+});

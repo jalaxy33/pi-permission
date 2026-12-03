@@ -17,8 +17,9 @@ export const FIELDS = {
     "enabled",
     "commands",
     "paths",
+    "facts",
   ],
-  ruleset: ["$schema", "description", "commands", "paths"],
+  ruleset: ["$schema", "description", "commands", "paths", "facts"],
   preset: ["description", "level", "include"],
   includeEntry: ["id", "remove"],
   defaults: ["commands", "paths"],
@@ -26,6 +27,8 @@ export const FIELDS = {
   outside: ["mode", "allowPaths"],
   commands: SECTIONS,
   rule: ["id", "program", "args", "subcommand", "anyFlag", "allFlags", "unlessFlag", "argvRegex", "reason", "terminate"],
+  facts: ["ask"],
+  factRule: ["id", "fact", "reason"],
   pathRule: ["id", "patterns", "except", "action", "ops", "onlyIfExists", "message"],
 } as const;
 
@@ -70,10 +73,17 @@ function checkCommands(value: unknown, path: string, label: string, warnings: st
   }
 }
 
+function checkFacts(value: unknown, path: string, label: string, warnings: string[]): void {
+  if (!isObject(value)) return;
+  reportUnknown(value, FIELDS.facts, path, label, warnings);
+  checkList(value.ask, FIELDS.factRule, path, `${label}.ask`, warnings);
+}
+
 function checkRuleSet(value: unknown, path: string, label: string, warnings: string[]): void {
   if (!isObject(value)) return;
   reportUnknown(value, FIELDS.ruleset, path, label, warnings);
   checkCommands(value.commands, path, `${label}.commands`, warnings);
+  checkFacts(value.facts, path, `${label}.facts`, warnings);
   checkList(value.paths, FIELDS.pathRule, path, `${label}.paths`, warnings);
 }
 
@@ -94,6 +104,7 @@ export function checkFields(
   reportUnknown(file, kind === "config" ? FIELDS.config : FIELDS.ruleset, path, "", warnings);
   if (kind === "ruleset") {
     checkCommands(file.commands, path, "commands", warnings);
+    checkFacts(file.facts, path, "facts", warnings);
     checkList(file.paths, FIELDS.pathRule, path, "paths", warnings);
     return;
   }
@@ -103,6 +114,7 @@ export function checkFields(
   reportUnknown(file.defaultPermission, FIELDS.defaults, path, "defaultPermission", warnings);
 
   checkCommands(file.commands, path, "commands", warnings);
+  checkFacts(file.facts, path, "facts", warnings);
   checkList(file.paths, FIELDS.pathRule, path, "paths", warnings);
 
   if (isObject(file.rulesets)) {

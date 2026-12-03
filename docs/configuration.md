@@ -118,21 +118,53 @@ Matching notes:
 - `subcommand` is the safer choice for command families: a commit message or a flag value cannot pass for the subcommand. For git, `-C`, `-c`, `--git-dir`, `--work-tree`, `--namespace`, `--exec-path` and `--super-prefix` are skipped with their value, so `git -C dir push` still matches `subcommand: ["push"]`.
 - `args` matches any positional, so for programs without a value-flag table it also matches flag values. Use it for operands, not for subcommands.
 - One string can hold several commands (`&&`, `;`, `|`, substitutions); the strictest verdict wins.
-- `sh -c '...'` and other shell `-c` scripts are checked like top-level commands, three levels deep. A deeper script, and a script that reads a variable (`sh -c "$DEPLOY"`), asks.
+- `sh -c '...'` and other shell `-c` scripts are checked like top-level commands. The same text is judged once, so a script that names itself stops instead of repeating; there is no fixed depth. A `-c` script the shell builds (`sh -c "$DEPLOY"`, `bash -c "$(cat p.sh)"`) is a `script-expansion` fact.
 - `$(...)`, backticks, `<(...)` and `>(...)` are parsed as commands and checked with the same rules, including inside double quotes. Single-quoted text stays text.
-- Text the splitter cannot resolve — an unterminated quote, `$(` or heredoc — asks with the reason `gate cannot inspect this command`. It is never treated as an allow.
+- Text the splitter cannot resolve — an unterminated quote, `$(` or heredoc — is a syntax error bash refuses to run, so it is not asked about. The splitter still reports it, and a heredoc body that was closed is judged like a command line.
 - Wrappers with a closed option table are peeled before matching, so the inner command decides: `time`, `nice`, `nohup`, `setsid`, `timeout`, `stdbuf`, `command`, and `env` when it only carries `VAR=VAL` words. A shape the table does not cover (`env -C dir`, `env -S`, `timeout -v`, `strace -o file`) is left whole and reaches the `dynamic-exec` rules, which ask.
 - Shell keywords are peeled too: `then`, `do`, `else`, `elif`, `if`, `while`, `until`, `!`, `{` and `coproc` precede a command; `for`, `in`, `case`, `fi`, `done`, `esac` and `}` never carry one. Word-exact and position zero only, so `cp a in` keeps its operand. A `)` ends the command before it, so a subshell or a `case` arm is judged like any other command.
 - Bash syntax that names the command is read the way bash reads it: `$(...)`, backticks, `<(...)` and `>(...)` are commands; `$'...'` is decoded; a backslash-newline joins lines; `2>file` is a descriptor, not an argument; `${x:-a)b}` stays one word; a lone `[` is the test builtin, not a glob.
 - A word containing an expansion, escape or glob cannot name a program: `"$CMD"`, `\rm` and `r[m]` ask instead of matching. A quoted name (`'git'`) is still a name.
 - A program's script input is judged when the gate can see it. When a here-string and a heredoc are on one command, the here-string is what the program reads.
   - a shell script in a file (`bash deploy.sh`) or a heredoc body on a shell (`bash <<EOF`) is tokenized and judged like the command line, and its paths go through the path rules;
-  - a script in another language (`python job.py`) asks once per file content, granted as `opaque:<program>:file:<hash>`, or as `opaque:<program>:<path>` when the file cannot be read;
-  - inline code written in the command (`python3 - <<'PY'`) asks and is granted as `opaque:<program>:heredoc`, because the text was on screen and can be approved;
-  - a script that arrives on a pipe or a redirect (`curl … | bash`, `bash < f`, `sh -s`, `<<<`) asks and carries no grant key, because that text does not exist when the decision is made.
-- `-c` names inline code and is followed instead of read; when that code also reads stdin (`bash -c 'sh' <<EOF`), it asks. `-n`/`--noexec` parses without running, so neither the script nor its paths are followed. A clustered option keeps working: `bash -euo pipefail -c '…'` is still followed, and `bash -euo pipefail f.sh` still reads `f.sh`.
+  - a script in another language (`python job.py`) is a `script-file` fact: approved once per file content, or per path when the file cannot be read;
+  - inline code written in the command (`python3 - <<'PY'`) is a `script-heredoc` fact, because the text was on screen and can be approved;
+  - a script that arrives on stdin (`curl … | bash`, `bash < f`, `sh -s`, `<<<`, `<(…)`) is a `script-stdin` fact. A redirect or a here-string gives it a subject, so it can be remembered; a pipe does not.
+- `-c` names inline code and is followed instead of read; when that code also reads stdin (`bash -c 'sh' <<EOF`), it is a `script-stdin` fact. `-n`/`--noexec` parses without running, so neither the script nor its paths are followed. A clustered option keeps working: `bash -euo pipefail -c '…'` is still followed, and `bash -euo pipefail f.sh` still reads `f.sh`. A bare operand that names a file is a script (`bash build`), and one that does not is left to the shell (`bash missing` is not a prompt).
 - Precedence inside one simple command: `deny` → `allow` → `ask` → `defaultPermission.commands`.
-- "Allow for this session" remembers the rule, the flags, and what the rule matched on: the subcommand (`terraform apply` does not approve `terraform destroy`), the argument, or — for a rule that matches the whole line or a flag carrying code — that exact line (`bun -e 'a'` does not approve `bun -e 'b'`). After allowing `rm -r build`, `rm -r dist` still runs without asking, while `rm -rf dist` asks again. Flag order does not matter, and a deny rule still blocks a granted command.
+- "Allow for this session" remembers the rule, the flags, and what the rule matched on: the subcommand (`terraform apply` does not approve `terraform destroy`), the argument, or — for a rule that matches the whole line or a flag carrying code — that exact line (`bun -e 'a'` does not approve `bun -e 'b'`). After allowing `rm -r build`, `rm -r dist` still runs without asking, while `rm -rf dist` asks again. Flag order does not matter, and a deny rule still blocks a granted command. A fact rule remembers `fact:<rule id>:<subject>`, where the subject is the file content, the script text or the command line; a fact with no subject (a pipe) offers no session option at all.
+
+## Facts
+
+Some commands cannot be read: the program name is built at runtime, or the script is in a language the gate does not parse. The gate reports that as a **fact**, and a rule here decides whether it asks. Facts only ask — there is no `allow` or `deny` list — and a fact no rule names is not asked about.
+
+```json
+{
+  "facts": {
+    "ask": [{ "id": "unreadable-script-file", "fact": "script-file", "reason": "this script is not shell code" }]
+  }
+}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `id` | yes | identity for overrides, removals and diagnostics |
+| `fact` | yes | which fact the rule gates |
+| `reason` | no | shown in the prompt |
+
+| `fact` | Reported when |
+|---|---|
+| `program-name` | the program word is a substitution, escape or glob (`"$CMD"`, `\rm`, `r[m]`) |
+| `script-file` | a script file is not shell code, or cannot be read (`python job.py`, `bash missing.sh`) |
+| `script-heredoc` | inline code in another language (`python3 - <<'PY'`) |
+| `script-stdin` | the script arrives on stdin: a pipe, `-s`, `-`, `<(…)`, or inline code that also reads stdin |
+| `script-expansion` | `-c` code the shell builds at runtime (`bash -c "$(cat p.sh)"`, `bash -c 'cat $X'`) |
+| `unparsed-tool` | a tool whose text is not this grammar (the `powershell` tool) |
+
+- With no fact rule the command is judged by the command rules alone, so an empty config with `commands: "allow"` asks nothing.
+- Facts are part of command gating: `enabled.commands: false` turns them off with the command rules.
+- The shipped `unreadable` ruleset carries one rule per fact; it is in every preset. Remove a rule by id, or the whole ruleset from the preset.
+- An unknown `fact` value is fatal: the loader reports it and every gated tool is blocked, because a rule nobody can honor would otherwise loosen the gate silently.
 
 ## Path rules
 
@@ -177,7 +209,7 @@ Matching:
 - If the path exists, its real path is matched as well, so symlinks do not bypass a rule. A symlink whose target does not exist yet is followed too.
 - `*` does not cross `/`; `**` does.
 
-For bash commands the gate reads redirections, path arguments of known programs, path-looking arguments of unknown ones, `sed -i`, `mv` sources (as deletes), and nested `sh -c` (three levels); `cd` inside the string changes the directory for later commands. Globs are expanded before matching, so `cat .env*` is caught for files that exist; `$VAR` operands match by basename only, with or without a file extension.
+For bash commands the gate reads redirections, path arguments of known programs, path-looking arguments of unknown ones, `sed -i`, `mv` sources (as deletes), nested `sh -c` and script files, stopping when a script repeats; `cd` inside the string changes the directory for later commands. Globs are expanded before matching, so `cat .env*` is caught for files that exist; `$VAR` operands match by basename only, with or without a file extension.
 
 "Allow for this session" remembers `path:<rule id>:<op>`: allowing a read leaves writes and deletes asking.
 
@@ -223,7 +255,7 @@ Paths are resolved to their real location first, so a symlink inside the workspa
 { "enabled": { "commands": true, "paths": true } }
 ```
 
-Both default to `true`. Turning `paths` off skips path rules and the path fallback but leaves `outsideCwd` active. Turning `commands` off skips command rules and the command fallback.
+Both default to `true`. Turning `paths` off skips path rules and the path fallback but leaves `outsideCwd` active. Turning `commands` off skips command rules, fact rules and the command fallback.
 
 ## Diagnostics
 
@@ -235,7 +267,8 @@ Fatal — the config cannot be honored and every gated tool is blocked:
 - an unknown `include` or `preset` id, or two equal ids in one `include` list;
 - the same rule id defined twice inside one ruleset or one config file;
 - the same rule id in two selected rulesets;
-- a config file that is not valid JSON or cannot be read; a selected ruleset file that is missing or invalid.
+- a config file that is not valid JSON or cannot be read; a selected ruleset file that is missing or invalid;
+- a fact rule with an unknown `fact` value, or without an id.
 
 Warnings:
 

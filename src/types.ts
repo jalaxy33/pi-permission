@@ -55,10 +55,70 @@ export interface Verdict {
   matched: boolean;
 }
 
+/** Where a traced decision came from. */
+export type TraceSource =
+  /** A rule the config defines. */
+  | { kind: "rule"; section: Section; id: string }
+  /** The config's own fallback. */
+  | { kind: "default"; scope: "commands" | "paths" | "outside" }
+  /** An approval the user gave earlier in this session. */
+  | { kind: "grant" }
+  /** A decision no rule asked for. `label` names the fact it is meant to become. */
+  | { kind: "code"; label: string }
+  /** The config could not be honored. */
+  | { kind: "fatal" };
+
+/**
+ * One decision, recorded as it is made, for `explain`. Nothing reads a trace
+ * back to decide, so a trace cannot change a verdict.
+ */
+export interface TraceEntry {
+  where: "command" | "paths" | "outside" | "fatal";
+  action: Action;
+  source: TraceSource;
+  /** What the decision was about: a program, a path, a content hash. */
+  subject: string;
+}
+
+export type Trace = (entry: TraceEntry) => void;
+
 export interface CommandsSection {
   deny?: Rule[];
   ask?: Rule[];
   allow?: Rule[];
+}
+
+/**
+ * What the gate can see but not read. One value per code path that produces
+ * such a fact, so a rule naming it means something exact.
+ */
+export type FactKind =
+  | "program-name"
+  | "script-file"
+  | "script-heredoc"
+  | "script-stdin"
+  | "script-expansion"
+  | "unparsed-tool";
+
+export const FACT_KINDS: FactKind[] = [
+  "program-name",
+  "script-file",
+  "script-heredoc",
+  "script-stdin",
+  "script-expansion",
+  "unparsed-tool",
+];
+
+/** A rule about a fact. It carries no selector: the fact already says what it is. */
+export interface FactRule {
+  id: string;
+  fact: FactKind;
+  reason?: string;
+}
+
+/** Fact rules can only ask. Loosening stays a matter of removing the rule. */
+export interface FactsSection {
+  ask?: FactRule[];
 }
 
 /** A leaf: rules only, never a reference to another ruleset. */
@@ -66,6 +126,7 @@ export interface RuleSet {
   description?: string;
   commands?: CommandsSection;
   paths?: PathRule[];
+  facts?: FactsSection;
 }
 
 /** A permission level. Only the shipped index defines presets. */
@@ -145,6 +206,8 @@ export interface ActiveRuleSet {
   rules: number;
   /** Path rules contributed after removals. */
   paths: number;
+  /** Fact rules contributed after removals. */
+  facts: number;
   /** Rule ids removed from this ruleset by an include entry. */
   removed: string[];
 }
@@ -153,6 +216,7 @@ export interface ResolvedConfig {
   enabled: { commands: boolean; paths: boolean };
   commands: GateRules;
   paths: CompiledPathRule[];
+  facts: { ask: FactRule[] };
   outside: OutsideRule;
   defaultPermission: { commands: Action; paths: Action };
   /** Active preset, when one is selected. */

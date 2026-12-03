@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import Ajv from "ajv/dist/2020";
 import { FIELDS } from "../src/validate";
+import { FACT_KINDS } from "../src/types";
 
 const root = new URL("..", import.meta.url).pathname;
 const schema = JSON.parse(readFileSync(join(root, "schema.json"), "utf8"));
@@ -57,6 +58,9 @@ describe("schema", () => {
     expect([...FIELDS.commands].sort()).toEqual(keys(schema.$defs.commands));
     expect([...FIELDS.rule].sort()).toEqual(keys(schema.$defs.commandRule));
     expect([...FIELDS.pathRule].sort()).toEqual(keys(schema.$defs.pathRule));
+    expect([...FIELDS.facts].sort()).toEqual(keys(schema.$defs.facts));
+    expect([...FIELDS.factRule].sort()).toEqual(keys(schema.$defs.factRule));
+    expect([...FACT_KINDS].sort()).toEqual([...(schema.$defs.factRule.properties.fact.enum as string[])].sort());
     expect([...FIELDS.ruleset].sort()).toEqual(keys(schema.$defs.ruleSet));
     expect([...FIELDS.preset].sort()).toEqual(keys(schema.$defs.preset));
     expect([...FIELDS.includeEntry].sort()).toEqual(keys(schema.$defs.includeEntryObject));
@@ -74,6 +78,8 @@ describe("schema", () => {
 
   test("a ruleset file may not carry config fields", () => {
     expect(validateRuleSet({ commands: { ask: [{ id: "x", program: "x" }] } })).toBe(true);
+    expect(validateRuleSet({ facts: { ask: [{ id: "u", fact: "program-name" }] } })).toBe(true);
+    expect(validateRuleSet({ facts: { ask: [{ id: "u", fact: "nope" }] } })).toBe(false);
     expect(validateRuleSet({ include: ["secrets"] })).toBe(false);
     expect(validateRuleSet({ preset: "standard" })).toBe(false);
     expect(validateRuleSet({ rulesets: { mine: "./mine.json" } })).toBe(false);

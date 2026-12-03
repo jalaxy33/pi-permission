@@ -38,6 +38,8 @@ export interface SimpleCommand {
   stdinText?: string;
   /** Stdin comes from a pipe, so it is not visible in the command text. */
   stdinPiped?: boolean;
+  /** A `<(…)` or `>(…)` word fed this command, so its input is not in the text. */
+  processSubstitution?: boolean;
 }
 
 export interface Tokenized {
@@ -263,6 +265,7 @@ export function tokenizeDetailed(input: string): Tokenized {
   let meta = blankMeta();
   let inWord = false;
   let piped = false;
+  let processSub = false;
   let pendingStdin: string | undefined;
   let heredocs: Array<{ delimiter: string; owner?: SimpleCommand }> = [];
 
@@ -292,6 +295,7 @@ export function tokenizeDetailed(input: string): Tokenized {
     if (argv.length > 0) {
       const command: SimpleCommand = { argv, words, redirects };
       if (piped) command.stdinPiped = true;
+      if (processSub) command.processSubstitution = true;
       if (pendingStdin !== undefined) command.stdinText = pendingStdin;
       pendingStdin = undefined;
       commands.push(command);
@@ -303,6 +307,7 @@ export function tokenizeDetailed(input: string): Tokenized {
     argv = [];
     words = [];
     redirects = [];
+    processSub = false;
   };
 
   // Skip to the end of a pending heredoc body, keeping the body text.
@@ -435,6 +440,7 @@ export function tokenizeDetailed(input: string): Tokenized {
       }
       subs.push(found.inner);
       meta.expansion = true;
+      processSub = true;
       i = found.next;
       continue;
     }

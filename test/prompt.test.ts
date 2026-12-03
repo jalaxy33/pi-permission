@@ -275,3 +275,44 @@ describe("long commands", () => {
     expect(expanded.join("\n")).toContain("line 29");
   });
 });
+
+describe("a decision with nothing to remember", () => {
+  test("offers no session option", async () => {
+    const options: string[][] = [];
+    const grants = new SessionGrants();
+    await ask({
+      command: "Get-ChildItem",
+      reason: "this shell's text is not parsed",
+      hasUI: true,
+      grants,
+      grantKeys: [],
+      abort: () => {},
+      select: async (_title, list) => {
+        options.push([...list]);
+        return list[0];
+      },
+    });
+    expect(options[0]).toEqual(["Allow once", "Deny", "Deny and stop"]);
+    expect(grants.size).toBe(0);
+  });
+
+  test("the dialog hint drops the session key too", async () => {
+    const lines: string[] = [];
+    await ask({
+      command: "Get-ChildItem",
+      reason: "this shell's text is not parsed",
+      hasUI: true,
+      grants: new SessionGrants(),
+      grantKeys: [],
+      abort: () => {},
+      custom: async (factory: any) =>
+        await new Promise<void>((resolve) => {
+          const component = factory({}, {}, {}, resolve);
+          lines.push(...component.render(120));
+          component.handleInput("n");
+        }),
+    });
+    const hint = lines.find((line) => line.includes("esc")) ?? "";
+    expect(hint).not.toContain("a session");
+  });
+});

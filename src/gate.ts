@@ -5,26 +5,44 @@
 
 import { readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { decide } from "./decide";
+import { askFact, decide } from "./decide";
 import { collectTargets, type PathTarget } from "./ops";
 import { checkOutside } from "./outside";
 import { expandTilde, matchPath, resolveCandidate, type PathHit } from "./paths";
-import type { PathOp, ResolvedConfig } from "./types";
+import { scriptHash } from "./scripts";
+import type { PathOp, ResolvedConfig, Trace } from "./types";
 
 export const GATED_TOOLS = new Set(["bash", "powershell"]);
 
-/** A script larger than this is not read; it becomes an opaque ask instead. */
-const MAX_SCRIPT_BYTES = 64 * 1024;
+/**
+ * A script larger than this is not read; the fact becomes "cannot read".
+ * The cap is a resource guard, not a judgement: it is set well above real
+ * scripts, and `readScript` is cached per call so one file is read once.
+ */
+const MAX_SCRIPT_BYTES = 1024 * 1024;
+
+function scriptPath(path: string, cwd: string): string {
+  const expanded = expandTilde(path);
+  return isAbsolute(expanded) ? expanded : resolve(cwd, expanded);
+}
 
 function readScript(path: string, cwd: string): string | undefined {
-  const expanded = expandTilde(path);
-  const absolute = isAbsolute(expanded) ? expanded : resolve(cwd, expanded);
   try {
+    const absolute = scriptPath(path, cwd);
     const stats = statSync(absolute);
     if (!stats.isFile() || stats.size > MAX_SCRIPT_BYTES) return undefined;
     return readFileSync(absolute, "utf8");
   } catch {
     return undefined;
+  }
+}
+
+/** Whether a bare operand names a file: `bash build` runs the file `build`. */
+function isScriptFile(path: string, cwd: string): boolean {
+  try {
+    return statSync(scriptPath(path, cwd)).isFile();
+  } catch {
+    return false;
   }
 }
 
@@ -59,10 +77,14 @@ export type GateDecision =
   | { kind: "block"; reason: string; terminate?: boolean }
   | { kind: "prompt"; title: string; reason: string; label: string; grantKeys: string[] };
 
+type Reader = (path: string) => string | undefined;
+
 function toolTargets(
   toolName: string,
   input: Record<string, unknown>,
   cwd: string,
+  read: Reader,
+  isFile: (path: string) => boolean,
 ): { paths: PathTarget[]; label: string; text?: string } | undefined {
   const fileOp = FILE_TOOL_OPS[toolName];
   if (fileOp) {
@@ -74,7 +96,7 @@ function toolTargets(
   if (!GATED_TOOLS.has(toolName)) return undefined;
   const command = input.command;
   if (typeof command !== "string" || command.trim() === "") return undefined;
-  return { paths: collectTargets(command, cwd, { readScript: (path) => readScript(path, cwd) }), label: command, text: command };
+  return { paths: collectTargets(command, cwd, { readScript: read, isFile }), label: command, text: command };
 }
 
 /** A grant covers one rule and one operation: allowing a read leaves writes asking. */
@@ -96,6 +118,7 @@ function decidePaths(
   targets: PathTarget[],
   cwd: string,
   hasGrant: (key: string) => boolean,
+  trace?: Trace,
 ): GateDecision | undefined {
   const denyReasons: string[] = [];
   const asks: PathAsk[] = [];
@@ -107,14 +130,20 @@ function decidePaths(
 
     const denied = hits.find((hit) => hit.action === "deny");
     if (denied) {
+      trace?.({ where: "paths", action: "deny", source: { kind: "rule", section: "deny", id: denied.rule }, subject: target.path });
       denyReasons.push(denied.reason);
       continue;
     }
-    if (hits.some((hit) => hit.action === "allow")) continue;
+    const allowed = hits.find((hit) => hit.action === "allow");
+    if (allowed) {
+      trace?.({ where: "paths", action: "allow", source: { kind: "rule", section: "allow", id: allowed.rule }, subject: target.path });
+      continue;
+    }
 
     const ruleAsks = hits.filter((hit) => hit.action === "ask");
     if (ruleAsks.length > 0) {
       for (const hit of ruleAsks) {
+        trace?.({ where: "paths", action: "ask", source: { kind: "rule", section: "ask", id: hit.rule }, subject: hit.path });
         asks.push({
           op: target.op,
           path: hit.path,
@@ -127,8 +156,12 @@ function decidePaths(
     }
 
     const fallback = config.defaultPermission.paths;
-    if (fallback === "allow") continue;
     const path = target.basenameOnly ? target.path : resolveCandidate(target.path, cwd).abs;
+    if (fallback === "allow") {
+      trace?.({ where: "paths", action: "allow", source: { kind: "default", scope: "paths" }, subject: path });
+      continue;
+    }
+    trace?.({ where: "paths", action: fallback, source: { kind: "default", scope: "paths" }, subject: path });
     const reason = `no path rule allows ${target.op} ${path}`;
     if (fallback === "deny") {
       denyReasons.push(`pi-permission: ${reason}`);
@@ -146,7 +179,11 @@ function decidePaths(
   const denied = denyReasons[0];
   if (denied) return { kind: "block", reason: denied };
 
-  const pending = asks.filter((ask) => !hasGrant(ask.grantKey));
+  const pending = asks.filter((ask) => {
+    if (!hasGrant(ask.grantKey)) return true;
+    trace?.({ where: "paths", action: "allow", source: { kind: "grant" }, subject: ask.path });
+    return false;
+  });
   if (pending.length === 0) return undefined;
 
   const first = pending[0] as PathAsk;
@@ -165,35 +202,63 @@ export function evaluate(
   input: Record<string, unknown>,
   cwd: string,
   hasGrant: (key: string) => boolean = () => false,
+  trace?: Trace,
 ): GateDecision {
-  if (config.fatal) return { kind: "block", reason: config.fatal };
+  if (config.fatal) {
+    trace?.({ where: "fatal", action: "deny", source: { kind: "fatal" }, subject: config.fatal });
+    return { kind: "block", reason: config.fatal };
+  }
 
   // PowerShell is a different grammar. Reading it with the bash splitter finds
-  // no program it knows and lets the command through, so it is not read at all.
-  // No grant: there is nothing to name in a decision that was never understood.
+  // no program it knows and lets the command through, so it is not read at all:
+  // the text becomes a fact, and the config decides what that fact does.
   if (toolName === "powershell") {
     const command = input.command;
     if (typeof command !== "string" || command.trim() === "") return { kind: "allow" };
+    // Facts belong to command gating, so `enabled.commands: false` turns this
+    // off together with the command rules.
+    if (!config.enabled.commands) return { kind: "allow" };
+    const verdict = askFact(config.facts.ask, "unparsed-tool", scriptHash(command), trace);
+    if (!verdict) return { kind: "allow" };
     return {
       kind: "prompt",
       title: "Unparsed shell",
-      reason: "PowerShell text is not parsed; read the command and decide",
+      reason: verdict.reasons.join("; "),
       label: command,
-      grantKeys: [],
+      grantKeys: verdict.grants,
     };
   }
 
-  const targets = toolTargets(toolName, input, cwd);
+  // One cache per call: the path layer and the command layer read the same
+  // script, and a script may name itself.
+  const cache = new Map<string, string | undefined>();
+  const read = (path: string): string | undefined => {
+    const key = scriptPath(path, cwd);
+    if (!cache.has(key)) cache.set(key, readScript(path, cwd));
+    return cache.get(key);
+  };
+  const isFile = (path: string) => isScriptFile(path, cwd);
+  const targets = toolTargets(toolName, input, cwd, read, isFile);
 
   if (config.enabled.paths && targets) {
-    const decision = decidePaths(config, targets.paths, cwd, hasGrant);
+    const decision = decidePaths(config, targets.paths, cwd, hasGrant, trace);
     if (decision) return decision;
   }
 
   if (targets) {
     for (const target of targets.paths) {
       const hit = checkOutside(config.outside, target.path, cwd, target.op);
-      if (!hit || hasGrant(outsideGrantKey(hit.path))) continue;
+      if (!hit) continue;
+      if (hasGrant(outsideGrantKey(hit.path))) {
+        trace?.({ where: "outside", action: "allow", source: { kind: "grant" }, subject: hit.path });
+        continue;
+      }
+      trace?.({
+        where: "outside",
+        action: hit.mode === "block" ? "deny" : "ask",
+        source: { kind: "default", scope: "outside" },
+        subject: hit.path,
+      });
       const reason = `outside workspace: ${hit.path}`;
       if (hit.mode === "block") return { kind: "block", reason: `pi-permission: ${reason}` };
       return {
@@ -211,10 +276,14 @@ export function evaluate(
   if (!text) return { kind: "allow" };
 
   const verdict = decide(text, config.commands, config.defaultPermission.commands, 0, {
-    readScript: (path) => readScript(path, cwd),
+    readScript: read,
+    isFile,
+    facts: config.facts.ask,
+    trace,
   });
   if (verdict.action === "allow") return { kind: "allow" };
   if (verdict.action === "ask" && verdict.grants.length > 0 && verdict.grants.every(hasGrant)) {
+    trace?.({ where: "command", action: "allow", source: { kind: "grant" }, subject: scriptHash(text) });
     return { kind: "allow" };
   }
 

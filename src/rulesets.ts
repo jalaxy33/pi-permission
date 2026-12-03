@@ -6,9 +6,11 @@ import { fileURLToPath } from "node:url";
 import { expandTilde } from "./paths";
 import { checkFields, isObject } from "./validate";
 import {
+  FACT_KINDS,
   SECTIONS,
   type ActiveRuleSet,
   type ConfigFile,
+  type FactRule,
   type IncludeRef,
   type PathRule,
   type Preset,
@@ -89,6 +91,7 @@ export function checkRuleSetShape(value: unknown, label: string): string | undef
   if (forbidden) return `${label}: a ruleset must not contain "${forbidden}"`;
   if (value.commands !== undefined && !isObject(value.commands)) return `${label}: "commands" must be an object`;
   if (value.paths !== undefined && !Array.isArray(value.paths)) return `${label}: "paths" must be an array`;
+  if (value.facts !== undefined && !isObject(value.facts)) return `${label}: "facts" must be an object`;
   return undefined;
 }
 
@@ -109,17 +112,17 @@ export function loadRuleSetRef(
     const path = resolveRulePath(ref, baseDir);
     const file = readJson(path, warnings, "ruleset");
     if (!file) return { id, source: path, error: `rule file not found or invalid: ${path}` };
-    const shape = checkRuleSetShape({ commands: file.commands, paths: file.paths }, path);
+    const shape = checkRuleSetShape({ commands: file.commands, paths: file.paths, facts: file.facts }, path);
     if (shape) return { id, source: path, error: shape };
     const forbidden = forbiddenField(file as unknown as Record<string, unknown>);
     if (forbidden) return { id, source: path, error: `${path}: a ruleset must not contain "${forbidden}"` };
-    if (!file.commands && !file.paths) {
-      return { id, source: path, error: `${path}: expected "commands" or "paths"` };
+    if (!file.commands && !file.paths && !file.facts) {
+      return { id, source: path, error: `${path}: expected "commands", "paths" or "facts"` };
     }
     return {
       id,
       source: path,
-      ruleset: { description: file.description, commands: file.commands, paths: file.paths },
+      ruleset: { description: file.description, commands: file.commands, paths: file.paths, facts: file.facts },
     };
   }
 
@@ -259,9 +262,16 @@ export interface PathContribution {
   source?: string;
 }
 
+export interface FactContribution {
+  ruleset: string;
+  rule: FactRule;
+  source?: string;
+}
+
 export interface SelectedRules {
   commands: CommandContribution[];
   paths: PathContribution[];
+  facts: FactContribution[];
   active: ActiveRuleSet[];
   warnings: string[];
   fatal?: string;
@@ -277,6 +287,20 @@ function ruleList(ruleset: RuleSet): Array<{ section: Section; rule: Rule }> {
   return out;
 }
 
+function factList(ruleset: RuleSet): FactRule[] {
+  const list = ruleset.facts?.ask;
+  return Array.isArray(list) ? (list as FactRule[]) : [];
+}
+
+/** A fact rule the loader cannot use. Silently dropping one would loosen the gate. */
+function factProblem(rule: FactRule): string | undefined {
+  if (!rule || typeof rule !== "object" || typeof rule.id !== "string" || rule.id === "") {
+    return "a fact rule needs an id";
+  }
+  if (!FACT_KINDS.includes(rule.fact)) return `fact rule "${rule.id}": unknown fact "${String(rule.fact)}"`;
+  return undefined;
+}
+
 /**
  * Collects the rules of every selected ruleset, applying each entry's removals.
  * A rule id shared by two selected rulesets is an error: composition never
@@ -288,11 +312,13 @@ export function collectSelected(
 ): SelectedRules {
   const commands: CommandContribution[] = [];
   const paths: PathContribution[] = [];
+  const facts: FactContribution[] = [];
   const active: ActiveRuleSet[] = [];
   const warnings: string[] = [];
   let fatal: string | undefined = selection.fatal;
   const commandOwner = new Map<string, string>();
   const pathOwner = new Map<string, string>();
+  const factOwner = new Map<string, string>();
 
   for (const entry of selection.entries) {
     const loaded = rulesets.get(entry.id);
@@ -310,6 +336,7 @@ export function collectSelected(
     const removed = new Set<string>();
     const contributed: CommandContribution[] = [];
     const contributedPaths: PathContribution[] = [];
+    const contributedFacts: FactContribution[] = [];
 
     for (const { section, rule } of ruleList(loaded.ruleset)) {
       if (!rule?.id) {
@@ -332,6 +359,30 @@ export function collectSelected(
       }
       commandOwner.set(rule.id, entry.id);
       contributed.push({ ruleset: entry.id, section, rule, source: loaded.source });
+    }
+
+    for (const rule of factList(loaded.ruleset)) {
+      const problem = factProblem(rule);
+      if (problem) {
+        fatal ??= `pi-permission: ruleset "${entry.id}": ${problem}`;
+        continue;
+      }
+      if (seen.has(rule.id)) {
+        fatal ??= `pi-permission: ruleset "${entry.id}" defines rule "${rule.id}" twice`;
+        continue;
+      }
+      seen.add(rule.id);
+      if (remove.has(rule.id)) {
+        removed.add(rule.id);
+        continue;
+      }
+      const owner = factOwner.get(rule.id);
+      if (owner) {
+        fatal ??= `pi-permission: rule "${rule.id}" is defined by both "${owner}" and "${entry.id}"`;
+        continue;
+      }
+      factOwner.set(rule.id, entry.id);
+      contributedFacts.push({ ruleset: entry.id, rule, source: loaded.source });
     }
 
     const pathList = Array.isArray(loaded.ruleset.paths) ? loaded.ruleset.paths : [];
@@ -364,21 +415,24 @@ export function collectSelected(
 
     commands.push(...contributed);
     paths.push(...contributedPaths);
+    facts.push(...contributedFacts);
     active.push({
       id: entry.id,
       source: loaded.source,
       rules: contributed.length,
       paths: contributedPaths.length,
+      facts: contributedFacts.length,
       removed: [...removed],
     });
   }
 
-  return { commands, paths, active, warnings, fatal };
+  return { commands, paths, facts, active, warnings, fatal };
 }
 
 export interface OwnRules {
   commands: Map<string, CommandContribution>;
   paths: Map<string, PathContribution>;
+  facts: Map<string, FactContribution>;
   warnings: string[];
   fatal?: string;
 }
@@ -387,6 +441,7 @@ export interface OwnRules {
 export function collectOwn(scopes: Array<{ path: string; file: ConfigFile }>): OwnRules {
   const commands = new Map<string, CommandContribution>();
   const paths = new Map<string, PathContribution>();
+  const facts = new Map<string, FactContribution>();
   const warnings: string[] = [];
   let fatal: string | undefined;
 
@@ -404,6 +459,20 @@ export function collectOwn(scopes: Array<{ path: string; file: ConfigFile }>): O
       local.add(`rule:${rule.id}`);
       commands.set(rule.id, { ruleset: scope.path, section, rule, source: scope.path });
     }
+    for (const rule of factList(scope.file)) {
+      const problem = factProblem(rule);
+      if (problem) {
+        fatal ??= `pi-permission: ${scope.path}: ${problem}`;
+        continue;
+      }
+      if (local.has(`rule:${rule.id}`)) {
+        fatal ??= `pi-permission: ${scope.path} defines rule "${rule.id}" twice`;
+        continue;
+      }
+      local.add(`rule:${rule.id}`);
+      facts.set(rule.id, { ruleset: scope.path, rule, source: scope.path });
+    }
+
     const pathList = Array.isArray(scope.file.paths) ? scope.file.paths : [];
     for (const rule of pathList) {
       if (!rule?.id) {
@@ -419,12 +488,13 @@ export function collectOwn(scopes: Array<{ path: string; file: ConfigFile }>): O
     }
   }
 
-  return { commands, paths, warnings, fatal };
+  return { commands, paths, facts, warnings, fatal };
 }
 
 export interface MergedRules {
   commands: { deny: Rule[]; ask: Rule[]; allow: Rule[] };
   paths: PathRule[];
+  facts: FactRule[];
   warnings: string[];
 }
 
@@ -455,5 +525,9 @@ export function mergeRules(selected: SelectedRules, own: OwnRules): MergedRules 
   const paths = selected.paths.map((contribution) => own.paths.get(contribution.rule.id)?.rule ?? contribution.rule);
   for (const [id, entry] of own.paths) if (!pathIds.has(id)) paths.push(entry.rule);
 
-  return { commands, paths, warnings };
+  const factIds = new Set(selected.facts.map((contribution) => contribution.rule.id));
+  const facts = selected.facts.map((contribution) => own.facts.get(contribution.rule.id)?.rule ?? contribution.rule);
+  for (const [id, entry] of own.facts) if (!factIds.has(id)) facts.push(entry.rule);
+
+  return { commands, paths, facts, warnings };
 }

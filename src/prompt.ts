@@ -115,6 +115,7 @@ function createPromptComponent(
   command: string,
   reason: string,
   title: string,
+  canRemember: boolean,
   theme: unknown,
   tui: unknown,
   done: Done,
@@ -165,10 +166,11 @@ function createPromptComponent(
       const below = rows.length - scroll - visible.length;
 
       const toggle = expanded ? "o collapse" : "o expand";
+      const session = canRemember ? " · a session" : "";
       const variants = [
-        `y/Enter allow · a session · n deny · s stop · esc cancel${maxScroll > 0 ? " · j/k scroll" : ""} · ${toggle}`,
-        `y/Enter allow · a session · n deny · s stop · esc${maxScroll > 0 ? " · j/k" : ""} · ${toggle}`,
-        `y/Enter · a · n · s${maxScroll > 0 ? " · j/k" : ""} · esc · ${toggle}`,
+        `y/Enter allow${session} · n deny · s stop · esc cancel${maxScroll > 0 ? " · j/k scroll" : ""} · ${toggle}`,
+        `y/Enter allow${session} · n deny · s stop · esc${maxScroll > 0 ? " · j/k" : ""} · ${toggle}`,
+        `y/Enter${canRemember ? " · a" : ""} · n · s${maxScroll > 0 ? " · j/k" : ""} · esc · ${toggle}`,
       ];
       const keyHint = variants.find((candidate) => candidate.length <= w - 2) ?? variants[variants.length - 1];
       hint.setText(dim(` ${keyHint}`));
@@ -217,7 +219,16 @@ function createPromptComponent(
   };
 }
 
-const OPTIONS = ["Allow once", "Allow for this session", "Deny", "Deny and stop"];
+/**
+ * "Allow for this session" only appears when there is a key to remember.
+ * A decision without a subject cannot be remembered, and offering the choice
+ * would silently allow once instead.
+ */
+function optionsFor(canRemember: boolean): { labels: string[]; choices: Choice[] } {
+  return canRemember
+    ? { labels: ["Allow once", "Allow for this session", "Deny", "Deny and stop"], choices: ["allow", "allow-session", "deny", "stop"] }
+    : { labels: ["Allow once", "Deny", "Deny and stop"], choices: ["allow", "deny", "stop"] };
+}
 
 export interface PromptRequest {
   command: string;
@@ -237,7 +248,8 @@ function resolveChoice(choice: Choice | undefined, request: PromptRequest): Outc
   const { command, reason } = request;
   if (choice === "allow") return { block: false };
   if (choice === "allow-session") {
-    for (const key of request.grantKeys ?? [command]) request.grants.add(key);
+    const keys = request.grantKeys ?? [command];
+    for (const key of keys) request.grants.add(key);
     return { block: false };
   }
   if (choice === "stop") {
@@ -254,10 +266,12 @@ export async function ask(request: PromptRequest): Promise<Outcome> {
     return { block: true, reason: `pi-permission (no UI to confirm): ${reason}. Ask the user to run it.` };
   }
 
+  const canRemember = (request.grantKeys ?? [command]).length > 0;
+
   if (request.custom) {
     const choice = (await request.custom(
       (tui, theme, _keybindings, done) =>
-        createPromptComponent(command, reason, request.title ?? "Dangerous command", theme, tui, done),
+        createPromptComponent(command, reason, request.title ?? "Dangerous command", canRemember, theme, tui, done),
       { blocked: { kind: "permission", message: `pi-permission: ${reason}` } },
     )) as Choice | undefined;
     return resolveChoice(choice, request);
@@ -265,10 +279,10 @@ export async function ask(request: PromptRequest): Promise<Outcome> {
 
   if (request.select) {
     const body = command.replace(/\n/g, "\n    ");
-    const picked = await request.select(`pi-permission: ${reason}\n\n    ${body}`, [...OPTIONS]);
-    const index = OPTIONS.indexOf(picked ?? "");
-    const byIndex: Choice[] = ["allow", "allow-session", "deny", "stop"];
-    return resolveChoice(index >= 0 ? byIndex[index] : undefined, request);
+    const { labels, choices } = optionsFor(canRemember);
+    const picked = await request.select(`pi-permission: ${reason}\n\n    ${body}`, [...labels]);
+    const index = labels.indexOf(picked ?? "");
+    return resolveChoice(index >= 0 ? choices[index] : undefined, request);
   }
 
   return { block: true, reason: `pi-permission (no UI to confirm): ${reason}. Ask the user to run it.` };

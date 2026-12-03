@@ -11,6 +11,7 @@
     "publish": "./packs/publish.json",
     "database": "./packs/database.json",
     "infra": "./packs/infra.json",
+    "unreadable": "./packs/unreadable.json",
     "dynamic-exec": "./packs/dynamic-exec.json"
   },
   "presets": {
@@ -20,6 +21,7 @@
       "include": [
         "irreversible",
         "secrets",
+        "unreadable",
         "dynamic-exec"
       ]
     },
@@ -30,6 +32,7 @@
         "irreversible",
         "secrets",
         "privilege",
+        "unreadable",
         "dynamic-exec"
       ]
     },
@@ -45,6 +48,7 @@
         "infra",
         "git-remote",
         "publish",
+        "unreadable",
         "dynamic-exec"
       ]
     },
@@ -61,6 +65,7 @@
         "git-remote",
         "publish",
         "git-local",
+        "unreadable",
         "dynamic-exec"
       ]
     }
