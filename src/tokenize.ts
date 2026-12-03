@@ -32,8 +32,8 @@ export interface SimpleCommand {
   /** Parallel to `argv`. */
   words: WordMeta[];
   redirects: Redirect[];
-  /** Body of the first heredoc this command reads (`bash <<EOF`). */
-  heredoc?: string;
+  /** Bodies of the heredocs this command reads (`bash <<EOF`). */
+  heredocs?: string[];
   /** Text fed on stdin by a here string (`bash <<< "..."`). */
   stdinText?: string;
   /** Stdin comes from a pipe, so it is not visible in the command text. */
@@ -50,6 +50,11 @@ const BLANK = /\s/;
 
 function isSeparator(ch: string): boolean {
   return ch === ";" || ch === "&" || ch === "|" || ch === "\n";
+}
+
+/** Subshell and group operators end a command without starting a new one. */
+function isGrouping(ch: string): boolean {
+  return ch === "(" || ch === ")";
 }
 
 function blankMeta(): WordMeta {
@@ -69,6 +74,11 @@ function scanParen(input: string, open: number): Scanned | undefined {
     const ch = input[i] as string;
     if (ch === "\\") {
       i += 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      const quoted = readQuoted(input, i);
+      i = quoted.next;
       continue;
     }
     if (ch === "(") depth++;
@@ -143,6 +153,16 @@ function readQuoted(input: string, start: number): Quoted {
         continue;
       }
       if (ch === "$" && input[i + 1] === "(") {
+        // `$((...))` is arithmetic: a value, not a command.
+        if (input[i + 2] === "(") {
+          const arithmetic = scanArithmetic(input, i + 1);
+          if (arithmetic === undefined) {
+            return { text, next: input.length, subs, expansion: true, unterminated: true };
+          }
+          expansion = true;
+          i = arithmetic;
+          continue;
+        }
         const found = scanParen(input, i + 1);
         if (!found) return { text, next: input.length, subs, expansion: true, unterminated: true };
         subs.push(found.inner);
@@ -158,6 +178,59 @@ function readQuoted(input: string, start: number): Quoted {
 
   if (i >= input.length) return { text, next: input.length, subs, expansion: true, unterminated: true };
   return { text, next: i + 1, subs, expansion, unterminated: false };
+}
+
+const ANSI_C: Record<string, string> = {
+  n: "\n",
+  t: "\t",
+  r: "\r",
+  a: "\u0007",
+  b: "\b",
+  f: "\f",
+  v: "\v",
+  e: "\u001b",
+  E: "\u001b",
+  "\\": "\\",
+  "'": "'",
+  '"': '"',
+  "?": "?",
+};
+
+/** Reads `$'...'` opened at the quote; the value is what bash would produce. */
+function readAnsiC(input: string, open: number): { text: string; next: number } | undefined {
+  let text = "";
+  let i = open + 1;
+  while (i < input.length) {
+    const ch = input[i] as string;
+    if (ch === "'") return { text, next: i + 1 };
+    if (ch !== "\\") {
+      text += ch;
+      i++;
+      continue;
+    }
+    const code = input[i + 1] ?? "";
+    const simple = ANSI_C[code];
+    if (simple !== undefined) {
+      text += simple;
+      i += 2;
+      continue;
+    }
+    const hex = /^x([0-9A-Fa-f]{1,2})/.exec(input.slice(i + 1));
+    if (hex) {
+      text += String.fromCharCode(Number.parseInt(hex[1] as string, 16));
+      i += 1 + hex[0].length;
+      continue;
+    }
+    const octal = /^([0-7]{1,3})/.exec(input.slice(i + 1));
+    if (octal) {
+      text += String.fromCharCode(Number.parseInt(octal[1] as string, 8));
+      i += 1 + octal[0].length;
+      continue;
+    }
+    text += code;
+    i += 2;
+  }
+  return undefined;
 }
 
 /**
@@ -191,12 +264,24 @@ export function tokenizeDetailed(input: string): Tokenized {
   let inWord = false;
   let piped = false;
   let pendingStdin: string | undefined;
+  let heredocOwner: SimpleCommand | undefined;
   let heredocs: string[] = [];
 
   const flushWord = () => {
     if (inWord) {
+      // `[ -f x ]` starts with the test builtin, not a brace expression.
+      if (word === "[" || word === "[[") meta.glob = false;
       argv.push(word);
       words.push(meta);
+      word = "";
+      meta = blankMeta();
+      inWord = false;
+    }
+  };
+
+  // `2>file` names a descriptor; that digit is not an argument.
+  const dropFileDescriptor = () => {
+    if (inWord && /^\d+$/.test(word)) {
       word = "";
       meta = blankMeta();
       inWord = false;
@@ -212,6 +297,9 @@ export function tokenizeDetailed(input: string): Tokenized {
       pendingStdin = undefined;
       commands.push(command);
       piped = false;
+      // A heredoc body belongs to the command that declared it, which is the
+      // one just pushed — not to whatever runs later on the same line.
+      if (heredocs.length > 0 && heredocOwner === undefined) heredocOwner = command;
     }
     argv = [];
     words = [];
@@ -262,6 +350,11 @@ export function tokenizeDetailed(input: string): Tokenized {
     const ch = input[i] as string;
 
     if (ch === "\\") {
+      // `\` at end of line joins the lines and contributes no character.
+      if (input[i + 1] === "\n") {
+        i += 2;
+        continue;
+      }
       word += input[i + 1] ?? "";
       meta.escape = true;
       inWord = true;
@@ -290,6 +383,20 @@ export function tokenizeDetailed(input: string): Tokenized {
       }
       subs.push(found.inner);
       meta.expansion = true;
+      i = found.next;
+      continue;
+    }
+
+    if (ch === "$" && input[i + 1] === "'") {
+      const found = readAnsiC(input, i + 1);
+      if (!found) {
+        hazards.push("unterminated quote");
+        i = input.length;
+        continue;
+      }
+      word += found.text;
+      meta.quote = true;
+      inWord = true;
       i = found.next;
       continue;
     }
@@ -374,6 +481,7 @@ export function tokenizeDetailed(input: string): Tokenized {
     if (ch === "&" && input[i + 1] === ">") {
       // `&>file` / `&>>file` redirect both streams; the `&` belongs to the redirect.
       const append = input[i + 2] === ">";
+      dropFileDescriptor();
       flushWord();
       const redir = readRedirTarget(i + (append ? 3 : 2));
       subs.push(...redir.subs);
@@ -386,6 +494,7 @@ export function tokenizeDetailed(input: string): Tokenized {
       const append = input[i + 1] === ">";
       // `>|` overrides noclobber and is the same write.
       const clobber = input[i + 1] === "|";
+      dropFileDescriptor();
       flushWord();
       const redir = readRedirTarget(i + (append || clobber ? 2 : 1));
       subs.push(...redir.subs);
@@ -395,11 +504,18 @@ export function tokenizeDetailed(input: string): Tokenized {
     }
 
     if (ch === "<") {
+      dropFileDescriptor();
       flushWord();
       const redir = readRedirTarget(i + 1);
       subs.push(...redir.subs);
       redirects.push({ op: "<", target: redir.target });
       i = redir.next;
+      continue;
+    }
+
+    if (isGrouping(ch)) {
+      endCommand();
+      i++;
       continue;
     }
 
@@ -416,11 +532,14 @@ export function tokenizeDetailed(input: string): Tokenized {
         for (const delimiter of heredocs) {
           const skipped = skipHeredoc(i, delimiter);
           if (!skipped.found) hazards.push("unterminated heredoc");
-          const owner = commands[commands.length - 1];
-          if (owner && owner.heredoc === undefined) owner.heredoc = skipped.body;
+          if (heredocOwner) {
+            heredocOwner.heredocs ??= [];
+            heredocOwner.heredocs.push(skipped.body);
+          }
           i = skipped.next;
         }
         heredocs = [];
+        heredocOwner = undefined;
       }
       continue;
     }

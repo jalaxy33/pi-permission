@@ -23,12 +23,16 @@ interface PrefixSpec {
 }
 
 const SPECS: Record<string, PrefixSpec> = {
-  time: { flags: ["-p"] },
-  nice: { valueFlags: ["-n"], numericFlag: true },
+  time: { flags: ["-p", "-v", "-q", "--verbose", "--quiet"] },
+  nice: { valueFlags: ["-n", "--adjustment"], numericFlag: true },
   nohup: {},
-  setsid: { flags: ["-f", "-c", "-w"] },
-  timeout: { valueFlags: ["-k", "-s"], positional: 1 },
-  stdbuf: { valueFlags: ["-i", "-o", "-e"] },
+  setsid: { flags: ["-f", "-c", "-w", "--fork", "--ctty", "--wait"] },
+  timeout: {
+    flags: ["--preserve-status", "--foreground"],
+    valueFlags: ["-k", "-s", "--kill-after", "--signal"],
+    positional: 1,
+  },
+  stdbuf: { valueFlags: ["-i", "-o", "-e", "--input", "--output", "--error"] },
   command: { flags: ["-p"] },
   env: { assignmentsOnly: true },
 };

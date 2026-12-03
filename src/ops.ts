@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 import { basename, isAbsolute, resolve } from "node:path";
 import { parseArgs, type Args } from "./argv";
 import { expandTilde } from "./paths";
+import { SHELL_VALUE_FLAGS, scriptOperand } from "./scripts";
 import { type SimpleCommand, tokenize } from "./tokenize";
 import { unlayer } from "./unlayer";
 import type { PathOp } from "./types";
@@ -213,6 +214,7 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
 /**
  * Script text of `sh -c "..."`, so nested commands are checked too.
  * Reads the token after `-c`, not the first positional: `bash -o pipefail -c '...'`.
+ * A `-c` after the script name is the script's own argument, not a shell option.
  */
 export function scriptAfterC(argv: string[]): string | undefined {
   const args = parseArgs(argv);
@@ -220,7 +222,20 @@ export function scriptAfterC(argv: string[]): string | undefined {
   const index = argv.findIndex(
     (token, position) => position > 0 && /^-[A-Za-z0-9]*c[A-Za-z0-9]*$/.test(token),
   );
-  return index > 0 ? argv[index + 1] : undefined;
+  if (index <= 0) return undefined;
+  let firstOperand = -1;
+  for (let i = 1; i < argv.length; i += 1) {
+    const token = argv[i] as string;
+    if (SHELL_VALUE_FLAGS.has(token)) {
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("-")) continue;
+    firstOperand = i;
+    break;
+  }
+  if (firstOperand !== -1 && index > firstOperand) return undefined;
+  return argv[index + 1];
 }
 
 /** A path from a `cd`-relative command is pinned to the directory that command runs in. */
@@ -229,8 +244,13 @@ function pin(target: PathTarget, current: string, cwd: string): PathTarget {
   return { ...target, path: resolve(current, target.path) };
 }
 
+export interface TargetOptions {
+  /** Reads a script file named by a command. Undefined when it cannot be read. */
+  readScript?: (path: string) => string | undefined;
+}
+
 /** All path targets of a command string, including `cd` tracking and `sh -c`. */
-export function collectTargets(command: string, cwd: string, depth = 0): PathTarget[] {
+export function collectTargets(command: string, cwd: string, options: TargetOptions = {}, depth = 0): PathTarget[] {
   const targets: PathTarget[] = [];
   let current = cwd;
 
@@ -243,7 +263,17 @@ export function collectTargets(command: string, cwd: string, depth = 0): PathTar
     for (const target of targetsOf(args, peeled, current)) targets.push(pin(target, current, cwd));
     const script = scriptAfterC(argv);
     if (script && depth < MAX_NESTING) {
-      for (const target of collectTargets(script, current, depth + 1)) targets.push(pin(target, current, cwd));
+      for (const target of collectTargets(script, current, options, depth + 1)) targets.push(pin(target, current, cwd));
+    }
+
+    // A shell's script input touches paths too; read it when the gate can.
+    if (SHELLS.has(args.program) && depth < MAX_NESTING) {
+      const bodies = simple.heredocs ?? [];
+      const operand = scriptOperand(args.program, argv);
+      const file = operand === undefined ? undefined : options.readScript?.(operand);
+      for (const text of file === undefined ? bodies : [...bodies, file]) {
+        for (const target of collectTargets(text, current, options, depth + 1)) targets.push(pin(target, current, cwd));
+      }
     }
     current = cwdAfterArgs(args, current);
   }

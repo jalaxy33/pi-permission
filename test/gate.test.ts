@@ -43,16 +43,16 @@ describe("command gate", () => {
   });
 
   test("session grants skip the prompt", () => {
-    expect(run("bash", { command: "git push origin main" }, ["rule:git-push:"])).toEqual({
+    expect(run("bash", { command: "git push origin main" }, ["rule:git-push:push:"])).toEqual({
       kind: "allow",
     });
   });
 
   test("a grant covers the same rule and flags only", () => {
-    expect(run("bash", { command: "git push --force origin main" }, ["rule:git-push:"])).toMatchObject({
+    expect(run("bash", { command: "git push --force origin main" }, ["rule:git-push:push:"])).toMatchObject({
       kind: "prompt",
     });
-    expect(run("bash", { command: "git push --force origin main" }, ["rule:git-push:--force"])).toEqual({
+    expect(run("bash", { command: "git push --force origin main" }, ["rule:git-push:push:--force"])).toEqual({
       kind: "allow",
     });
   });
@@ -63,7 +63,7 @@ describe("command gate", () => {
   });
 
   test("a granted ask rule does not lift a deny rule elsewhere in the chain", () => {
-    expect(run("bash", { command: "git push && git filter-repo --force" }, ["rule:git-push:"])).toMatchObject({
+    expect(run("bash", { command: "git push && git filter-repo --force" }, ["rule:git-push:push:"])).toMatchObject({
       kind: "block",
     });
   });

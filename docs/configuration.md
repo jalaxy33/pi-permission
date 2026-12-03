@@ -33,6 +33,9 @@ A permission level. Only the shipped index defines presets; a user config select
 
 ```json
 { "preset": "cautious" }
+```
+
+```json
 { "preset": { "id": "cautious", "remove": ["bulk-delete"] } }
 ```
 
@@ -73,7 +76,7 @@ A file path resolves from the file that names it. Redefining a shipped ruleset i
 `include` adds rulesets to the active preset:
 
 ```json
-{ "preset": "standard", "include": ["git-local", { "id": "git-remote", "remove": ["gh-delete"] }] }
+{ "preset": "standard", "include": ["git-local", { "id": "publish", "remove": ["gh-delete"] }] }
 ```
 
 `remove` lists **rule ids of that ruleset**. It cannot reach another ruleset, so equal ids in unrelated packs cannot cause a cross-pack deletion. Removing an id the ruleset does not define is a warning.
@@ -82,7 +85,7 @@ The same ruleset id cannot appear twice in one `include` list. To turn one rule 
 
 ## Shipped rulesets and presets
 
-See [README](../README.md#shipped-rulesets) for what each pack gates and [README](../README.md#presets) for the four levels. The shipped default is `preset: "standard"`.
+See [README](../README.md#rulesets) for what each pack gates and [README](../README.md#presets) for the four levels. The shipped default is `preset: "standard"`.
 
 ## Command rules
 
@@ -121,7 +124,11 @@ Matching notes:
 - Wrappers with a closed option table are peeled before matching, so the inner command decides: `time`, `nice`, `nohup`, `setsid`, `timeout`, `stdbuf`, `command`, and `env` when it only carries `VAR=VAL` words. A shape the table does not cover (`env -C dir`, `env -S`, `timeout -v`, `strace -o file`) is left whole and reaches the `dynamic-exec` rules, which ask.
 - Shell keywords are peeled too: `then`, `do`, `else`, `elif`, `if`, `while`, `until`, `!` and `{` precede a command; `for`, `in`, `case`, `fi`, `done`, `esac` and `}` never carry one. Word-exact and position zero only, so `cp a in` keeps its operand.
 - A word containing an expansion, escape or glob cannot name a program: `"$CMD"`, `\rm` and `r[m]` ask instead of matching. A quoted name (`'git'`) is still a name.
-- A program's script input is judged when the gate can see it: a shell script in a file (`bash deploy.sh`) or a heredoc body on a shell (`bash <<EOF`) is tokenized and judged like the command line; a script in another language (`python job.py`) asks once per file content, granted as `opaque:<program>:file:<hash>`; stdin (`curl … | bash`, `bash < f`, `sh -s`, `<<<`) asks and carries no grant key, because that text does not exist when the decision is made.
+- A program's script input is judged when the gate can see it:
+  - a shell script in a file (`bash deploy.sh`) or a heredoc body on a shell (`bash <<EOF`) is tokenized and judged like the command line, and its paths go through the path rules;
+  - a script in another language (`python job.py`) asks once per file content, granted as `opaque:<program>:file:<hash>`, or as `opaque:<program>:<path>` when the file cannot be read;
+  - inline code written in the command (`python3 - <<'PY'`) asks and is granted as `opaque:<program>:heredoc`, because the text was on screen and can be approved;
+  - a script that arrives on a pipe or a redirect (`curl … | bash`, `bash < f`, `sh -s`, `<<<`) asks and carries no grant key, because that text does not exist when the decision is made.
 - `-c` names inline code and is followed instead of read; `-n` parses without running, so it is not followed.
 - Precedence inside one simple command: `deny` → `allow` → `ask` → `defaultPermission.commands`.
 - "Allow for this session" remembers the rule and the flags: after allowing `rm -r build`, `rm -r dist` runs without asking, while `rm -rf dist` asks again. Flag order does not matter. A deny rule still blocks a granted command.
@@ -162,7 +169,7 @@ Matching:
 |---|---|
 | `**` | every path under the project; never `../outside` |
 | no slash (`.env`, `*.pem`) | the basename, at any depth |
-| starts with `~` or `/` | the absolute path |
+| starts with `~`, `/`, `C:/` or `//` | the absolute path |
 | anything else (`config/*.yml`) | the path relative to the project; never `../outside` |
 
 - The target is resolved to an absolute path first: `~` expanded, `..` normalized, and a path reached through `cd` in the same command pinned to that directory.
@@ -187,7 +194,7 @@ What happens when no rule matches:
 | `ask` | prompt for the program | prompt for the path |
 | `deny` | only `allow` rules run | only `allow` path rules are reachable |
 
-- Config-level only; ignored in rulesets and presets.
+- Config-level only: a ruleset that carries it is rejected, and a preset never has one.
 - Grants: `default:<program>:<flags>` for commands, `path:default:<op>:<absolute path>` for paths. A path fallback grant covers exactly one path.
 - The path fallback does not bypass `outsideCwd`; that gate keeps its own `mode`.
 - With `paths: "deny"`, use an allow rule for the workspace: `{ "id": "workspace", "patterns": ["**"], "action": "allow" }`.
@@ -227,7 +234,7 @@ Fatal — the config cannot be honored and every gated tool is blocked:
 - an unknown `include` or `preset` id, or two equal ids in one `include` list;
 - the same rule id defined twice inside one ruleset or one config file;
 - the same rule id in two selected rulesets;
-- a selected ruleset file that is missing or invalid.
+- a config file or a selected ruleset file that is missing or not valid JSON.
 
 Warnings:
 
@@ -236,7 +243,6 @@ Warnings:
 - a config rule that moves a bundled `deny` rule to `ask` or `allow`;
 - an unknown field name;
 - a bad `argvRegex` (the rule is dropped);
-- invalid JSON in a user file (that file is skipped);
 - `presets` in a user file (ignored; presets are shipped only).
 
 ## Schema

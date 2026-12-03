@@ -17,10 +17,11 @@ function verdict(action: Action, matched: boolean): Verdict {
  * command at runtime. Guessing here would turn a bypass into a silent allow,
  * so it asks instead.
  */
-function unreadable(what: string): Verdict {
+function unreadable(what: string, subject = ""): Verdict {
   const result = verdict("ask", true);
   result.reasons = [`gate cannot inspect this command: ${what}`];
-  result.grants = [`unreadable:${what}`];
+  const scope = subject === "" ? "" : `:${scriptHash(subject)}`;
+  result.grants = [`unreadable:${what}${scope}`];
   return result;
 }
 
@@ -30,9 +31,11 @@ function hasRuntimeExpansion(script: string): boolean {
 }
 
 /** A program name built from a substitution, escape or glob is not a name. */
-function unreadableProgram(meta: WordMeta | undefined): Verdict | undefined {
+function unreadableProgram(meta: WordMeta | undefined, argv: string[]): Verdict | undefined {
   if (!meta) return undefined;
-  if (meta.expansion || meta.escape || meta.glob) return unreadable("program name is not a literal");
+  if (meta.expansion || meta.escape || meta.glob) {
+    return unreadable("program name is not a literal", argv.slice(0, 2).join(" "));
+  }
   return undefined;
 }
 
@@ -57,27 +60,55 @@ export function decideInput(
   if (!args) return undefined;
   const shell = SHELLS.has(args.program);
   if (!shell && !isCodeRunner(args.program)) return undefined;
-  // `-c` names the code inline, and `-n` only parses; neither runs a file.
+  // An option only belongs to the shell before the script name; `bash f.sh -n`
+  // still runs f.sh with `-n` as its argument.
+  const firstPositional = argv.findIndex((token, index) => index > 0 && !token.startsWith("-"));
+  const shellOptions = firstPositional === -1 ? argv.slice(1) : argv.slice(1, firstPositional);
   if (scriptAfterC(argv) !== undefined) return undefined;
-  if (shell && args.flags.has("-n")) return undefined;
+  if (shell && shellOptions.includes("-n")) return undefined;
 
-  if (shell && simple.heredoc !== undefined) {
-    if (depth >= MAX_NESTING) return unreadable("nested script");
-    return decide(simple.heredoc, rules, fallback, depth + 1, options);
+  let merged: Verdict | undefined;
+  const collect = (verdict: Verdict | undefined) => {
+    if (!verdict) return;
+    merged = merged === undefined ? verdict : mergeVerdicts(merged, verdict);
+  };
+
+  const heredocs = simple.heredocs ?? [];
+  if (shell) {
+    for (const body of heredocs) {
+      collect(depth >= MAX_NESTING ? unreadable("nested script", body) : decide(body, rules, fallback, depth + 1, options));
+    }
   }
 
-  const operand = scriptOperand(args.positional);
+  const operand = scriptOperand(args.program, argv);
   if (operand !== undefined) {
     const text = options.readScript?.(operand);
     if (text === undefined) {
-      return unreadableScript(args.program, `cannot read ${operand}`, `opaque:${args.program}:${operand}`);
+      collect(unreadableScript(args.program, `cannot read ${operand}`, `opaque:${args.program}:${operand}`));
+    } else if (depth >= MAX_NESTING) {
+      collect(unreadable("nested script", text));
+    } else if (shell) {
+      collect(decide(text, rules, fallback, depth + 1, options));
+    } else {
+      collect(
+        unreadableScript(
+          args.program,
+          `${operand} is not shell code, so it is not parsed`,
+          `opaque:${args.program}:file:${scriptHash(text)}`,
+        ),
+      );
     }
-    if (depth >= MAX_NESTING) return unreadable("nested script");
-    if (shell) return decide(text, rules, fallback, depth + 1, options);
+  }
+  if (merged) return merged;
+  if (operand !== undefined) return undefined;
+
+  // A heredoc is source code written into the command, so it can be approved:
+  // the text was on screen. A pipe or a redirect is not, so it cannot.
+  if (heredocs.length > 0) {
     return unreadableScript(
       args.program,
-      `${operand} is not shell code, so it is not parsed`,
-      `opaque:${args.program}:file:${scriptHash(text)}`,
+      "its script is written inline, in a language the gate does not parse",
+      `opaque:${args.program}:heredoc`,
     );
   }
 
@@ -91,9 +122,18 @@ export function decideInput(
   return undefined;
 }
 
-/** A session grant covers one rule with the same flags, not every command it matches. */
+/**
+ * A session grant covers one rule with the same flags, and with the same
+ * subcommand or argument the rule matched on: `terraform apply` must not
+ * approve `terraform destroy`.
+ */
 function grantKey(rule: CompiledRule, args: Args): string {
-  return `rule:${rule.id}:${[...args.flags].filter(canonicalFlag).sort().join(",")}`;
+  const scope: string[] = [];
+  if (rule.subcommand) scope.push(args.positional[0] ?? "");
+  if (rule.args) scope.push(rule.args.find((word) => args.positional.includes(word)) ?? "");
+  const flags = [...args.flags].filter(canonicalFlag).sort().join(",");
+  const scopePart = scope.length > 0 ? `:${scope.join(",")}` : "";
+  return `rule:${rule.id}${scopePart}:${flags}`;
 }
 
 /** `-rf` and `-fr` are the same flags; keep only the letters for grant keys. */
@@ -141,6 +181,12 @@ function decideOne(argv: string[], rules: GateRules, fallback: Action): Verdict 
   return result;
 }
 
+export function mergeVerdicts(left: Verdict, right: Verdict): Verdict {
+  const merged: Verdict = { ...left, reasons: [...left.reasons], grants: [...left.grants] };
+  mergeInto(merged, right);
+  return merged;
+}
+
 function mergeInto(target: Verdict, source: Verdict): void {
   for (const reason of source.reasons) {
     if (!target.reasons.includes(reason)) target.reasons.push(reason);
@@ -172,7 +218,7 @@ export function decide(
   const merged: Verdict = { action: "allow", reasons: [], grants: [], terminate: false, matched: false };
 
   const split = tokenizeDetailed(command);
-  for (const hazard of split.hazards) mergeInto(merged, unreadable(hazard));
+  for (const hazard of split.hazards) mergeInto(merged, unreadable(hazard, command));
 
   for (const simple of split.commands) {
     const argv = unlayer(simple.argv);
@@ -180,7 +226,7 @@ export function decide(
     // `FOO=1 "$CMD" x` puts the program one word later than the segment start.
     const wordIndex = programWordIndex(argv);
     const meta = wordIndex === -1 ? undefined : simple.words[simple.argv.length - argv.length + wordIndex];
-    mergeInto(merged, unreadableProgram(meta) ?? verdict("allow", false));
+    mergeInto(merged, unreadableProgram(meta, argv) ?? verdict("allow", false));
     mergeInto(merged, decideOne(argv, rules, fallback));
 
     const input = decideInput(simple, argv, rules, fallback, depth, options);

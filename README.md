@@ -1,22 +1,18 @@
 # pi-permission
 
-A permission gate for pi. Every tool call gets one of three answers: run it, ask the user, or block it.
+A permission gate for pi. Every tool call is allowed, asks, or is blocked, checked in this order:
 
-Three gates, checked in order:
+1. **Path rules** — file tools and bash paths, by operation: `read`, `write`, `delete`.
+2. **Outside the workspace** — writes and deletes outside the session `cwd`.
+3. **Commands** — every command in a bash string.
 
-1. **Path rules** — file tools and bash paths are matched by operation: `read`, `write`, `delete`. A match can deny, ask, or allow.
-2. **Outside the workspace** — a write or delete outside the session `cwd` asks first, unless the path is on the allow list.
-3. **Commands** — each command in a bash string is matched against command rules. Text inside heredocs, quotes and comments is never matched, and a command the splitter cannot resolve (an unterminated quote, `$(` or heredoc) asks instead of guessed at.
-
-When nothing matches, `defaultPermission` decides: `allow` (default), `ask`, or `deny`.
+Unmatched calls fall to `defaultPermission`, `allow` by default.
 
 ## Install
 
 ```bash
 pi install npm:@jalaxy33/pi-permission
 ```
-
-From the repository:
 
 ```bash
 pi install git:github.com/jalaxy33/pi-permission
@@ -29,49 +25,34 @@ Then run `/reload`.
 | Key | Action |
 |---|---|
 | `y` / `Enter` | allow once |
-| `a` | allow this rule with these flags, this rule and operation, or this exact path, for the rest of the session |
+| `a` | allow this rule with these flags, this rule and operation, or this path, for the rest of the session |
 | `n` / `Esc` / `Ctrl+C` | deny; the turn continues |
 | `s` | deny and stop the turn |
-| `j` / `k` / `↑` / `↓` · `o` | scroll · expand the command view |
+| `j` / `k` / `↑` / `↓` · `o` | scroll · expand the command |
 
-Without a UI the gate fails closed: a call that would ask is blocked instead.
+Without a UI, a call that would ask is blocked.
 
 ## Commands
 
 | Command | Action |
 |---|---|
-| `/permission` | show the active preset, selected rulesets, removals, defaults, sources and warnings |
+| `/permission` | active preset, rulesets, defaults, sources, warnings |
 | `/permission:reload` | re-read the config without restarting pi |
-
-## Concepts
-
-| Concept | What it is |
-|---|---|
-| **ruleset** | A leaf bundle of rules. It never includes another ruleset, so references cannot form a cycle. |
-| **preset** | A permission level: `minimal`, `standard`, `cautious`, `paranoid`. A flat list of rulesets. |
-| **config file** | Picks one preset, adds rulesets, and may override rules. |
-
-Presets and include lists are single values: the last config file that declares one replaces the value below it. Rules merge, and a config rule overrides a bundled rule with the same `id`.
 
 ## Configuration
 
 | File | Scope |
 |---|---|
 | `~/.pi/agent/permission.json` | all projects |
-| `<project>/.pi/permission.json` | one project, only after the project is trusted |
+| `<project>/.pi/permission.json` | one project, after the project is trusted |
 
 ```json
 {
   "preset": { "id": "cautious", "remove": ["bulk-delete"] },
-  "include": [
-    "git-local",
-    { "id": "git-remote", "remove": ["gh-delete"] }
-  ],
+  "include": ["git-local", { "id": "publish", "remove": ["gh-delete"] }],
   "defaultPermission": { "commands": "allow", "paths": "allow" },
   "outsideCwd": { "mode": "ask", "allowPaths": ["~/work/shared/**"] },
-  "rulesets": {
-    "local": "./rules/local.json"
-  },
+  "rulesets": { "local": "./rules/local.json" },
   "commands": {
     "allow": [{ "id": "git-push", "program": "git", "args": ["push"] }]
   },
@@ -81,63 +62,40 @@ Presets and include lists are single values: the last config file that declares 
 }
 ```
 
-- `remove` on a `preset` entry drops rulesets; on an `include` entry it drops rule ids from that ruleset. It never reaches another ruleset.
-- A ruleset file contains only `description`, `commands` and `paths`. To replace a shipped ruleset, define it under the same name in `rulesets`; `/permission` reports the shadow.
-- A config rule with the same `id` as a bundled rule replaces it. Changing a `deny` rule into `ask` or `allow` is reported as a warning.
-
-Field-by-field reference and matching rules: [docs/configuration.md](docs/configuration.md).
-
-## Shipped rulesets
-
-| Ruleset | Contents |
-|---|---|
-| `irreversible` | git history rewrites and ref deletion (deny), `dd of=`, `mkfs*`, `wipefs`, `blkdiscard`, `fdisk` family, `shred` |
-| `secrets` | `.env` files and private keys (path rules, deny) |
-| `privilege` | `sudo`/`doas`/`pkexec`, privileged containers, recursive `chmod 777`/`chown` |
-| `bulk-delete` | `rm -r`, `find -delete`, `xargs rm`, `truncate`, `rsync --delete`, `git clean`, stash drop, worktree remove |
-| `git-local` | `git add`, `commit`, `merge`, `reset --hard`, discard, branch/tag delete |
-| `git-remote` | `git push`; `--force-with-lease` stays allowed |
-| `publish` | package publishing (`npm`, `bun`, `pnpm`, `yarn`, `cargo`, `gem`), `gh delete` |
-| `database` | `dropdb`, SQL `DROP`/`TRUNCATE`, Redis `FLUSH` |
-| `infra` | terraform apply/destroy, kubectl delete/drain, helm uninstall, docker volume/prune |
-| `dynamic-exec` | programs whose real command cannot be read: `env` with flags, `eval`, `source`, `exec`, `strace`, `xargs`, `busybox`, `find -exec`/`-delete`, `python -c`, `node -e`, `deno eval`, `perl -e`, `awk 'BEGIN{system(...)}'`, `pwsh` |
-
 ## Presets
 
-| Preset | Level | Adds |
-|---|---|---|
-| `minimal` | 1 | `irreversible`, `secrets` |
-| `standard` | 2 | `minimal` + `privilege` |
-| `cautious` | 3 | `standard` + `bulk-delete`, `database`, `infra`, `git-remote`, `publish` |
-| `paranoid` | 4 | `cautious` + `git-local` |
+| Preset | Includes |
+|---|---|
+| `minimal` | `irreversible`, `secrets`, `dynamic-exec` |
+| `standard` | `minimal` + `privilege` |
+| `cautious` | `standard` + `bulk-delete`, `database`, `infra`, `git-remote`, `publish` |
+| `paranoid` | `cautious` + `git-local` |
 
-Every preset also includes `dynamic-exec`. It does not add risk levels, it closes a hole in reading the command: a program can hide the real command behind another one, and asking about the wrapper is the only answer that works for the ones with no closed option table.
+The default is `standard`.
 
-The shipped default is `standard`: `git add`/`commit` and `rm -rf node_modules` stay quiet, while `sudo`, `.env`, device writes and git history rewrites are still gated. Move up a level for more prompts, or list the rulesets you want.
+## Rulesets
 
-Wrappers with a closed option table are peeled before matching, so the inner command decides and the prompt names it: `timeout 60 git push` asks because it is a push, `time ls` runs because it is `ls`. Peeling covers `time`, `nice`, `nohup`, `setsid`, `timeout`, `stdbuf`, `command`, and `env` in its `VAR=VAL` form. `env -S`, `xargs`, `find -exec`, `busybox`, `eval` and `source` stay whole: their command exists only at runtime.
-
-Shell keywords are peeled the same way, so `if …; then rm -rf x; fi` and `for f in *; do rm -rf "$f"; done` are judged by the command they run.
-
-If you do not want the remaining prompts, drop the ruleset for your config and accept that those programs run unguarded:
-
-```json
-{ "preset": { "id": "paranoid", "remove": ["dynamic-exec"] } }
-```
+| Ruleset | Guards |
+|---|---|
+| `irreversible` | git history rewrites, `dd of=`, `mkfs*`, `wipefs`, `blkdiscard`, `fdisk`, `shred` |
+| `secrets` | `.env` files and private keys |
+| `privilege` | `sudo`, `doas`, `pkexec`, privileged containers, recursive `chmod 777`/`chown` |
+| `bulk-delete` | `rm -r`, `find -delete`, `xargs rm`, `truncate`, `rsync --delete`, `git clean`, stash drop, worktree remove |
+| `git-local` | `git add`, `commit`, `merge`, `reset --hard`, discard, branch and tag delete |
+| `git-remote` | `git push`; `--force-with-lease` stays allowed |
+| `publish` | package publishing, `gh delete` |
+| `database` | `dropdb`, SQL `DROP`/`TRUNCATE`, Redis `FLUSH` |
+| `infra` | terraform, kubectl delete/drain, helm uninstall, docker prune |
+| `dynamic-exec` | commands whose real program cannot be read: `env -S`, `xargs`, `find -exec`, `eval`, `source`, `python -c`, `node -e`, `pwsh`, `busybox` |
 
 ## Limits
 
-A guard, not a sandbox. The strongest thing it can promise is that nothing the command text leaves unreadable runs silently. It cannot promise to block everything that should be blocked: a program resolves its own behaviour once it runs.
+A guard, not a sandbox: it reads the command text, and a program's own behaviour is out of reach.
 
-- It only reads the command text. A program name built from a substitution, escape or glob asks instead of matching (`"$CMD"`, `\rm`, `r[m]`); a name in quotes is still a name.
-- A shell script is read and judged like a command line: `bash deploy.sh`, `bash <<EOF` and `sh -c '...'` (three levels) are followed. `-n` is not followed, since it runs nothing.
-- Another language is asked about, not parsed: `python job.py` asks once per file content, and `python -c`, `node -e`, `awk 'BEGIN{system(...)}'` are covered by `dynamic-exec`. Once allowed, the script can still read anything the user can, `.env` included.
-- A script on stdin is not visible in the command text, so `curl … | bash`, `bash < deploy.sh`, `sh -s` and `<<<` ask and cannot be granted for the session.
-- Not covered at all: downloaded code run later (`npx some-package`, `at`, `cron`), remote or nested execution (`ssh host '…'`, `docker exec`, `flock`), project-defined scripts (`make`, `npm run`, `bun run`), and `rm` without `-r`.
-- Shell aliases and functions are not expanded; `shellCommandPrefix` from Pi's settings is executed but never judged, and the gate warns when it is set.
-- Reads outside the workspace are not gated: a path rule is the only check on what the agent may read.
-- Symlinks are followed: a link inside the workspace that points outside is treated as outside, and a path rule matches the file the link resolves to.
-- Only `bash`, `powershell` and the file tools (`read`, `grep`, `find`, `ls`, `write`, `edit`) are inspected. The `codemode` script itself is not judged — its nested tool calls are — and `models.classify` inside a script never reaches the gate.
+- Not covered: code downloaded and run later (`npx`, `at`, `cron`), remote execution (`ssh host '…'`, `docker exec`), project scripts (`make`, `npm run`), `rm` without `-r`.
+- A script on stdin (`curl … | bash`) asks and cannot be granted. `python job.py` asks once per script file; a changed file asks again.
+- Reads outside the workspace pass; only a path rule stops them.
+- Only `bash`, `powershell` and the file tools are inspected.
 
 ## Development
 
@@ -145,8 +103,8 @@ A guard, not a sandbox. The strongest thing it can promise is that nothing the c
 bun test
 ```
 
-`pi-tui`, `pi-coding-agent` and `ajv` come from symlinks in `node_modules/`. The first two are peer dependencies that pi provides at runtime.
+`pi-tui`, `pi-coding-agent` and `ajv` are symlinks in `node_modules/`; the first two are peer dependencies that pi provides at runtime.
 
 ## Similar extensions
 
-- [`@aliou/pi-guardrails`](https://pi.dev/packages/%40aliou/pi-guardrails): which inspires this plugin.
+- [`@aliou/pi-guardrails`](https://pi.dev/packages/%40aliou/pi-guardrails) — the inspiration for this plugin.

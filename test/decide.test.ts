@@ -177,7 +177,7 @@ describe("defaultPermission.commands", () => {
     const verdict = decide("git push", config.commands, "ask");
     expect(verdict.action).toBe("ask");
     expect(verdict.matched).toBe(true);
-    expect(verdict.grants).toEqual(["rule:git-push:"]);
+    expect(verdict.grants).toEqual(["rule:git-push:push:"]);
   });
 
   test("cd is structural and never blocked", () => {

@@ -74,7 +74,7 @@ function toolTargets(
   if (!GATED_TOOLS.has(toolName)) return undefined;
   const command = input.command;
   if (typeof command !== "string" || command.trim() === "") return undefined;
-  return { paths: collectTargets(command, cwd), label: command, text: command };
+  return { paths: collectTargets(command, cwd, { readScript: (path) => readScript(path, cwd) }), label: command, text: command };
 }
 
 /** A grant covers one rule and one operation: allowing a read leaves writes asking. */

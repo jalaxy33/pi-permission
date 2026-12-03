@@ -42,7 +42,12 @@ export function readJson(
   let raw: string;
   try {
     raw = readFileSync(path, "utf8");
-  } catch {
+  } catch (error) {
+    // A missing file is normal; one that exists and cannot be read is not.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    const reason = `cannot be read (${(error as Error).message})`;
+    warnings.push(`${path}: ${reason}`);
+    failures?.push({ path, reason });
     return undefined;
   }
   try {

@@ -18,7 +18,7 @@ import { stripPrefixes } from "./prefixes";
 const SKIP_WORDS = new Set(["for", "in", "case", "fi", "done", "esac", "}"]);
 
 /** Keywords that precede a command; the command follows them. */
-const PREFIX_WORDS = new Set(["then", "do", "else", "elif", "if", "while", "until", "!", "{"]);
+const PREFIX_WORDS = new Set(["then", "do", "else", "elif", "if", "while", "until", "!", "{", "coproc"]);
 
 /**
  * The innermost command of one simple command, or undefined when the segment
