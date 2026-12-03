@@ -2,7 +2,7 @@
 
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import type { CompiledPathRule, PathAction, PathOp, PathRule } from "./types";
 
 const ALL_OPS: PathOp[] = ["read", "write", "delete"];
@@ -36,6 +36,8 @@ export function globToRegExp(glob: string): RegExp {
 }
 
 function kindOf(pattern: string): "base" | "abs" | "rel" {
+  // `**` is the project tree, not "any basename": a whitelist needs one pattern.
+  if (pattern === "**") return "rel";
   if (!pattern.includes("/")) return "base";
   if (pattern.startsWith("~") || isAbsolute(pattern)) return "abs";
   return "rel";
@@ -120,8 +122,8 @@ export function resolveCandidate(rawPath: string, cwd: string): Candidate {
     real,
     rel: relative(cwd, abs),
     relReal: real ? relative(cwd, real) : undefined,
-    base: abs.split("/").pop() ?? abs,
-    baseReal: real?.split("/").pop(),
+    base: basename(abs),
+    baseReal: real ? basename(real) : undefined,
     exists,
   };
 }
@@ -130,12 +132,16 @@ function patternMatches(
   pattern: { value: string; kind: "base" | "abs" | "rel"; re: RegExp },
   candidate: Candidate,
 ): boolean {
-  const paths =
-    pattern.kind === "base"
-      ? [candidate.base, candidate.baseReal]
-      : pattern.kind === "abs"
-        ? [candidate.abs, candidate.real]
-        : [candidate.rel, candidate.relReal];
+  if (pattern.kind === "rel") {
+    // A relative pattern describes paths under the project, never `../outside`.
+    // Both the written path and the real path must stay inside, so a symlink in
+    // the workspace cannot make an allow rule cover an outside file.
+    const inside = (value: string) => value !== ".." && !value.startsWith(`..${sep}`);
+    if (!inside(candidate.rel)) return false;
+    if (candidate.relReal !== undefined && !inside(candidate.relReal)) return false;
+    return pattern.re.test(candidate.rel) || (candidate.relReal !== undefined && pattern.re.test(candidate.relReal));
+  }
+  const paths = pattern.kind === "base" ? [candidate.base, candidate.baseReal] : [candidate.abs, candidate.real];
   return paths.some((value) => typeof value === "string" && pattern.re.test(value));
 }
 
@@ -165,12 +171,11 @@ export function matchPath(
     if (rule.onlyIfExists && !candidate.exists && !options.basenameOnly) continue;
     if (rule.compiledExcept.some((pattern) => testable(pattern) && patternMatches(pattern, candidate))) continue;
     if (!rule.compiled.some((pattern) => testable(pattern) && patternMatches(pattern, candidate))) continue;
-    if ((rule.protection ?? "block") === "read-only" && op === "read") continue;
     hits.push({
       rule: rule.id,
       path: candidate.abs,
-      action: rule.action ?? "block",
-      reason: rule.message ?? `pi-permit: ${rule.id} protects ${candidate.abs}`,
+      action: rule.action ?? "deny",
+      reason: rule.message ?? `pi-permission: ${rule.id} protects ${candidate.abs}`,
     });
   }
 

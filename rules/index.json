@@ -1,0 +1,71 @@
+{
+  "$schema": "../schema.json",
+  "description": "Default configuration: rulesets, permission levels, and the shipped defaults.",
+  "rulesets": {
+    "irreversible": "./packs/irreversible.json",
+    "secrets": "./packs/secrets.json",
+    "privilege": "./packs/privilege.json",
+    "bulk-delete": "./packs/bulk-delete.json",
+    "git-local": "./packs/git-local.json",
+    "git-remote": "./packs/git-remote.json",
+    "publish": "./packs/publish.json",
+    "database": "./packs/database.json",
+    "infra": "./packs/infra.json"
+  },
+  "presets": {
+    "minimal": {
+      "level": 1,
+      "description": "Unrecoverable damage and secrets only.",
+      "include": [
+        "irreversible",
+        "secrets"
+      ]
+    },
+    "standard": {
+      "level": 2,
+      "description": "Adds privilege escalation. Quiet during normal work.",
+      "include": [
+        "irreversible",
+        "secrets",
+        "privilege"
+      ]
+    },
+    "cautious": {
+      "level": 3,
+      "description": "Adds bulk deletes, databases, infrastructure and remote writes.",
+      "include": [
+        "irreversible",
+        "secrets",
+        "privilege",
+        "bulk-delete",
+        "database",
+        "infra",
+        "git-remote",
+        "publish"
+      ]
+    },
+    "paranoid": {
+      "level": 4,
+      "description": "Adds local git state changes: commit, merge, discard.",
+      "include": [
+        "irreversible",
+        "secrets",
+        "privilege",
+        "bulk-delete",
+        "database",
+        "infra",
+        "git-remote",
+        "publish",
+        "git-local"
+      ]
+    }
+  },
+  "preset": "standard",
+  "defaultPermission": {
+    "commands": "allow",
+    "paths": "allow"
+  },
+  "outsideCwd": {
+    "mode": "ask"
+  }
+}

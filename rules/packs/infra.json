@@ -1,0 +1,45 @@
+{
+  "$schema": "../../schema.json",
+  "description": "Infrastructure and container state changes.",
+  "commands": {
+    "ask": [
+      {
+        "id": "terraform-apply",
+        "program": "terraform",
+        "args": [
+          "apply",
+          "destroy"
+        ],
+        "reason": "changes infrastructure"
+      },
+      {
+        "id": "kubectl-destructive",
+        "program": "kubectl",
+        "args": [
+          "delete",
+          "drain"
+        ],
+        "reason": "deletes cluster resources"
+      },
+      {
+        "id": "helm-uninstall",
+        "program": "helm",
+        "args": [
+          "uninstall",
+          "delete"
+        ],
+        "reason": "uninstalls a release"
+      },
+      {
+        "id": "docker-prune",
+        "program": [
+          "docker",
+          "podman",
+          "nerdctl"
+        ],
+        "argvRegex": "(system\\s+prune|volume\\s+(rm|prune)|compose\\s+down\\b.*-v)",
+        "reason": "removes volumes or prunes"
+      }
+    ]
+  }
+}

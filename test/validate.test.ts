@@ -1,11 +1,10 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadConfig } from "../src/config";
 import { checkFields } from "../src/validate";
+import { cleanup, workspace } from "./support";
 
-const path = "/home/user/.pi/agent/permit.json";
+const path = "/home/user/.pi/agent/permission.json";
 
 const warningsFor = (file: unknown) => {
   const warnings: string[] = [];
@@ -18,20 +17,40 @@ describe("checkFields", () => {
     const warnings = warningsFor({
       $schema: "./schema.json",
       description: "mine",
+      rulesets: {
+        mine: { description: "x", commands: { deny: [{ id: "a", program: "a" }] }, paths: [{ id: "p", patterns: ["x"] }] },
+      },
+      presets: { mine: { level: 1, include: ["mine"] } },
+      preset: { id: "cautious", remove: ["bulk-delete"] },
+      include: ["mine", { id: "mine", remove: ["a"] }],
+      defaultPermission: { commands: "ask", paths: "deny" },
       enabled: { commands: true, paths: false },
-      defaultRules: ["deny", "basic"],
-      sets: { mine: { description: "x", deny: [{ id: "a", program: "a" }], paths: [{ id: "p", patterns: ["x"] }] } },
       commands: { allow: [{ id: "git-add", program: "git", args: ["add"] }] },
-      paths: [{ id: "p", patterns: [".env"], except: ["x"], protection: "read-only", ops: ["read"], onlyIfExists: true, message: "no" }],
+      paths: [{ id: "p", patterns: [".env"], except: ["x"], action: "allow", ops: ["read"], onlyIfExists: true, message: "no" }],
       outsideCwd: { mode: "ask", allowPaths: ["~/shared/**"] },
     });
     expect(warnings).toEqual([]);
+  });
+
+  test("accepts a ruleset file", () => {
+    const warnings: string[] = [];
+    checkFields({ description: "x", commands: { ask: [{ id: "a", program: "a" }] } }, path, warnings, "ruleset");
+    expect(warnings).toEqual([]);
+  });
+
+  test("a ruleset file rejects config fields", () => {
+    const warnings: string[] = [];
+    checkFields({ include: ["secrets"] }, path, warnings, "ruleset");
+    expect(warnings).toEqual([`${path}: unknown field "include"`]);
   });
 
   test("names the file and the field that is wrong", () => {
     expect(warningsFor({ alow: [] })).toEqual([`${path}: unknown field "alow"`]);
     expect(warningsFor({ enabled: { path: false } })).toEqual([`${path}: unknown field "enabled.path"`]);
     expect(warningsFor({ outsideCwd: { modes: "ask" } })).toEqual([`${path}: unknown field "outsideCwd.modes"`]);
+    expect(warningsFor({ defaultPermission: { command: "ask" } })).toEqual([
+      `${path}: unknown field "defaultPermission.command"`,
+    ]);
   });
 
   test("descends into command and path rules", () => {
@@ -44,36 +63,46 @@ describe("checkFields", () => {
     ]);
   });
 
-  test("descends into inline sets", () => {
-    expect(warningsFor({ sets: { mine: { alow: [] } } })).toEqual([`${path}: unknown field "sets.mine.alow"`]);
-    expect(warningsFor({ sets: { mine: { allow: [{ id: "a", program: "a", arg: [] }] } } })).toEqual([
-      `${path}: unknown field "sets.mine.allow[0].arg"`,
+  test("descends into rulesets, presets and include entries", () => {
+    expect(warningsFor({ rulesets: { mine: { alow: [] } } })).toEqual([`${path}: unknown field "rulesets.mine.alow"`]);
+    expect(warningsFor({ rulesets: { mine: { commands: { allow: [{ id: "a", program: "a", arg: [] }] } } } })).toEqual([
+      `${path}: unknown field "rulesets.mine.commands.allow[0].arg"`,
+    ]);
+    expect(warningsFor({ rulesets: { mine: { allow: [] } } })).toEqual([
+      `${path}: unknown field "rulesets.mine.allow"`,
+    ]);
+    expect(warningsFor({ presets: { mine: { level: 1, include: ["a"], lever: 2 } } })).toEqual([
+      `${path}: unknown field "presets.mine.lever"`,
+    ]);
+    expect(warningsFor({ include: [{ id: "a", remove: ["x"], extra: true }] })).toEqual([
+      `${path}: unknown field "include[0].extra"`,
+    ]);
+    expect(warningsFor({ preset: { id: "a", removes: [] } })).toEqual([
+      `${path}: unknown field "preset.removes"`,
     ]);
   });
 
-  test("ignores set references and non-objects", () => {
-    expect(warningsFor({ sets: { mine: "./mine.json" } })).toEqual([]);
+  test("ignores string references and non-objects", () => {
+    expect(warningsFor({ rulesets: { mine: "./mine.json" }, include: ["secrets"], preset: "standard" })).toEqual([]);
     expect(warningsFor([])).toEqual([]);
   });
 });
 
 describe("warnings reach the user", () => {
-  const dir = mkdtempSync(join(tmpdir(), "pi-permit-fields-"));
-  mkdirSync(join(dir, ".pi"));
-  const configPath = join(dir, ".pi", "permit.json");
-  writeFileSync(
-    configPath,
-    JSON.stringify({
-      $schema: "./schema.json",
-      commands: { alow: [], allow: [{ id: "git-add", program: "git", args: ["add"] }] },
-    }),
-  );
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const item = workspace("pi-permission-fields-");
+  afterAll(() => cleanup(item));
 
   test("loadConfig reports a misspelled section as a warning", () => {
-    const config = loadConfig(dir, true);
+    writeFileSync(
+      item.projectPath,
+      JSON.stringify({
+        $schema: "./schema.json",
+        commands: { alow: [], allow: [{ id: "git-add", program: "git", args: ["add"] }] },
+      }),
+    );
+    const config = item.load();
     expect(config.fatal).toBeUndefined();
-    expect(config.warnings).toContain(`${configPath}: unknown field "commands.alow"`);
-    expect(config.commands.allow.length).toBe(2);
+    expect(config.warnings).toContain(`${item.projectPath}: unknown field "commands.alow"`);
+    expect(config.commands.allow.map((rule) => rule.id)).toContain("git-add");
   });
 });

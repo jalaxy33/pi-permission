@@ -1,0 +1,33 @@
+{
+  "$schema": "../../schema.json",
+  "description": "Packages and remote resources that leave the machine.",
+  "commands": {
+    "ask": [
+      {
+        "id": "publish",
+        "program": [
+          "npm",
+          "bun",
+          "pnpm",
+          "yarn",
+          "cargo",
+          "gem"
+        ],
+        "args": [
+          "publish",
+          "unpublish",
+          "push"
+        ],
+        "reason": "publishes a package"
+      },
+      {
+        "id": "gh-delete",
+        "program": "gh",
+        "args": [
+          "delete"
+        ],
+        "reason": "deletes a remote resource"
+      }
+    ]
+  }
+}

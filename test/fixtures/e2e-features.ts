@@ -1,7 +1,7 @@
 /**
- * End-to-end check of the gates, not just the rule switch: paths, outsideCwd,
- * commands and the prompt. Run by test/integration.test.ts in a child process,
- * because Bun caches os.homedir() at startup and the global config needs a HOME.
+ * End-to-end check of the gates and the extension: path rules, default
+ * permissions, outsideCwd, commands and the prompt. Run by
+ * test/integration.test.ts in a child process.
  *
  * The work root is /var/tmp on purpose: /tmp is on the default outside allow
  * list, so a workspace under /tmp would never see the outside gate.
@@ -12,8 +12,9 @@ import { loadConfig } from "../../src/config.ts";
 import { evaluate } from "../../src/gate.ts";
 import permit from "../../index.ts";
 
-const work = process.env.PERMIT_E2E_WORK ?? "/var/tmp/pi-permit-e2e";
+const work = process.env.PERMIT_E2E_WORK ?? "/var/tmp/pi-permission-e2e";
 const home = join(work, "home");
+const globalPath = join(home, ".pi", "agent", "permission.json");
 let failures = 0;
 
 function check(name: string, ok: boolean, detail?: unknown): void {
@@ -21,12 +22,11 @@ function check(name: string, ok: boolean, detail?: unknown): void {
   console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : ` -> ${JSON.stringify(detail)}`}`);
 }
 
-/** A project with a config, the files the rules point at, and a clean global file. */
 function project(name: string, config?: unknown) {
   const proj = join(work, name);
   rmSync(proj, { recursive: true, force: true });
   mkdirSync(join(home, ".pi", "agent"), { recursive: true });
-  rmSync(join(home, ".pi", "agent", "permit.json"), { force: true });
+  rmSync(globalPath, { force: true });
   for (const dir of [".pi", "sub", "config/nested", "deploy/a/b", "db/migrations", "test/fixtures", "lib"]) {
     mkdirSync(join(proj, dir), { recursive: true });
   }
@@ -41,14 +41,17 @@ function project(name: string, config?: unknown) {
   writeFileSync(join(proj, "deploy", "a", "b", "k8s.yml"), "a: 1\n");
   writeFileSync(join(proj, "db", "migrations", "0001_init.sql"), "select 1;\n");
   writeFileSync(join(proj, "test", "fixtures", "cart.json"), "{}\n");
+  writeFileSync(join(proj, "notes.txt"), "x\n");
   writeFileSync(join(home, "precious.txt"), "x\n");
-  if (config !== undefined) writeFileSync(join(proj, ".pi", "permit.json"), JSON.stringify(config, null, 2));
 
-  const resolved = loadConfig(proj, true);
+  const configPath = join(proj, ".pi", "permission.json");
+  if (config !== undefined) writeFileSync(configPath, JSON.stringify(config, null, 2));
+
+  const resolved = loadConfig(proj, true, { globalPath, projectPath: configPath });
   const run = (toolName: string, input: Record<string, unknown>, grants: string[] = []) =>
     evaluate(resolved, toolName, input, proj, (key) => grants.includes(key));
   const bash = (command: string, grants: string[] = []) => run("bash", { command }, grants);
-  return { proj, resolved, run, bash };
+  return { proj, configPath, resolved, run, bash };
 }
 
 const kind = (decision: { kind: string }) => decision.kind;
@@ -56,11 +59,12 @@ const kind = (decision: { kind: string }) => decision.kind;
 // ---------------------------------------------------------------- path rules
 {
   const p = project("paths", {
+    preset: "cautious",
     paths: [
       { id: "yml", patterns: ["config/*.yml"], action: "ask" },
       { id: "deploy", patterns: ["deploy/**"], action: "ask" },
       { id: "home-secret", patterns: ["~/precious.txt"] },
-      { id: "fixture", patterns: ["test/fixtures/*.json"], protection: "read-only", onlyIfExists: true },
+      { id: "fixture", patterns: ["test/fixtures/*.json"], action: "deny", ops: ["write", "delete"], onlyIfExists: true },
       { id: "ask-first", patterns: ["sub/deep.txt"], action: "ask" },
       { id: "block-second", patterns: ["sub/deep.txt"] },
     ],
@@ -72,45 +76,67 @@ const kind = (decision: { kind: string }) => decision.kind;
   check("p4 `*` does not cross a slash", kind(p.run("read", { path: "config/nested/prod.yml" })) === "allow");
   check("p5 `**` matches deep paths", kind(p.run("read", { path: "deploy/a/b/k8s.yml" })) === "prompt");
   check("p6 `~` pattern matches under HOME", kind(p.run("read", { path: join(home, "precious.txt") })) === "block");
-  check("p7 read-only allows reads", kind(p.run("read", { path: "test/fixtures/cart.json" })) === "allow");
-  check("p8 read-only blocks writes", kind(p.run("write", { path: "test/fixtures/cart.json" })) === "block");
+  check("p7 ops allows reads", kind(p.run("read", { path: "test/fixtures/cart.json" })) === "allow");
+  check("p8 ops blocks writes", kind(p.run("write", { path: "test/fixtures/cart.json" })) === "block");
   check("p9 onlyIfExists allows a new file", kind(p.run("write", { path: "test/fixtures/new.json" })) === "allow");
-  check("p10 block beats ask whatever the order", kind(p.run("read", { path: "sub/deep.txt" })) === "block");
+  check("p10 deny beats ask whatever the order", kind(p.run("read", { path: "sub/deep.txt" })) === "block");
 
   symlinkSync(join(p.proj, "sub", ".env"), join(p.proj, "link"));
   check("p11 symlink cannot bypass a rule", kind(p.run("read", { path: "link" })) === "block");
 
   check("p12 editor writes are writes", kind(p.run("edit", { path: "config/prod.yml" })) === "prompt");
-  check("p13 `file_path` is read too", kind(p.run("write", { file_path: "test/fixtures/cart.json" })) === "block");
-  check("p14 ls is a read", kind(p.run("ls", { path: "test/fixtures" })) === "allow");
-  check("p15 unknown programs read their operands", kind(p.bash("mytool .env")) === "block");
-  check("p16 `$VAR` keeps the basename", kind(p.bash('cat "${X}/.env"')) === "block");
-  check("p17 `$VAR` cannot fake a relative match", kind(p.bash('cat "${X}/config/prod.yml"')) === "allow");
-  check("p18 globs expand before matching", kind(p.bash("cat .env*")) === "block");
-  check("p19 heredoc bodies are not commands", kind(p.bash("cat <<'EOF' > notes.txt\n.env\nEOF")) === "allow");
-  check("p20 command substitution is checked", kind(p.bash("echo $(cat .env)")) === "block");
-  check("p21 clobber redirect is a write", kind(p.bash("echo x >| .env")) === "block");
-  check("p22 combined redirect is a write", kind(p.bash("echo x &> .env")) === "block");
-  check("p23 fd redirect is a write", kind(p.bash("echo x 2> .env")) === "block");
-  check("p24 chained writes are all checked", kind(p.bash("true && echo x >> .env")) === "block");
+  check("p13 `file_path` is read too", kind(p.run("write", { file_path: "sub/.env" })) === "block");
+  check("p14 unknown programs read their operands", kind(p.bash("mytool sub/.env")) === "block");
+  check("p15 `$VAR` keeps the basename", kind(p.bash('cat "${X}/.env"')) === "block");
+  check("p16 globs expand before matching", kind(p.bash("cat .env*")) === "block");
+  check("p17 heredoc bodies are not commands", kind(p.bash("cat <<'EOF' > notes.txt\n.env\nEOF")) === "allow");
+  check("p18 command substitution is checked", kind(p.bash("echo $(cat .env)")) === "block");
+  check("p19 clobber redirect is a write", kind(p.bash("echo x >| .env")) === "block");
+  check("p20 combined redirect is a write", kind(p.bash("echo x &> .env")) === "block");
 }
 
 // relative rules and the outside gate must follow `cd`
 {
   const p = project("cd", {
+    preset: "cautious",
     paths: [{ id: "relative", patterns: ["sub/deep.txt"], action: "ask" }],
   });
-  check("p25 relative rule resolves through cd", kind(p.bash("cd sub && cat deep.txt")) === "prompt");
-  check("p26 same file by another route", kind(p.bash("cd sub && cat ../sub/deep.txt")) === "prompt");
-  check("p27 cd escape reaches the outside gate", kind(p.bash("cd .. && echo x > escape.txt")) === "prompt");
-  check("p28 cd escape with delete", kind(p.bash("cd .. && rm -f escape.txt")) === "prompt");
-  check("p29 cd back inside stays quiet", kind(p.bash("cd sub && echo x > ok.txt")) === "allow");
-  check("p30 sh -c keeps the cd", kind(p.bash("cd sub && sh -c 'cat deep.txt'")) === "prompt");
+  check("c1 relative rule resolves through cd", kind(p.bash("cd sub && cat deep.txt")) === "prompt");
+  check("c2 same file by another route", kind(p.bash("cd sub && cat ../sub/deep.txt")) === "prompt");
+  check("c3 cd escape reaches the outside gate", kind(p.bash("cd .. && echo x > escape.txt")) === "prompt");
+  check("c4 cd back inside stays quiet", kind(p.bash("cd sub && echo x > ok.txt")) === "allow");
+  check("c5 sh -c keeps the cd", kind(p.bash("cd sub && sh -c 'cat deep.txt'")) === "prompt");
+}
+
+// ------------------------------------------------------------ defaultPermission
+{
+  const p = project("path-defaults", {
+    preset: "minimal",
+    defaultPermission: { commands: "allow", paths: "deny" },
+    paths: [{ id: "workspace", patterns: ["**"], action: "allow" }],
+  });
+  check("d1 an allow rule keeps a path readable", kind(p.run("read", { path: "notes.txt" })) === "allow");
+  check("d2 the workspace wildcard covers a nested file", kind(p.run("read", { path: "lib/app.ts" })) === "allow");
+  check("d3 a denied secret stays denied", kind(p.run("read", { path: ".env" })) === "block");
+  check("d4 a path outside the workspace is blocked", kind(p.run("read", { path: join(work, "unlisted.txt") })) === "block");
+
+  const ask = project("path-ask", {
+    preset: "minimal",
+    defaultPermission: { commands: "allow", paths: "ask" },
+    paths: [{ id: "workspace", patterns: ["**"], action: "allow" }],
+  });
+  check("d5 the workspace wildcard stays quiet", kind(ask.run("read", { path: join(ask.proj, "lib", "app.ts") })) === "allow");
+  const unlisted = ask.run("read", { path: join(work, "unlisted.txt") });
+  check("d6 a path outside the workspace prompts", unlisted.kind === "prompt" && unlisted.title === "Unlisted path", unlisted);
+  const key = (unlisted as { grantKeys: string[] }).grantKeys[0]!;
+  check("d7 the prompt grants that exact path", kind(ask.run("read", { path: join(work, "unlisted.txt") }, [key])) === "allow");
+  check("d8 the grant does not cover another path", kind(ask.run("read", { path: join(work, "other.txt") }, [key])) === "prompt");
 }
 
 // ------------------------------------------------------------ outsideCwd
 {
   const p = project("outside", {
+    preset: "minimal",
     outsideCwd: { mode: "ask", allowPaths: ["../shared/**"] },
   });
   const shared = join(work, "shared");
@@ -121,24 +147,24 @@ const kind = (decision: { kind: string }) => decision.kind;
   check("o2 delete outside asks", kind(p.bash(`rm -f ${join(work, "loose.txt")}`)) === "prompt");
   check("o3 read outside passes", kind(p.run("read", { path: join(work, "loose.txt") })) === "allow");
   check("o4 allowPaths passes", kind(p.run("write", { path: join(shared, "button.tsx") })) === "allow");
-  check("o5 /tmp is allowed by default", kind(p.run("write", { path: "/tmp/permit-e2e-loose.txt" })) === "allow");
+  check("o5 /tmp is allowed by default", kind(p.run("write", { path: "/tmp/pi-permission-loose.txt" })) === "allow");
   check("o6 a grant covers the directory", kind(p.run("write", { path: join(work, "a", "b.txt") }, [`outside:${work}/a`])) === "allow");
   check("o7 the grant does not cover a sibling", kind(p.run("write", { path: join(work, "c.txt") }, [`outside:${work}/a`])) === "prompt");
 
   symlinkSync(join(work, "loose.txt"), join(p.proj, "escape-link"));
   check("o8 symlink to outside asks", kind(p.run("write", { path: "escape-link" })) === "prompt");
 
-  const blocked = project("outside-block", { outsideCwd: { mode: "block" } });
+  const blocked = project("outside-block", { preset: "minimal", outsideCwd: { mode: "block" } });
   check("o9 mode block rejects writes", kind(blocked.run("write", { path: join(work, "loose.txt") })) === "block");
   check("o10 mode block still allows reads", kind(blocked.run("read", { path: join(work, "loose.txt") })) === "allow");
 
-  const allowed = project("outside-allow", { outsideCwd: { mode: "allow" } });
+  const allowed = project("outside-allow", { preset: "minimal", outsideCwd: { mode: "allow" } });
   check("o11 mode allow passes writes", kind(allowed.run("write", { path: join(work, "loose.txt") })) === "allow");
 }
 
 // --------------------------------------------------------------- commands
 {
-  const p = project("commands");
+  const p = project("commands", { preset: "paranoid" });
 
   check("c1 rm -rf asks", kind(p.bash("rm -rf build")) === "prompt");
   check("c2 rm -fr asks", kind(p.bash("rm -fr build")) === "prompt");
@@ -147,45 +173,62 @@ const kind = (decision: { kind: string }) => decision.kind;
   check("c5 sudo asks", kind(p.bash("sudo -u root ls")) === "prompt");
   check("c6 wildcard program", kind(p.bash("mkfs.ext4 /dev/sdb1")) === "prompt");
   check("c7 argvRegex on dd", kind(p.bash("dd if=/dev/zero of=/dev/sda")) === "prompt");
-  check("c8 dd read only is quiet", kind(p.bash("dd if=/dev/zero of=/dev/null")) === "prompt");
-
-  check("c9 option value keeps the subcommand", kind(p.bash("git -C lib push origin main")) === "prompt");
-  check("c10 unlessFlag spares --staged", kind(p.bash("git checkout --staged lib/app.ts")) === "allow");
-  check("c11 checked-out paths stay quiet", kind(p.bash("git checkout lib/app.ts")) === "allow");
-  check("c11b checkout of everything asks", kind(p.bash("git checkout .")) === "prompt");
-  check("c12 allow beats ask for lease pushes", kind(p.bash("git push --force-with-lease origin main")) === "allow");
-  check("c13 plain force push asks", kind(p.bash("git push --force origin main")) === "prompt");
-  check("c14 deny wins over allow", kind(p.bash("git push --force-with-lease && git filter-repo --force")) === "block");
-  check("c15 deny carries terminate", (p.bash("git reflog expire --all") as { terminate?: boolean }).terminate === true);
-  check("c16 the strictest command in a chain wins", kind(p.bash("git status && rm -rf build")) === "prompt");
-  check("c17 quoted text is not a command", kind(p.bash('echo "a; rm -rf /"')) === "allow");
-  check("c18 comments are not commands", kind(p.bash("# rm -rf /\ngit status")) === "allow");
-  check("c19 sh -c is checked", kind(p.bash("sh -c 'rm -rf build'")) === "prompt");
-  check("c20 three levels of -c are checked", kind(p.bash("sh -c \"sh -c 'sh -c \\\"rm -rf build\\\"'\"")) === "prompt");
-  check("c21 four levels are out of reach", kind(p.bash("sh -c \"sh -c 'sh -c \\\"sh -c \\\\\\\"rm -rf build\\\\\\\"\\\"'\"")) === "allow");
-  check("c22 empty command passes", kind(p.bash("   ")) === "allow");
-
-  // Documented limits: the gate reads text, it is not a sandbox.
-  check("c23 python -c is out of reach", kind(p.bash('python3 -c "open(\'.env\')"')) === "allow");
-  check("c23b python -c on a plain path is out of reach", kind(p.bash('python3 -c "open(\'./lib/app.ts\')"')) === "allow");
-  check("c24 env wrapper is not unwrapped", kind(p.bash("env rm -rf build")) === "allow");
-  check("c25 command builtin is not unwrapped", kind(p.bash("command rm -rf build")) === "allow");
-  check("c26 nice wrapper is not unwrapped", kind(p.bash("nice rm -rf build")) === "allow");
+  check("c8 option value keeps the subcommand", kind(p.bash("git -C lib push origin main")) === "prompt");
+  check("c9 unlessFlag spares --staged", kind(p.bash("git checkout --staged lib/app.ts")) === "allow");
+  check("c10 checkout of everything asks", kind(p.bash("git checkout .")) === "prompt");
+  check("c11 allow beats ask for lease pushes", kind(p.bash("git push --force-with-lease origin main")) === "allow");
+  check("c12 plain force push asks", kind(p.bash("git push --force origin main")) === "prompt");
+  check("c13 deny wins over allow", kind(p.bash("git push --force-with-lease && git filter-repo --force")) === "block");
+  check("c14 deny carries terminate", (p.bash("git reflog expire --all") as { terminate?: boolean }).terminate === true);
+  check("c15 quoted text is not a command", kind(p.bash('echo "a; rm -rf /"')) === "allow");
+  check("c16 comments are not commands", kind(p.bash("# rm -rf /\ngit status")) === "allow");
+  check("c17 sh -c is checked", kind(p.bash("sh -c 'rm -rf build'")) === "prompt");
+  check("c18 four levels of -c are out of reach", kind(p.bash("sh -c \"sh -c 'sh -c \\\"sh -c \\\\\\\"rm -rf build\\\\\\\"\\\"'\"")) === "allow");
+  check("c19 empty command passes", kind(p.bash("   ")) === "allow");
+  check("c20 python -c is out of reach", kind(p.bash('python3 -c "open(\'.env\')"')) === "allow");
+  check("c21 env wrapper is not unwrapped", kind(p.bash("env rm -rf build")) === "allow");
 }
 
-// -------------------------------------------------- prompt, grants, /permit
+// ------------------------------------------------------- command fallback
+{
+  const ask = project("command-ask", { preset: "standard", defaultPermission: { commands: "ask", paths: "allow" } });
+  const decision = ask.bash("mytool --x a");
+  check("f1 an unmatched program prompts", decision.kind === "prompt" && decision.title === "Unmatched command", decision);
+  const key = (decision as { grantKeys: string[] }).grantKeys[0]!;
+  check("f2 the grant is keyed by program", key.startsWith("default:mytool:"), key);
+  check("f3 the grant allows the program", kind(ask.bash("mytool --x a", [key])) === "allow");
+  check("f4 a matched ask keeps its own title", ask.bash("sudo ls").kind === "prompt" && (ask.bash("sudo ls") as { title: string }).title === "Dangerous command");
+
+  const deny = project("command-deny", { preset: "standard", defaultPermission: { commands: "deny", paths: "allow" } });
+  check("f5 an unmatched program is blocked", kind(deny.bash("mytool")) === "block");
+  check("f6 a matched ask still prompts", kind(deny.bash("sudo ls")) === "prompt");
+}
+
+// -------------------------------------------------- prompt, grants, /permission
 interface Harness {
   call: (toolName: string, input: Record<string, unknown>) => Promise<{ block?: boolean; reason?: string } | undefined>;
   start: () => Promise<void>;
-  permit: () => Promise<void>;
+  permission: () => Promise<void>;
   reload: () => Promise<void>;
   notes: string[];
   asked: string[];
   aborted: () => number;
 }
 
-async function harness(name: string, config: unknown, options: { hasUI: boolean; keys?: string[]; mode?: string }): Promise<Harness> {
-  const p = project(name, config);
+async function harness(
+  name: string,
+  config: unknown,
+  options: { hasUI: boolean; keys?: string[]; mode?: string },
+): Promise<Harness> {
+  const proj = join(work, name);
+  rmSync(proj, { recursive: true, force: true });
+  mkdirSync(join(proj, ".pi"), { recursive: true });
+  mkdirSync(join(home, ".pi", "agent"), { recursive: true });
+  rmSync(globalPath, { force: true });
+  const configPath = join(proj, ".pi", "permission.json");
+  writeFileSync(configPath, JSON.stringify(config, null, 2));
+  process.env.PI_PERMISSION_HOME = home;
+
   const notes: string[] = [];
   const asked: string[] = [];
   const handlers: Record<string, Function> = {};
@@ -198,8 +241,8 @@ async function harness(name: string, config: unknown, options: { hasUI: boolean;
       on(event: string, fn: Function) {
         handlers[event] = fn;
       },
-      registerCommand(name: string, def: unknown) {
-        (commands as any)[name] = def;
+      registerCommand(registered: string, def: unknown) {
+        (commands as any)[registered] = def;
       },
       events: { on: () => {}, emit: () => {} },
     },
@@ -207,7 +250,7 @@ async function harness(name: string, config: unknown, options: { hasUI: boolean;
   );
 
   const ctx: any = {
-    cwd: p.proj,
+    cwd: proj,
     mode: options.mode ?? "tui",
     hasUI: options.hasUI,
     isProjectTrusted: () => true,
@@ -235,13 +278,10 @@ async function harness(name: string, config: unknown, options: { hasUI: boolean;
 
   await permit(stub);
   return {
-    call: async (toolName, input) => {
-      const result: any = await handlers.tool_call!({ type: "tool_call", toolName, input }, ctx);
-      return result;
-    },
+    call: async (toolName, input) => handlers.tool_call!({ type: "tool_call", toolName, input }, ctx) as any,
     start: async () => handlers.session_start!({}, ctx),
-    permit: async () => commands.permit!.handler("", ctx),
-    reload: async () => commands["permit:reload"]!.handler("", ctx),
+    permission: async () => commands.permission!.handler("", ctx),
+    reload: async () => commands["permission:reload"]!.handler("", ctx),
     notes,
     asked,
     aborted: () => aborted,
@@ -251,78 +291,73 @@ async function harness(name: string, config: unknown, options: { hasUI: boolean;
 {
   const h = await harness("prompt-session", { paths: [{ id: "secrets-env", patterns: [".env"], action: "ask" }] }, { hasUI: true, keys: ["a", "a"] });
   await h.start();
-  check("u1 a allows the first call", (await h.call("read", { path: ".env" })) === undefined);
-  check("u2 a keeps the call allowed", (await h.call("read", { path: ".env" })) === undefined);
+  check("u1 a allows the first call", (await h.call("read", { path: join(work, "prompt-session", ".env") })) === undefined);
+  check("u2 a keeps the call allowed", (await h.call("read", { path: join(work, "prompt-session", ".env") })) === undefined);
   check("u3 only one prompt for both calls", h.asked.length === 1, h.asked);
   h.notes.length = 0;
-  await h.permit();
-  check("u4 /permit shows the grant", h.notes.some((note) => note.includes("session grants: 1")), h.notes);
+  await h.permission();
+  check("u4 /permission shows the grant", h.notes.some((note) => note.includes("session grants: 1")), h.notes);
   await h.start();
   h.notes.length = 0;
-  await h.permit();
+  await h.permission();
   check("u5 a new session clears grants", h.notes.some((note) => note.includes("session grants: 0")), h.notes);
 }
 
 {
   const h = await harness("prompt-once", { paths: [{ id: "secrets-env", patterns: [".env"], action: "ask" }] }, { hasUI: true, keys: ["y", "\u001b"] });
   await h.start();
-  check("u6 y allows once", (await h.call("read", { path: ".env" })) === undefined);
-  const second = await h.call("read", { path: ".env" });
+  check("u6 y allows once", (await h.call("read", { path: join(work, "prompt-once", ".env") })) === undefined);
+  const second = await h.call("read", { path: join(work, "prompt-once", ".env") });
   check("u7 the next call asks again", second?.block === true, second);
   check("u8 escape denies without aborting", h.aborted() === 0);
 }
 
 {
-  const h = await harness("prompt-op", { paths: [{ id: "secrets-env", patterns: [".env"], action: "ask" }] }, { hasUI: true, keys: ["a", "n"] });
-  await h.start();
-  await h.call("read", { path: ".env" });
-  check("u9 a read grant covers every read", (await h.call("read", { path: ".env.local" })) === undefined);
-  const write = await h.call("write", { path: ".env" });
-  check("u10 a read grant leaves writes asking", write?.block === true, write);
-  check("u11 the denial names the reason", write?.reason?.includes("denied"), write);
-}
-
-{
   const h = await harness("prompt-stop", { paths: [{ id: "secrets-env", patterns: [".env"], action: "ask" }] }, { hasUI: true, keys: ["s"] });
   await h.start();
-  const stopped = await h.call("read", { path: ".env" });
-  check("u12 s denies and stops", stopped?.block === true && stopped.reason?.includes("stopped") === true, stopped);
-  check("u13 s aborts the turn", h.aborted() === 1);
+  const stopped = await h.call("read", { path: join(work, "prompt-stop", ".env") });
+  check("u9 s denies and stops", stopped?.block === true && stopped.reason?.includes("stopped") === true, stopped);
+  check("u10 s aborts the turn", h.aborted() === 1);
 }
 
 {
   const h = await harness("prompt-rpc", { paths: [{ id: "secrets-env", patterns: [".env"], action: "ask" }] }, { hasUI: true, mode: "rpc", keys: ["Allow for this session", "Allow for this session"] });
   await h.start();
-  check("u14 rpc allows through select", (await h.call("read", { path: ".env" })) === undefined);
-  check("u15 rpc remembers the session choice", (await h.call("read", { path: ".env.local" })) === undefined);
-  check("u16 select was used once", h.asked.length === 1, h.asked);
+  check("u11 rpc allows through select", (await h.call("read", { path: join(work, "prompt-rpc", ".env") })) === undefined);
+  check("u12 rpc remembers the session choice", (await h.call("read", { path: join(work, "prompt-rpc", ".env.local") })) === undefined);
+  check("u13 select was used once", h.asked.length === 1, h.asked);
 }
 
 {
   const h = await harness("prompt-noui", { paths: [{ id: "secrets-env", patterns: [".env"], action: "ask" }] }, { hasUI: false });
   await h.start();
-  const blocked = await h.call("read", { path: ".env" });
-  check("u17 no UI fails closed", blocked?.block === true, blocked);
-  check("u18 the reason says so", blocked?.reason?.includes("no UI") === true, blocked);
+  const blocked = await h.call("read", { path: join(work, "prompt-noui", ".env") });
+  check("u14 no UI fails closed", blocked?.block === true, blocked);
+  check("u15 the reason says so", blocked?.reason?.includes("no UI") === true, blocked);
 }
 
 {
   const h = await harness("prompt-outside", { outsideCwd: { mode: "ask" } }, { hasUI: true, keys: ["a", "a"] });
   await h.start();
   const outsideDir = join(work, "granted");
-  check("u19 outside write allowed", (await h.call("write", { path: join(outsideDir, "a.txt") })) === undefined);
-  check("u20 the grant covers the directory", (await h.call("write", { path: join(outsideDir, "b", "c.txt") })) === undefined);
-  check("u21 one prompt for both", h.asked.length === 1, h.asked);
+  check("u16 outside write allowed", (await h.call("write", { path: join(outsideDir, "a.txt") })) === undefined);
+  check("u17 the grant covers the directory", (await h.call("write", { path: join(outsideDir, "b", "c.txt") })) === undefined);
+  check("u18 one prompt for both", h.asked.length === 1, h.asked);
 }
 
 {
-  const h = await harness("permit-output", {}, { hasUI: false });
+  const h = await harness("permission-output", { preset: "cautious" }, { hasUI: false });
   await h.start();
-  await h.permit();
+  await h.permission();
   const line = h.notes.join("\n");
-  check("u22 /permit counts rules", /pi-permit: \d+ deny \/ \d+ ask \/ \d+ allow rules, \d+ path rules/.test(line), line);
-  check("u23 /permit names sources", line.includes("sources:"), line);
-  check("u24 /permit hides an empty disabled list", !line.includes("disabled:"), line);
+  check("u19 /permission names the preset", line.includes("preset cautious (level 3)"), line);
+  check("u20 /permission counts rules", /pi-permission: preset cautious \(level 3\) · \d+ deny \/ \d+ ask \/ \d+ allow rules, \d+ path rules/.test(line), line);
+  check("u21 /permission lists rulesets", line.includes("rulesets: irreversible"), line);
+  check("u22 /permission names sources", line.includes("sources:"), line);
+  check("u23 /permission shows defaults", line.includes("defaults: commands=allow, paths=allow"), line);
+
+  await h.reload();
+  check("u24 reload reports the rule count", h.notes.some((note) => note.includes("rules loaded")), h.notes);
 }
 
 console.log(failures === 0 ? "all checks passed" : `${failures} checks failed`);

@@ -3,33 +3,63 @@ import { dirname, join } from "node:path";
 import { compileOutside } from "./outside";
 import { compilePathRules } from "./paths";
 import { compileRules } from "./match";
+import { isObject } from "./validate";
 import {
+  collectOwn,
+  collectSelected,
   defaultConfigPath,
-  collectContributions,
-  type CollectedRules,
+  loadPresets,
+  loadRuleSetRef,
+  mergeRules,
   readJson,
-  resolveContributions,
-  resolvePathContributions,
-  resolveRulePath,
+  resolveSelection,
+  type LoadedRuleSet,
 } from "./rulesets";
-import {
-  SECTIONS,
-  type ConfigFile,
-  type PathRule,
-  type ResolvedConfig,
-  type RuleFile,
-  type RuleSetRef,
+import type {
+  Action,
+  ConfigFile,
+  IncludeRef,
+  PresetRef,
+  ResolvedConfig,
+  RuleSet,
 } from "./types";
 
 export function globalConfigPath(): string {
-  return join(homedir(), ".pi", "agent", "permit.json");
+  const home = process.env.PI_PERMISSION_HOME ?? homedir();
+  return join(home, ".pi", "agent", "permission.json");
 }
 
 export function projectConfigPath(cwd: string): string {
-  return join(cwd, ".pi", "permit.json");
+  return join(cwd, ".pi", "permission.json");
 }
 
-/** Later scopes win field by field. */
+/** Test and tooling hook: point the loader at explicit files instead of the real home. */
+export interface LoadConfigOptions {
+  globalPath?: string;
+  projectPath?: string;
+}
+
+const ACTIONS: Action[] = ["allow", "ask", "deny"];
+
+function isAction(value: unknown): value is Action {
+  return typeof value === "string" && (ACTIONS as string[]).includes(value);
+}
+
+function shapeError(file: ConfigFile, path: string): string | undefined {
+  if (file.rulesets !== undefined && !isObject(file.rulesets)) return `${path}: "rulesets" must be an object`;
+  if (file.include !== undefined && !Array.isArray(file.include)) return `${path}: "include" must be an array`;
+  if (file.commands !== undefined && !isObject(file.commands)) return `${path}: "commands" must be an object`;
+  if (file.paths !== undefined && !Array.isArray(file.paths)) return `${path}: "paths" must be an array`;
+  if (
+    file.preset !== undefined &&
+    typeof file.preset !== "string" &&
+    !(isObject(file.preset) && typeof file.preset.id === "string")
+  ) {
+    return `${path}: "preset" must be a name or an { id, remove } object`;
+  }
+  return undefined;
+}
+
 function pickOutside(scopes: ConfigFile[]) {
   const merged: { mode?: "allow" | "ask" | "block"; allowPaths?: string[] } = {};
   for (const scope of scopes) {
@@ -39,109 +69,133 @@ function pickOutside(scopes: ConfigFile[]) {
   return merged.mode || merged.allowPaths ? merged : undefined;
 }
 
-function pathRulesOf(config: ConfigFile): PathRule[] {
-  return Array.isArray(config.paths) ? config.paths : [];
+function emptyConfig(fatal: string, warnings: string[]): ResolvedConfig {
+  return {
+    enabled: { commands: true, paths: false },
+    commands: { deny: [], ask: [], allow: [] },
+    paths: [],
+    outside: compileOutside(undefined),
+    defaultPermission: { commands: "allow", paths: "allow" },
+    rulesets: [],
+    sources: [],
+    fatal,
+    warnings,
+  };
 }
 
-/** Set refs become absolute so a user file can name sets shipped next to the manifest. */
-function absoluteSets(file: RuleFile, baseDir: string): Record<string, RuleSetRef> {
-  const entries = Object.entries(file.sets ?? {}).map(([name, ref]) => [
-    name,
-    typeof ref === "string" ? resolveRulePath(ref, baseDir) : ref,
-  ]);
-  return Object.fromEntries(entries);
-}
-
-/** Adds the rules a config file contributes: its `defaultRules` first, then its own rules. */
-function collectFrom(
-  collected: CollectedRules,
-  file: ConfigFile,
-  path: string,
-  warnings: string[],
-): void {
-  collectContributions(collected, file.defaultRules ?? [], file, path, warnings);
-  for (const section of SECTIONS) {
-    for (const rule of file.commands?.[section] ?? []) {
-      collected.commands.push({ set: path, section, rule, source: path });
-    }
-  }
-  for (const rule of pathRulesOf(file)) collected.paths.push({ set: path, rule, source: path });
-}
-
-export function loadConfig(cwd: string, trusted: boolean): ResolvedConfig {
+export function loadConfig(
+  cwd: string,
+  trusted: boolean,
+  options: LoadConfigOptions = {},
+): ResolvedConfig {
   const warnings: string[] = [];
   const sources: string[] = [];
 
   const builtinPath = defaultConfigPath();
-  const builtin = readJson(builtinPath, warnings);
-  if (!builtin) {
-    return {
-      enabled: { commands: true, paths: false },
-      commands: { deny: [], ask: [], allow: [] },
-      paths: [],
-      outside: compileOutside(undefined),
-      disabled: [],
-      fatal: `pi-permit: cannot read ${builtinPath}`,
-      warnings,
-      sources,
-    };
-  }
+  const builtin = readJson(builtinPath, warnings, "config");
+  if (!builtin) return emptyConfig(`pi-permission: cannot read ${builtinPath}`, warnings);
   sources.push(builtinPath);
 
-  const collected: CollectedRules = { commands: [], paths: [] };
-  const builtinSets = absoluteSets(builtin, dirname(builtinPath));
-  collectFrom(collected, { ...builtin, sets: builtinSets }, builtinPath, warnings);
+  const scopes: Array<{ path: string; baseDir: string; file: ConfigFile }> = [
+    { path: builtinPath, baseDir: dirname(builtinPath), file: builtin },
+  ];
 
-  const userScopes: ConfigFile[] = [];
-  const scopePaths = [globalConfigPath()];
-  if (trusted) scopePaths.push(projectConfigPath(cwd));
-
+  const scopePaths = [options.globalPath ?? globalConfigPath()];
+  if (trusted) scopePaths.push(options.projectPath ?? projectConfigPath(cwd));
   for (const path of scopePaths) {
-    const file = readJson(path, warnings);
+    const file = readJson(path, warnings, "config");
     if (!file) continue;
-    userScopes.push(file);
     sources.push(path);
-    collectFrom(
-      collected,
-      { ...file, sets: { ...builtinSets, ...absoluteSets(file, dirname(path)) } },
-      path,
-      warnings,
-    );
+    scopes.push({ path, baseDir: dirname(path), file });
   }
 
-  const resolvedPaths = resolvePathContributions(collected.paths);
-  const compiledPaths = compilePathRules(resolvedPaths.rules);
-  warnings.push(...resolvedPaths.warnings, ...compiledPaths.warnings);
-
-  const resolved = resolveContributions(collected.commands);
-  warnings.push(...resolved.warnings);
-  for (const source of [...resolved.sources, ...resolvedPaths.sources]) {
-    if (!sources.includes(source)) sources.push(source);
+  let fatal: string | undefined;
+  const rulesets = new Map<string, LoadedRuleSet>();
+  for (const scope of scopes) {
+    const shape = shapeError(scope.file, scope.path);
+    if (shape) {
+      fatal ??= `pi-permission: ${shape}`;
+      continue;
+    }
+    for (const [id, ref] of Object.entries(scope.file.rulesets ?? {})) {
+      const previous = rulesets.get(id);
+      if (previous) {
+        warnings.push(`${scope.path}: ruleset "${id}" redefines ${previous.source ?? "an earlier definition"}`);
+      }
+      rulesets.set(id, loadRuleSetRef(id, ref as RuleSet | string, scope.baseDir, warnings));
+    }
   }
 
-  const compile = (rules: typeof resolved.rules.deny) => {
+  const presets = loadPresets(builtin, builtinPath, warnings);
+  for (const scope of scopes.slice(1)) {
+    if (scope.file.presets) warnings.push(`${scope.path}: presets are shipped only, ignored`);
+  }
+
+  let presetRef: PresetRef | undefined;
+  let includeList: IncludeRef[] = [];
+  for (const scope of scopes) {
+    if (shapeError(scope.file, scope.path)) continue;
+    if (scope.file.preset !== undefined) presetRef = scope.file.preset;
+    if (scope.file.include !== undefined) includeList = scope.file.include;
+  }
+
+  const selection = resolveSelection(presetRef, includeList, rulesets, presets);
+  warnings.push(...selection.warnings);
+
+  const selected = collectSelected(selection, rulesets);
+  warnings.push(...selected.warnings);
+
+  const own = collectOwn(scopes);
+  warnings.push(...own.warnings);
+
+  const merged = mergeRules(selected, own);
+  warnings.push(...merged.warnings);
+
+  const compile = (rules: typeof merged.commands.deny) => {
     const result = compileRules(rules);
     warnings.push(...result.warnings);
     return result.rules;
   };
 
-  const pick = (key: "commands" | "paths") =>
-    userScopes.map((config) => config.enabled?.[key]).filter((value) => value !== undefined).pop();
+  const compiledPaths = compilePathRules(merged.paths);
+  warnings.push(...compiledPaths.warnings);
+
+  const defaults: { commands: Action; paths: Action } = { commands: "allow", paths: "allow" };
+  for (const scope of scopes) {
+    const value = scope.file.defaultPermission;
+    if (!value) continue;
+    if (value.commands !== undefined) {
+      if (isAction(value.commands)) defaults.commands = value.commands;
+      else warnings.push(`${scope.path}: defaultPermission.commands must be allow, ask or deny`);
+    }
+    if (value.paths !== undefined) {
+      if (isAction(value.paths)) defaults.paths = value.paths;
+      else warnings.push(`${scope.path}: defaultPermission.paths must be allow, ask or deny`);
+    }
+  }
+
+  const enabled = { commands: true, paths: true };
+  for (const scope of scopes) {
+    if (scope.file.enabled?.commands !== undefined) enabled.commands = scope.file.enabled.commands;
+    if (scope.file.enabled?.paths !== undefined) enabled.paths = scope.file.enabled.paths;
+  }
+
+  fatal ??= selection.fatal ?? selected.fatal ?? own.fatal;
 
   return {
-    enabled: {
-      commands: pick("commands") ?? true,
-      paths: pick("paths") ?? true,
-    },
+    enabled,
     commands: {
-      deny: compile(resolved.rules.deny),
-      ask: compile(resolved.rules.ask),
-      allow: compile(resolved.rules.allow),
+      deny: compile(merged.commands.deny),
+      ask: compile(merged.commands.ask),
+      allow: compile(merged.commands.allow),
     },
     paths: compiledPaths.rules,
-    outside: compileOutside(pickOutside(userScopes)),
-    disabled: [...resolved.disabled, ...resolvedPaths.disabled],
-    warnings,
+    outside: compileOutside(pickOutside(scopes.map((scope) => scope.file))),
+    defaultPermission: defaults,
+    preset: selection.preset,
+    rulesets: selected.active,
     sources,
+    fatal,
+    warnings,
   };
 }

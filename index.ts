@@ -3,13 +3,13 @@ import { loadConfig, type ResolvedConfig } from "./src/config";
 import { evaluate } from "./src/gate";
 import { ask, SessionGrants } from "./src/prompt";
 
-export default async function permit(pi: ExtensionAPI) {
+export default async function permission(pi: ExtensionAPI) {
   let config: ResolvedConfig = loadConfig(process.cwd(), false);
   const sessionGrants = new SessionGrants();
 
   const reload = (cwd: string, trusted: boolean, notify: (message: string) => void) => {
     config = loadConfig(cwd, trusted);
-    for (const warning of config.warnings) notify(`pi-permit: ${warning}`);
+    for (const warning of config.warnings) notify(`pi-permission: ${warning}`);
   };
 
   pi.on("session_start", (_event, ctx) => {
@@ -57,16 +57,23 @@ export default async function permit(pi: ExtensionAPI) {
     return outcome.block ? { block: true, reason: outcome.reason } : undefined;
   });
 
-  pi.registerCommand("permit", {
-    description: "Show pi-permit config and session grants",
+  pi.registerCommand("permission", {
+    description: "Show pi-permission config, composition and session grants",
     handler: async (_args, ctx) => {
       const { deny, ask: askRules, allow } = config.commands;
+      const preset = config.preset ? `${config.preset.name} (level ${config.preset.level})` : "none";
+      const removed = config.rulesets.flatMap((entry) =>
+        entry.removed.map((id) => `${entry.id}:${id}`),
+      );
+      const rulesets = config.rulesets
+        .map((entry) => `${entry.id} (${entry.rules} rules, ${entry.paths} paths)`)
+        .join(", ");
       ctx.ui.notify(
         [
-          `pi-permit: ${deny.length} deny / ${askRules.length} ask / ${allow.length} allow rules, ${config.paths.length} path rules`,
-          ...(config.disabled.length > 0
-            ? [`disabled: ${config.disabled.map((entry) => `${entry.id} (${entry.source})`).join(", ")}`]
-            : []),
+          `pi-permission: preset ${preset} · ${deny.length} deny / ${askRules.length} ask / ${allow.length} allow rules, ${config.paths.length} path rules`,
+          `defaults: commands=${config.defaultPermission.commands}, paths=${config.defaultPermission.paths}`,
+          `rulesets: ${rulesets || "none"}`,
+          ...(removed.length > 0 ? [`removed: ${removed.join(", ")}`] : []),
           `sources: ${config.sources.length > 0 ? config.sources.join(", ") : "defaults only"}`,
           `session grants: ${sessionGrants.size}`,
           ...(config.warnings.length > 0 ? [`warnings:\n  ${config.warnings.join("\n  ")}`] : []),
@@ -77,11 +84,14 @@ export default async function permit(pi: ExtensionAPI) {
     },
   });
 
-  pi.registerCommand("permit:reload", {
-    description: "Reload permit.json from disk",
+  pi.registerCommand("permission:reload", {
+    description: "Reload permission.json from disk",
     handler: async (_args, ctx) => {
       reload(ctx.cwd, ctx.isProjectTrusted(), (message) => ctx.ui.notify(message, "warning"));
-      ctx.ui.notify(`pi-permit: ${config.commands.deny.length + config.commands.ask.length} rules loaded`, "info");
+      ctx.ui.notify(
+        `pi-permission: ${config.commands.deny.length + config.commands.ask.length} rules loaded`,
+        "info",
+      );
     },
   });
 }

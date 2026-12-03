@@ -1,0 +1,93 @@
+{
+  "$schema": "../../schema.json",
+  "description": "Damage that cannot be undone.",
+  "commands": {
+    "deny": [
+      {
+        "id": "git-history",
+        "program": "git",
+        "reason": "rewrites history",
+        "terminate": true,
+        "subcommand": [
+          "filter-branch",
+          "filter-repo"
+        ]
+      },
+      {
+        "id": "git-update-ref",
+        "program": "git",
+        "anyFlag": [
+          "-d",
+          "--delete"
+        ],
+        "reason": "deletes refs",
+        "terminate": true,
+        "subcommand": [
+          "update-ref"
+        ]
+      },
+      {
+        "id": "git-reflog",
+        "program": "git",
+        "argvRegex": "(^|\\s)(expire|delete)(\\s|$)",
+        "reason": "removes the recovery log",
+        "terminate": true,
+        "subcommand": [
+          "reflog"
+        ]
+      },
+      {
+        "id": "git-gc-prune",
+        "program": "git",
+        "argvRegex": "--prune=(now|0|all|never)",
+        "reason": "drops unreachable objects for good",
+        "terminate": true,
+        "subcommand": [
+          "gc"
+        ]
+      }
+    ],
+    "ask": [
+      {
+        "id": "dd-write",
+        "program": "dd",
+        "argvRegex": "(^|\\s)of=",
+        "reason": "raw device write"
+      },
+      {
+        "id": "mkfs",
+        "program": [
+          "mkfs",
+          "mkfs.*"
+        ],
+        "reason": "filesystem format"
+      },
+      {
+        "id": "wipefs",
+        "program": "wipefs",
+        "reason": "filesystem signature wipe"
+      },
+      {
+        "id": "blkdiscard",
+        "program": "blkdiscard",
+        "reason": "block device discard"
+      },
+      {
+        "id": "disk-partition",
+        "program": [
+          "fdisk",
+          "cfdisk",
+          "sfdisk",
+          "parted",
+          "sgdisk"
+        ],
+        "reason": "disk partitioning"
+      },
+      {
+        "id": "shred",
+        "program": "shred",
+        "reason": "secure file overwrite"
+      }
+    ]
+  }
+}

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "pi-permit configuration",
-  "description": "Config files read by pi-permit: ~/.pi/agent/permit.json, <project>/.pi/permit.json, and the shipped policy/*.json.",
+  "title": "pi-permission configuration",
+  "description": "Config files read by pi-permission: ~/.pi/agent/permission.json, <project>/.pi/permission.json, and the shipped rules/index.json. A ruleset file uses the smaller shape in $defs/ruleSet.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -10,6 +10,33 @@
     },
     "description": {
       "type": "string"
+    },
+    "rulesets": {
+      "description": "Named rulesets: inline rules or a path to a ruleset file. Merged by id; later files win.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/rulesetRef"
+      }
+    },
+    "presets": {
+      "description": "Permission levels. Only the shipped index defines them.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/preset"
+      }
+    },
+    "preset": {
+      "$ref": "#/$defs/presetRef"
+    },
+    "include": {
+      "description": "Extra rulesets. The last file that declares this list replaces it.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/includeEntry"
+      }
+    },
+    "defaultPermission": {
+      "$ref": "#/$defs/defaultPermission"
     },
     "enabled": {
       "type": "object",
@@ -21,20 +48,6 @@
         "paths": {
           "type": "boolean"
         }
-      }
-    },
-    "defaultRules": {
-      "description": "Set names or rule file paths, applied in order. Later entries win by rule id.",
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "sets": {
-      "description": "Named rule sets. A set is a rule file path or inline rules.",
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/setRef"
       }
     },
     "commands": {
@@ -75,7 +88,8 @@
     "commandRule": {
       "type": "object",
       "required": [
-        "id"
+        "id",
+        "program"
       ],
       "additionalProperties": false,
       "properties": {
@@ -100,6 +114,13 @@
         },
         "args": {
           "description": "Matches when any of these appears as a positional argument.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "subcommand": {
+          "description": "Program subcommand: matches the first positional, after global options that take a value (e.g. `git -C dir push`).",
           "type": "array",
           "items": {
             "type": "string"
@@ -132,33 +153,8 @@
         },
         "terminate": {
           "type": "boolean"
-        },
-        "enabled": {
-          "description": "false drops the rule after all files are merged, so a project can switch off a shipped rule. Use defaultRules \"-set\" to drop a whole set.",
-          "type": "boolean"
         }
-      },
-      "allOf": [
-        {
-          "if": {
-            "not": {
-              "required": [
-                "enabled"
-              ],
-              "properties": {
-                "enabled": {
-                  "const": false
-                }
-              }
-            }
-          },
-          "then": {
-            "required": [
-              "program"
-            ]
-          }
-        }
-      ]
+      }
     },
     "pathRules": {
       "type": "array",
@@ -169,7 +165,8 @@
     "pathRule": {
       "type": "object",
       "required": [
-        "id"
+        "id",
+        "patterns"
       ],
       "additionalProperties": false,
       "properties": {
@@ -191,18 +188,12 @@
             "type": "string"
           }
         },
-        "protection": {
-          "description": "`read-only` narrows a block rule to writes and deletes.",
-          "enum": [
-            "block",
-            "read-only"
-          ]
-        },
         "action": {
-          "description": "What a match does. Default block. A block rule on the same path wins over ask.",
+          "description": "What a match does. Default deny. deny beats allow and ask; allow beats ask.",
           "enum": [
-            "block",
-            "ask"
+            "allow",
+            "ask",
+            "deny"
           ]
         },
         "ops": {
@@ -221,71 +212,95 @@
         },
         "message": {
           "type": "string"
-        },
-        "enabled": {
-          "description": "false drops the rule after all files are merged; patterns may then be omitted.",
-          "type": "boolean"
         }
-      },
-      "allOf": [
-        {
-          "if": {
-            "not": {
-              "required": [
-                "enabled"
-              ],
-              "properties": {
-                "enabled": {
-                  "const": false
-                }
-              }
-            }
-          },
-          "then": {
-            "required": [
-              "patterns"
-            ]
-          }
-        }
-      ]
+      }
     },
-    "setRef": {
-      "oneOf": [
-        {
+    "ruleSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "$schema": {
           "type": "string"
         },
+        "description": {
+          "type": "string"
+        },
+        "commands": {
+          "$ref": "#/$defs/commands"
+        },
+        "paths": {
+          "$ref": "#/$defs/pathRules"
+        }
+      }
+    },
+    "rulesetRef": {
+      "oneOf": [
         {
-          "$ref": "#/$defs/setInline"
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "$ref": "#/$defs/ruleSet"
         }
       ]
     },
-    "setInline": {
+    "preset": {
       "type": "object",
+      "required": [
+        "level",
+        "include"
+      ],
       "additionalProperties": false,
       "properties": {
         "description": {
           "type": "string"
         },
-        "deny": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/commandRule"
-          }
+        "level": {
+          "type": "integer",
+          "minimum": 1
         },
-        "ask": {
+        "include": {
+          "description": "Ruleset ids, flat. A preset never includes another preset.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/commandRule"
-          }
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "includeEntry": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
         },
-        "allow": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/commandRule"
-          }
+        {
+          "$ref": "#/$defs/includeEntryObject"
+        }
+      ]
+    },
+    "presetRef": {
+      "$ref": "#/$defs/includeEntry"
+    },
+    "defaultPermission": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "commands": {
+          "enum": [
+            "allow",
+            "ask",
+            "deny"
+          ]
         },
         "paths": {
-          "$ref": "#/$defs/pathRules"
+          "enum": [
+            "allow",
+            "ask",
+            "deny"
+          ]
         }
       }
     },
@@ -302,6 +317,26 @@
         },
         "allowPaths": {
           "description": "Extra globs that stay allowed outside the workspace.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "includeEntryObject": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "remove": {
+          "description": "Rule ids to drop from the referenced ruleset.",
           "type": "array",
           "items": {
             "type": "string"

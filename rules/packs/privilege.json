@@ -1,0 +1,50 @@
+{
+  "$schema": "../../schema.json",
+  "description": "Escalation, container escapes and permission-wide changes.",
+  "commands": {
+    "ask": [
+      {
+        "id": "sudo",
+        "program": [
+          "sudo",
+          "doas",
+          "pkexec"
+        ],
+        "reason": "privilege escalation"
+      },
+      {
+        "id": "docker-privileged",
+        "program": [
+          "docker",
+          "podman",
+          "nerdctl"
+        ],
+        "args": [
+          "run",
+          "create"
+        ],
+        "argvRegex": "--privileged|--pid[= ]host|--network[= ]host|--userns[= ]host|--ipc[= ]host|--uts[= ]host|/var/run/docker.sock|/run/docker.sock",
+        "reason": "container escapes the sandbox"
+      },
+      {
+        "id": "chmod-recursive-world",
+        "program": "chmod",
+        "anyFlag": [
+          "-R",
+          "--recursive"
+        ],
+        "argvRegex": "(^|\\s)(777|0777|1777|7777|a\\+rwx|ugo\\+rwx)(\\s|$)",
+        "reason": "insecure recursive permissions"
+      },
+      {
+        "id": "chown-recursive",
+        "program": "chown",
+        "anyFlag": [
+          "-R",
+          "--recursive"
+        ],
+        "reason": "recursive ownership change"
+      }
+    ]
+  }
+}

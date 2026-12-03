@@ -1,0 +1,81 @@
+{
+  "$schema": "../../schema.json",
+  "description": "Local git state changes that discard work.",
+  "commands": {
+    "ask": [
+      {
+        "id": "git-add",
+        "program": "git",
+        "reason": "stages changes",
+        "subcommand": [
+          "add"
+        ]
+      },
+      {
+        "id": "git-commit",
+        "program": "git",
+        "reason": "creates a commit",
+        "subcommand": [
+          "commit"
+        ]
+      },
+      {
+        "id": "git-merge",
+        "program": "git",
+        "reason": "merges branches",
+        "subcommand": [
+          "merge"
+        ]
+      },
+      {
+        "id": "git-reset-hard",
+        "program": "git",
+        "allFlags": [
+          "--hard"
+        ],
+        "reason": "discards uncommitted work",
+        "subcommand": [
+          "reset"
+        ]
+      },
+      {
+        "id": "git-discard",
+        "program": "git",
+        "argvRegex": "(^|\\s)(--|\\.|-f|--force)(\\s|$)",
+        "unlessFlag": [
+          "--staged",
+          "-p",
+          "--patch"
+        ],
+        "reason": "discards local changes",
+        "subcommand": [
+          "checkout",
+          "restore"
+        ]
+      },
+      {
+        "id": "git-branch-delete",
+        "program": "git",
+        "anyFlag": [
+          "-D"
+        ],
+        "reason": "deletes a branch",
+        "subcommand": [
+          "branch"
+        ]
+      },
+      {
+        "id": "git-tag-delete",
+        "program": "git",
+        "anyFlag": [
+          "-d",
+          "--delete"
+        ],
+        "reason": "deletes a tag",
+        "subcommand": [
+          "tag"
+        ]
+      }
+    ]
+  }
+}

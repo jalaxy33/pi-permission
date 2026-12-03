@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { collectTargets, cwdAfter, extractTargets, looksLikePath } from "../src/ops";
 import { tokenize } from "../src/tokenize";
 
-const root = mkdtempSync(join(tmpdir(), "pi-permit-ops-"));
+const root = mkdtempSync(join(tmpdir(), "pi-permission-ops-"));
 const project = join(root, "project");
 mkdirSync(join(project, "src"), { recursive: true });
 mkdirSync(join(project, "build"), { recursive: true });

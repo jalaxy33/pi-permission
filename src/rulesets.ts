@@ -1,48 +1,25 @@
-/** Rule files: shipped defaults, user sets, and set resolution order. */
+/** Rule files: shipped defaults, user rulesets, presets, and composition. */
 
 import { readFileSync } from "node:fs";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expandTilde } from "./paths";
 import { checkFields, isObject } from "./validate";
 import {
   SECTIONS,
-  type CommandsSection,
-  type DisabledRule,
+  type ActiveRuleSet,
+  type ConfigFile,
+  type IncludeRef,
   type PathRule,
+  type Preset,
+  type PresetRef,
   type Rule,
-  type RuleFile,
+  type RuleSet,
   type Section,
 } from "./types";
 
-export interface Contribution {
-  /** Logical name from `defaultRules` (set name or the path entry itself). */
-  set: string;
-  section: Section;
-  rule: Rule;
-  /** File the rule was loaded from, when known. */
-  source?: string;
-}
-
-export interface ResolvedRules {
-  deny: Rule[];
-  ask: Rule[];
-  allow: Rule[];
-}
-
-export interface PathContribution {
-  set: string;
-  rule: PathRule;
-  source?: string;
-}
-
-export interface CollectedRules {
-  commands: Contribution[];
-  paths: PathContribution[];
-}
-
 export function defaultConfigPath(): string {
-  return fileURLToPath(new URL("../policy/manifest.json", import.meta.url));
+  return fileURLToPath(new URL("../rules/index.json", import.meta.url));
 }
 
 export function resolveRulePath(entry: string, baseDir: string): string {
@@ -50,7 +27,11 @@ export function resolveRulePath(entry: string, baseDir: string): string {
   return isAbsolute(expanded) ? expanded : resolve(baseDir, expanded);
 }
 
-export function readJson(path: string, warnings: string[]): RuleFile | undefined {
+export function readJson(
+  path: string,
+  warnings: string[],
+  kind: "config" | "ruleset" = "config",
+): ConfigFile | undefined {
   let raw: string;
   try {
     raw = readFileSync(path, "utf8");
@@ -63,206 +44,401 @@ export function readJson(path: string, warnings: string[]): RuleFile | undefined
       warnings.push(`${path}: expected a JSON object`);
       return undefined;
     }
-    checkFields(parsed, path, warnings);
-    return parsed as RuleFile;
+    checkFields(parsed, path, warnings, kind);
+    return parsed as ConfigFile;
   } catch (error) {
     warnings.push(`${path}: invalid JSON (${(error as Error).message})`);
     return undefined;
   }
 }
 
-function fromFile(
-  entry: string,
+/** Fields only a config file may carry; a ruleset is rules and nothing else. */
+const CONFIG_ONLY = [
+  "rulesets",
+  "presets",
+  "preset",
+  "include",
+  "defaultPermission",
+  "outsideCwd",
+  "enabled",
+] as const;
+
+function forbiddenField(value: Record<string, unknown>): string | undefined {
+  return CONFIG_ONLY.find((key) => key in value);
+}
+
+/** A ruleset must be a plain object without composition or policy settings. */
+export function checkRuleSetShape(value: unknown, label: string): string | undefined {
+  if (!isObject(value)) return `${label}: expected a ruleset object`;
+  const forbidden = forbiddenField(value);
+  if (forbidden) return `${label}: a ruleset must not contain "${forbidden}"`;
+  if (value.commands !== undefined && !isObject(value.commands)) return `${label}: "commands" must be an object`;
+  if (value.paths !== undefined && !Array.isArray(value.paths)) return `${label}: "paths" must be an array`;
+  return undefined;
+}
+
+export interface LoadedRuleSet {
+  id: string;
+  source?: string;
+  ruleset?: RuleSet;
+  error?: string;
+}
+
+export function loadRuleSetRef(
+  id: string,
+  ref: RuleSet | string,
   baseDir: string,
   warnings: string[],
-): { commands?: CommandsSection; paths?: PathRule[]; path: string } | undefined {
-  const path = resolveRulePath(entry, baseDir);
-  const file = readJson(path, warnings);
-  if (!file) {
-    warnings.push(`rule file not found or invalid: ${path}`);
-    return undefined;
+): LoadedRuleSet {
+  if (typeof ref === "string") {
+    const path = resolveRulePath(ref, baseDir);
+    const file = readJson(path, warnings, "ruleset");
+    if (!file) return { id, source: path, error: `rule file not found or invalid: ${path}` };
+    const shape = checkRuleSetShape({ commands: file.commands, paths: file.paths }, path);
+    if (shape) return { id, source: path, error: shape };
+    const forbidden = forbiddenField(file as unknown as Record<string, unknown>);
+    if (forbidden) return { id, source: path, error: `${path}: a ruleset must not contain "${forbidden}"` };
+    if (!file.commands && !file.paths) {
+      return { id, source: path, error: `${path}: expected "commands" or "paths"` };
+    }
+    return {
+      id,
+      source: path,
+      ruleset: { description: file.description, commands: file.commands, paths: file.paths },
+    };
   }
-  if (!file.commands && !file.paths) {
-    warnings.push(`${path}: expected "commands" or "paths", nothing loaded`);
-    return undefined;
-  }
-  return { commands: file.commands, paths: file.paths, path };
+
+  const shapeError = checkRuleSetShape(ref, `ruleset "${id}"`);
+  if (shapeError) return { id, error: shapeError };
+  return { id, ruleset: ref };
 }
 
-function push(
-  collected: CollectedRules,
-  set: string,
-  rules: { commands?: CommandsSection; paths?: PathRule[] },
-  source: string | undefined,
-): void {
-  for (const section of SECTIONS) {
-    for (const rule of rules.commands?.[section] ?? []) {
-      collected.commands.push({ set, section, rule, source });
+export interface LoadedPreset {
+  id: string;
+  preset: Preset;
+  source: string;
+}
+
+export function loadPresets(file: ConfigFile, source: string, warnings: string[]): Map<string, LoadedPreset> {
+  const presets = new Map<string, LoadedPreset>();
+  if (file.presets !== undefined && !isObject(file.presets)) {
+    warnings.push(`${source}: "presets" must be an object`);
+    return presets;
+  }
+  for (const [id, preset] of Object.entries(file.presets ?? {})) {
+    const valid =
+      isObject(preset) &&
+      typeof preset.level === "number" &&
+      Array.isArray(preset.include) &&
+      preset.include.every((member) => typeof member === "string");
+    if (!valid) {
+      warnings.push(`${source}: preset "${id}" needs a numeric level and a string list`);
+      continue;
+    }
+    presets.set(id, { id, preset: preset as Preset, source });
+  }
+  return presets;
+}
+
+export interface SelectionEntry {
+  id: string;
+  /** Rule ids to drop from this ruleset. */
+  remove: string[];
+}
+
+export interface Selection {
+  entries: SelectionEntry[];
+  preset?: { name: string; level: number };
+  warnings: string[];
+  fatal?: string;
+}
+
+function entryOf(ref: IncludeRef | PresetRef, label: string): { id: string; remove: string[] } | string {
+  if (typeof ref === "string") return ref.trim() ? { id: ref, remove: [] } : `${label}: empty id`;
+  if (!isObject(ref) || typeof ref.id !== "string" || !ref.id) return `${label}: expected an id`;
+  if (ref.remove !== undefined) {
+    if (!Array.isArray(ref.remove) || !ref.remove.every((value) => typeof value === "string")) {
+      return `${label}: remove must be a list of rule ids`;
     }
   }
-  for (const rule of rules.paths ?? []) collected.paths.push({ set, rule, source });
+  return { id: ref.id, remove: (ref.remove as string[] | undefined) ?? [] };
 }
 
 /**
- * Expands `defaultRules` entries into ordered contributions, appended to `collected`.
- * `name` adds a set, `-name` removes one already collected, `+name` is the same as
- * `name`, and `*.json` loads a rule file that uses the `commands` shape.
+ * Expands the active preset and include list into an ordered set of rulesets.
+ * Duplicate ids inside the include list are an error: the list is a set.
  */
-export function collectContributions(
-  collected: CollectedRules,
-  entries: string[],
-  manifest: RuleFile,
-  manifestPath: string,
-  warnings: string[],
-): void {
-  const baseDir = dirname(manifestPath);
-  const drop = (set: string) => {
-    collected.commands = collected.commands.filter((item) => item.set !== set);
-    collected.paths = collected.paths.filter((item) => item.set !== set);
-  };
+export function resolveSelection(
+  presetRef: PresetRef | undefined,
+  includeList: IncludeRef[],
+  rulesets: Map<string, LoadedRuleSet>,
+  presets: Map<string, LoadedPreset>,
+): Selection {
+  const warnings: string[] = [];
+  let fatal: string | undefined;
+  const entries = new Map<string, SelectionEntry>();
 
-  for (const raw of entries) {
-    if (typeof raw !== "string" || raw.trim() === "") {
-      warnings.push(`ignore empty defaultRules entry: ${JSON.stringify(raw)}`);
+  const presetName = presetRef === undefined ? undefined : typeof presetRef === "string" ? presetRef : presetRef.id;
+  const preset = presetName === undefined ? undefined : presets.get(presetName);
+  if (presetName !== undefined && !preset) {
+    fatal = `pi-permission: unknown preset "${presetName}"`;
+  } else if (preset) {
+    const ref = entryOf(presetRef!, `preset "${preset.id}"`);
+    if (typeof ref === "string") {
+      fatal = ref;
+    } else {
+      const drop = new Set(ref.remove);
+      for (const member of preset.preset.include) {
+        if (drop.has(member)) continue;
+        if (!rulesets.has(member)) {
+          fatal = `pi-permission: preset "${preset.id}" includes unknown ruleset "${member}"`;
+          continue;
+        }
+        entries.set(member, { id: member, remove: [] });
+      }
+      for (const member of drop) {
+        if (!preset.preset.include.includes(member)) {
+          warnings.push(`${preset.source}: preset "${preset.id}": remove "${member}" matches no ruleset`);
+        }
+      }
+    }
+  }
+
+  const seen = new Set<string>();
+  for (const [index, raw] of includeList.entries()) {
+    const ref = entryOf(raw, `include[${index}]`);
+    if (typeof ref === "string") {
+      fatal ??= `pi-permission: ${ref}`;
       continue;
     }
-    const remove = raw.startsWith("-");
-    const name = (remove ? raw.slice(1) : raw.replace(/^\+/, "")).trim();
+    if (!rulesets.has(ref.id)) {
+      fatal ??= `pi-permission: unknown ruleset "${ref.id}"`;
+      continue;
+    }
+    if (seen.has(ref.id)) {
+      fatal ??= `pi-permission: ruleset "${ref.id}" is listed twice in include`;
+      continue;
+    }
+    seen.add(ref.id);
+    entries.set(ref.id, ref);
+  }
 
-    if (name.endsWith(".json")) {
-      if (remove) {
-        drop(name);
+  return {
+    entries: [...entries.values()],
+    preset: preset ? { name: preset.id, level: preset.preset.level } : undefined,
+    warnings,
+    fatal,
+  };
+}
+
+export interface CommandContribution {
+  ruleset: string;
+  section: Section;
+  rule: Rule;
+  source?: string;
+}
+
+export interface PathContribution {
+  ruleset: string;
+  rule: PathRule;
+  source?: string;
+}
+
+export interface SelectedRules {
+  commands: CommandContribution[];
+  paths: PathContribution[];
+  active: ActiveRuleSet[];
+  warnings: string[];
+  fatal?: string;
+}
+
+function ruleList(ruleset: RuleSet): Array<{ section: Section; rule: Rule }> {
+  const out: Array<{ section: Section; rule: Rule }> = [];
+  for (const section of SECTIONS) {
+    const list = ruleset.commands?.[section];
+    if (!Array.isArray(list)) continue;
+    for (const rule of list) out.push({ section, rule });
+  }
+  return out;
+}
+
+/**
+ * Collects the rules of every selected ruleset, applying each entry's removals.
+ * A rule id shared by two selected rulesets is an error: composition never
+ * relies on load order to pick a winner.
+ */
+export function collectSelected(
+  selection: Selection,
+  rulesets: Map<string, LoadedRuleSet>,
+): SelectedRules {
+  const commands: CommandContribution[] = [];
+  const paths: PathContribution[] = [];
+  const active: ActiveRuleSet[] = [];
+  const warnings: string[] = [];
+  let fatal: string | undefined = selection.fatal;
+  const commandOwner = new Map<string, string>();
+  const pathOwner = new Map<string, string>();
+
+  for (const entry of selection.entries) {
+    const loaded = rulesets.get(entry.id);
+    if (!loaded) {
+      fatal ??= `pi-permission: unknown ruleset "${entry.id}"`;
+      continue;
+    }
+    if (loaded.error || !loaded.ruleset) {
+      fatal ??= `pi-permission: ${loaded.error ?? `ruleset "${entry.id}" is empty`}`;
+      continue;
+    }
+
+    const remove = new Set(entry.remove);
+    const seen = new Set<string>();
+    const removed = new Set<string>();
+    const contributed: CommandContribution[] = [];
+    const contributedPaths: PathContribution[] = [];
+
+    for (const { section, rule } of ruleList(loaded.ruleset)) {
+      if (!rule?.id) {
+        warnings.push(`ruleset "${entry.id}": ignore rule without id`);
         continue;
       }
-      const loaded = fromFile(name, baseDir, warnings);
-      if (loaded) push(collected, name, loaded, loaded.path);
-      continue;
+      if (seen.has(rule.id)) {
+        fatal ??= `pi-permission: ruleset "${entry.id}" defines rule "${rule.id}" twice`;
+        continue;
+      }
+      seen.add(rule.id);
+      if (remove.has(rule.id)) {
+        removed.add(rule.id);
+        continue;
+      }
+      const owner = commandOwner.get(rule.id);
+      if (owner) {
+        fatal ??= `pi-permission: rule "${rule.id}" is defined by both "${owner}" and "${entry.id}"`;
+        continue;
+      }
+      commandOwner.set(rule.id, entry.id);
+      contributed.push({ ruleset: entry.id, section, rule, source: loaded.source });
     }
 
-    if (remove) {
-      drop(name);
-      continue;
+    const pathList = Array.isArray(loaded.ruleset.paths) ? loaded.ruleset.paths : [];
+    for (const rule of pathList) {
+      if (!rule?.id) {
+        warnings.push(`ruleset "${entry.id}": ignore path rule without id`);
+        continue;
+      }
+      if (seen.has(rule.id)) {
+        fatal ??= `pi-permission: ruleset "${entry.id}" defines rule "${rule.id}" twice`;
+        continue;
+      }
+      seen.add(rule.id);
+      if (remove.has(rule.id)) {
+        removed.add(rule.id);
+        continue;
+      }
+      const owner = pathOwner.get(rule.id);
+      if (owner) {
+        fatal ??= `pi-permission: path rule "${rule.id}" is defined by both "${owner}" and "${entry.id}"`;
+        continue;
+      }
+      pathOwner.set(rule.id, entry.id);
+      contributedPaths.push({ ruleset: entry.id, rule, source: loaded.source });
     }
-    const ref = manifest.sets?.[name];
-    if (!ref) {
-      warnings.push(`unknown rule set: ${name}`);
-      continue;
+
+    for (const id of remove) {
+      if (!seen.has(id)) warnings.push(`ruleset "${entry.id}": remove "${id}" matches no rule`);
     }
-    drop(name);
-    if (typeof ref === "string") {
-      const loaded = fromFile(ref, baseDir, warnings);
-      if (loaded) push(collected, name, loaded, loaded.path);
-      continue;
-    }
-    push(collected, name, { commands: ref, paths: ref.paths }, manifestPath);
-  }
-}
 
-function addSource(sources: string[], source: string | undefined): void {
-  if (source && !sources.includes(source)) sources.push(source);
-}
-
-/**
- * `"enabled": false` switches a rule off; anything else keeps it on.
- * A string like `"false"` is a common typo and would read as on, so it warns.
- */
-function isOff(rule: { id: string; enabled?: unknown }, source: string, warnings: string[]): boolean {
-  if (rule.enabled === undefined || typeof rule.enabled === "boolean") return rule.enabled === false;
-  warnings.push(`${source}: rule "${rule.id}": enabled must be true or false, treating it as on`);
-  return false;
-}
-
-/** Path rules: later ones win by id. `"enabled": false` removes a rule after the merge. */
-export function resolvePathContributions(contributions: PathContribution[]): {
-  rules: PathRule[];
-  disabled: DisabledRule[];
-  warnings: string[];
-  sources: string[];
-} {
-  const warnings: string[] = [];
-  const sources: string[] = [];
-  const byId = new Map<string, PathRule>();
-  const sourceById = new Map<string, string>();
-  /** Ids that had a real definition, so a disable with no rule behind it can be reported. */
-  const declared = new Set<string>();
-
-  for (const contribution of contributions) {
-    addSource(sources, contribution.source);
-    const id = contribution.rule?.id;
-    if (!id) {
-      warnings.push(`ignore rule without id from ${contribution.set}`);
-      continue;
-    }
-    const source = contribution.source ?? contribution.set;
-    const off = isOff(contribution.rule, source, warnings);
-    if (!off) declared.add(id);
-    byId.set(id, off ? contribution.rule : { ...contribution.rule, enabled: true });
-    sourceById.set(id, source);
-  }
-
-  const rules: PathRule[] = [];
-  const disabled: DisabledRule[] = [];
-  for (const [id, rule] of byId) {
-    if (rule.enabled !== false) {
-      rules.push(rule);
-      continue;
-    }
-    const source = sourceById.get(id) ?? id;
-    disabled.push({ id, source });
-    if (!declared.has(id)) warnings.push(`${source}: enabled:false rule "${id}" matches no rule`);
-  }
-
-  return { rules, disabled, warnings, sources };
-}
-
-/** Command rules: later ones win by id, across sections. `"enabled": false` drops one. */
-export function resolveContributions(contributions: Contribution[]): {
-  rules: ResolvedRules;
-  disabled: DisabledRule[];
-  warnings: string[];
-  sources: string[];
-} {
-  const warnings: string[] = [];
-  const sources: string[] = [];
-  const byId = new Map<string, { section: Section; rule: Rule; source: string }>();
-  /** Ids that were ever a deny rule, so a moved safety floor is reported once, on the final state. */
-  const everDeny = new Set<string>();
-  /** Ids that had a real definition, so a disable with no rule behind it can be reported. */
-  const declared = new Set<string>();
-
-  for (const contribution of contributions) {
-    addSource(sources, contribution.source);
-    const id = contribution.rule?.id;
-    if (!id) {
-      warnings.push(`ignore rule without id from ${contribution.set}`);
-      continue;
-    }
-    const source = contribution.source ?? contribution.set;
-    const off = isOff(contribution.rule, source, warnings);
-    if (!off) {
-      declared.add(id);
-      if (contribution.section === "deny") everDeny.add(id);
-    }
-    byId.set(id, {
-      section: contribution.section,
-      rule: off ? contribution.rule : { ...contribution.rule, enabled: true },
-      source,
+    commands.push(...contributed);
+    paths.push(...contributedPaths);
+    active.push({
+      id: entry.id,
+      source: loaded.source,
+      rules: contributed.length,
+      paths: contributedPaths.length,
+      removed: [...removed],
     });
   }
 
-  const rules: ResolvedRules = { deny: [], ask: [], allow: [] };
-  const disabled: DisabledRule[] = [];
-  for (const [id, entry] of byId) {
-    const wasDeny = everDeny.has(id);
-    if (entry.rule.enabled === false) {
-      disabled.push({ id, source: entry.source });
-      if (!declared.has(id)) warnings.push(`${entry.source}: enabled:false rule "${id}" matches no rule`);
-      else if (wasDeny) warnings.push(`rule ${id} disabled by ${entry.source}`);
-      continue;
+  return { commands, paths, active, warnings, fatal };
+}
+
+export interface OwnRules {
+  commands: Map<string, CommandContribution>;
+  paths: Map<string, PathContribution>;
+  warnings: string[];
+  fatal?: string;
+}
+
+/** Rules written in config files. Later files win by id; duplicates in one file are errors. */
+export function collectOwn(scopes: Array<{ path: string; file: ConfigFile }>): OwnRules {
+  const commands = new Map<string, CommandContribution>();
+  const paths = new Map<string, PathContribution>();
+  const warnings: string[] = [];
+  let fatal: string | undefined;
+
+  for (const scope of scopes) {
+    const local = new Set<string>();
+    for (const { section, rule } of ruleList(scope.file)) {
+      if (!rule?.id) {
+        warnings.push(`${scope.path}: ignore rule without id`);
+        continue;
+      }
+      if (local.has(`rule:${rule.id}`)) {
+        fatal ??= `pi-permission: ${scope.path} defines rule "${rule.id}" twice`;
+        continue;
+      }
+      local.add(`rule:${rule.id}`);
+      commands.set(rule.id, { ruleset: scope.path, section, rule, source: scope.path });
     }
-    if (wasDeny && entry.section !== "deny") warnings.push(`rule ${id} dropped from deny by ${entry.source}`);
-    rules[entry.section].push(entry.rule);
+    const pathList = Array.isArray(scope.file.paths) ? scope.file.paths : [];
+    for (const rule of pathList) {
+      if (!rule?.id) {
+        warnings.push(`${scope.path}: ignore path rule without id`);
+        continue;
+      }
+      if (local.has(`path:${rule.id}`)) {
+        fatal ??= `pi-permission: ${scope.path} defines path rule "${rule.id}" twice`;
+        continue;
+      }
+      local.add(`path:${rule.id}`);
+      paths.set(rule.id, { ruleset: scope.path, rule, source: scope.path });
+    }
   }
 
-  return { rules, disabled, warnings, sources };
+  return { commands, paths, warnings, fatal };
+}
+
+export interface MergedRules {
+  commands: { deny: Rule[]; ask: Rule[]; allow: Rule[] };
+  paths: PathRule[];
+  warnings: string[];
+}
+
+/**
+ * Config rules override selected rulesets by id (a more specific layer wins).
+ * A selected deny rule that a config turns into ask or allow is reported.
+ */
+export function mergeRules(selected: SelectedRules, own: OwnRules): MergedRules {
+  const warnings: string[] = [];
+  const commands: MergedRules["commands"] = { deny: [], ask: [], allow: [] };
+  const bundled = new Map<string, CommandContribution>();
+  for (const contribution of selected.commands) bundled.set(contribution.rule.id, contribution);
+
+  for (const contribution of selected.commands) {
+    if (own.commands.has(contribution.rule.id)) continue;
+    commands[contribution.section].push(contribution.rule);
+  }
+
+  for (const [id, entry] of own.commands) {
+    const previous = bundled.get(id);
+    if (previous && previous.section === "deny" && entry.section !== "deny") {
+      warnings.push(`rule "${id}" dropped from deny by ${entry.source}`);
+    }
+    commands[entry.section].push(entry.rule);
+  }
+
+  const pathIds = new Set(selected.paths.map((contribution) => contribution.rule.id));
+  const paths = selected.paths.map((contribution) => own.paths.get(contribution.rule.id)?.rule ?? contribution.rule);
+  for (const [id, entry] of own.paths) if (!pathIds.has(id)) paths.push(entry.rule);
+
+  return { commands, paths, warnings };
 }

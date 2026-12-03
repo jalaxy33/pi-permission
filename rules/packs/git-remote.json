@@ -1,0 +1,27 @@
+{
+  "$schema": "../../schema.json",
+  "description": "Writes to a remote.",
+  "commands": {
+    "ask": [
+      {
+        "id": "git-push",
+        "program": "git",
+        "reason": "updates the remote",
+        "subcommand": [
+          "push"
+        ]
+      }
+    ],
+    "allow": [
+      {
+        "id": "git-push-lease",
+        "program": "git",
+        "argvRegex": "--force-with-lease",
+        "reason": "force-with-lease is recoverable",
+        "subcommand": [
+          "push"
+        ]
+      }
+    ]
+  }
+}

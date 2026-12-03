@@ -9,6 +9,11 @@ export interface Args {
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
+/** Options that consume the next token, so a subcommand keeps its position. */
+const GLOBAL_VALUE_FLAGS: Record<string, Set<string>> = {
+  git: new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"]),
+};
+
 function programOf(argv: string[]): { program: string; index: number } | undefined {
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i] as string;
@@ -24,6 +29,7 @@ export function parseArgs(argv: string[]): Args | undefined {
 
   const positional: string[] = [];
   const flags = new Set<string>();
+  const valueFlags = GLOBAL_VALUE_FLAGS[head.program];
   let afterDoubleDash = false;
 
   for (let i = head.index + 1; i < argv.length; i++) {
@@ -34,6 +40,10 @@ export function parseArgs(argv: string[]): Args | undefined {
     }
     if (token === "--") {
       afterDoubleDash = true;
+      continue;
+    }
+    if (valueFlags?.has(token) && i + 1 < argv.length) {
+      i += 1;
       continue;
     }
     if (token.startsWith("--")) {

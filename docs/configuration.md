@@ -6,96 +6,118 @@ All config is JSON.
 
 | File | Scope |
 |---|---|
-| `~/.pi/agent/permit.json` | all projects |
-| `<project>/.pi/permit.json` | one project, only after the project is trusted |
+| `~/.pi/agent/permission.json` | all projects |
+| `<project>/.pi/permission.json` | one project, only after the project is trusted |
 
-Shipped sets apply first, then global, then project. Within one file, a later rule with the same `id` replaces an earlier one. The shipped `policy/` files are read-only: override a rule by `id`, or switch a set off in `defaultRules`.
+Files load in that order on top of the shipped `rules/index.json`. `PI_PERMISSION_HOME` replaces the home directory used for the global file (handy for tests and portable setups).
 
-Config is re-read on session start; `/permit:reload` reloads it without restarting pi.
+What merges how:
 
-### Turning one rule off
-
-```json
-{ "paths": [{ "id": "secrets-env", "enabled": false }],
-  "commands": { "ask": [{ "id": "git-push", "enabled": false }] } }
-```
-
-`"enabled": false` drops that rule after every file is merged, so one line switches off a shipped rule without copying its patterns. The id is the one in the shipped file (see [`policy/`](../policy)); for example `secrets-env` in `basic.json` blocks `.env` and `.env.*`. Later files win as usual, so a project file can write `"enabled": true` to turn the rule back on. `patterns` and `program` may be omitted on a disabled rule. `/permit` lists the dropped rules with the file that dropped them; a disable with no rule behind it is reported as a warning, as is a disabled `deny` rule. To drop a whole set, use `defaultRules: ["-name"]` instead.
-
-## `enabled`
-
-```json
-{ "enabled": { "commands": true, "paths": true } }
-```
-
-Both default to `true`. Turning `paths` off skips protected-path rules but leaves `outsideCwd` active; that gate has its own `mode`.
-
-## `defaultRules`
-
-Which rule sets are active, and in what order.
-
-```json
-{ "defaultRules": ["deny", "basic", "-strict", "./rules/mine.json"] }
-```
-
-| Entry | Meaning |
+| Data | Merge |
 |---|---|
-| `"name"` or `"+name"` | enable the set called `name` |
-| `"-name"` | disable that set, including its path rules |
-| `"./file.json"`, `"/abs/file.json"`, `"~/file.json"` | load a rule file; relative paths resolve from the file that lists them |
+| `rulesets` definitions | by id; a later file replaces an earlier one |
+| `preset` | single value; the last file that declares it wins |
+| `include` | single list; the last file that declares it replaces the whole list |
+| config `commands` / `paths` | by rule id; a later file replaces an earlier rule |
+| `defaultPermission`, `outsideCwd`, `enabled` | by key; a later file wins |
 
-- Order matters: later entries replace earlier rules with the same `id`, across `deny`, `ask` and `allow`.
-- The shipped default is `["deny", "basic", "strict"]`.
-- A user file's `defaultRules` is appended to the shipped list, so `["-strict"]` alone is enough to drop a set.
+A config rule with the same `id` as a bundled rule replaces it. Moving a `deny` rule to `ask` or `allow` is reported.
 
-## `sets`
+Config is re-read on session start; `/permission:reload` reloads it without restarting pi.
 
-Named sets, so `defaultRules` can refer to them. A set is either a rule file path or inline rules.
+## Concepts
+
+### Preset
+
+A permission level. Only the shipped index defines presets; a user config selects one.
+
+```json
+{ "preset": "cautious" }
+{ "preset": { "id": "cautious", "remove": ["bulk-delete"] } }
+```
+
+`remove` lists **ruleset ids** to drop from that preset. Dropping a ruleset the preset does not contain is a warning.
+
+A preset never contains rules and never includes another preset. That keeps the reference graph two levels deep, so a cycle cannot be written.
+
+### Ruleset
+
+A leaf bundle of rules:
 
 ```json
 {
-  "sets": {
-    "mine": "./rules/mine.json",
-    "inline": { "description": "quick tweaks", "ask": [{ "id": "x", "program": "x" }] }
-  }
+  "description": "local tweaks",
+  "commands": { "ask": [{ "id": "x", "program": "x" }] },
+  "paths": [{ "id": "my-env", "patterns": [".env"] }]
 }
 ```
 
-A rule file has the same shape as `permit.json` minus `enabled` and `outsideCwd`: `commands` and `paths`, plus an optional `description`.
+A ruleset file may contain only `description`, `commands` and `paths` (plus `$schema`). A config field such as `include` in a ruleset file is an error. A ruleset never references another ruleset.
+
+Named rulesets are defined in a config file, either inline or as a path:
+
+```json
+{
+  "rulesets": {
+    "local": "./rules/local.json",
+    "mine": { "commands": { "ask": [{ "id": "x", "program": "x" }] } }
+  },
+  "include": ["local", "mine"]
+}
+```
+
+A file path resolves from the file that names it. Redefining a shipped ruleset id is allowed and reported; use it to replace a pack.
+
+### include
+
+`include` adds rulesets to the active preset:
+
+```json
+{ "preset": "standard", "include": ["git-local", { "id": "git-remote", "remove": ["gh-delete"] }] }
+```
+
+`remove` lists **rule ids of that ruleset**. It cannot reach another ruleset, so equal ids in unrelated packs cannot cause a cross-pack deletion. Removing an id the ruleset does not define is a warning.
+
+The same ruleset id cannot appear twice in one `include` list. To turn one rule of a preset member off, list that member in `include` with `remove`; the include entry replaces the preset's copy of that ruleset.
+
+## Shipped rulesets and presets
+
+See [README](../README.md#shipped-rulesets) for what each pack gates and [README](../README.md#presets) for the four levels. The shipped default is `preset: "standard"`.
 
 ## Command rules
 
 ```json
 {
   "commands": {
-    "deny": [{ "id": "git-history", "program": "git", "args": ["filter-repo"], "terminate": true }],
-    "ask": [{ "id": "git-push", "program": "git", "args": ["push"], "reason": "updates the remote" }],
-    "allow": [{ "id": "push-lease", "program": "git", "args": ["push"], "argvRegex": "--force-with-lease" }]
+    "deny": [{ "id": "git-history", "program": "git", "subcommand": ["filter-repo"], "terminate": true }],
+    "ask": [{ "id": "git-push", "program": "git", "subcommand": ["push"], "reason": "updates the remote" }],
+    "allow": [{ "id": "push-lease", "program": "git", "subcommand": ["push"], "argvRegex": "--force-with-lease" }]
   }
 }
 ```
 
 | Field | Required | Meaning |
 |---|---|---|
-| `id` | yes | identity for overrides and diagnostics |
+| `id` | yes | identity for overrides, removals and diagnostics |
 | `program` | yes | program basename, or a list; `*` wildcard allowed (`mkfs.*`) |
 | `args` | no | matches when any of these is a positional argument |
+| `subcommand` | no | matches the first positional, after global options that take a value (`git -C dir push`) |
 | `anyFlag` | no | matches when any of these flags is present |
 | `allFlags` | no | matches only when all of these flags are present |
 | `unlessFlag` | no | never matches when any of these flags is present |
 | `argvRegex` | no | regex over the joined argv of one simple command |
 | `reason` | no | shown in the prompt and in block messages |
 | `terminate` | no | `deny` only: end the turn instead of letting the agent retry |
-| `enabled` | no | `false` drops the rule after the merge; `program` may then be omitted |
 
 Matching notes:
 
 - `-rf` is expanded to `-r` and `-f`; `--hard` is also available as `hard`.
-- An option that takes a value stays positional, so `args` still sees the subcommand (`git -C dir push`).
+- `subcommand` is the safer choice for command families: a commit message or a flag value cannot pass for the subcommand. For git, `-C`, `-c`, `--git-dir`, `--work-tree`, `--namespace`, `--exec-path` and `--super-prefix` are skipped with their value, so `git -C dir push` still matches `subcommand: ["push"]`.
+- `args` matches any positional, so for programs without a value-flag table it also matches flag values. Use it for operands, not for subcommands.
 - One string can hold several commands (`&&`, `;`, `|`, substitutions); the strictest verdict wins.
 - `sh -c '...'` and other shell `-c` scripts are checked like top-level commands (three levels deep).
-- Precedence inside one simple command: `deny` → `allow` → `ask` → allow by default.
-- "Allow for this session" remembers the rule and the flags: after allowing `rm -r build`, `rm -r dist` runs without asking, while `rm -rf dist` asks again. Flag order does not matter, so `rm -fr` and `rm -rf` share one grant. A deny rule still blocks a granted command.
+- Precedence inside one simple command: `deny` → `allow` → `ask` → `defaultPermission.commands`.
+- "Allow for this session" remembers the rule and the flags: after allowing `rm -r build`, `rm -r dist` runs without asking, while `rm -rf dist` asks again. Flag order does not matter. A deny rule still blocks a granted command.
 
 ## Path rules
 
@@ -117,31 +139,51 @@ Matching notes:
 
 | Field | Required | Meaning |
 |---|---|---|
-| `id` | yes | identity for overrides and messages |
+| `id` | yes | identity for overrides, removals and messages |
 | `patterns` | yes | globs; matching rules below |
 | `except` | no | patterns that cancel the rule |
-| `action` | no | `block` (default) or `ask`, which prompts instead of blocking |
-| `protection` | no | `block` (default) or `read-only`, which only blocks writes and deletes |
+| `action` | no | `deny` (default), `ask`, `allow` |
 | `ops` | no | operations covered: `read`, `write`, `delete`; default all three |
 | `onlyIfExists` | no | protect existing files only; default `false` |
-| `message` | no | text returned when the rule blocks or asks |
-| `enabled` | no | `false` drops the rule after the merge; `patterns` may then be omitted |
+| `message` | no | text returned when the rule denies or asks |
 
-A path rule blocks by default and never prompts unless it sets `action: "ask"`. Blocks are resolved first, so a block rule on the same path beats an ask rule wherever the two sit in the array. "Allow for this session" remembers `path:<rule id>:<op>`: allowing a read leaves writes and deletes asking.
+Precedence for one path: **deny → allow → ask → `defaultPermission.paths`**. A deny rule on the same path beats an allow or ask rule wherever either sits in the array. A rule that an `allow` rule matches is not asked about.
 
 Matching:
 
 | Pattern | Compared against |
 |---|---|
+| `**` | every path under the project; never `../outside` |
 | no slash (`.env`, `*.pem`) | the basename, at any depth |
 | starts with `~` or `/` | the absolute path |
-| anything else (`config/*.yml`) | the path relative to the project root |
+| anything else (`config/*.yml`) | the path relative to the project; never `../outside` |
 
 - The target is resolved to an absolute path first: `~` expanded, `..` normalized, and a path reached through `cd` in the same command pinned to that directory.
 - If the path exists, its real path is matched as well, so symlinks do not bypass a rule. A symlink whose target does not exist yet is followed too.
 - `*` does not cross `/`; `**` does.
 
-For bash commands the gate reads redirections, path arguments of known programs, path-looking arguments of unknown ones, `sed -i`, and nested `sh -c` (three levels); `cd` inside the string changes the directory for later commands. Globs are expanded before matching, so `cat .env*` is caught for files that exist; `$VAR` operands match by basename only.
+For bash commands the gate reads redirections, path arguments of known programs, path-looking arguments of unknown ones, `sed -i`, `mv` sources (as deletes), and nested `sh -c` (three levels); `cd` inside the string changes the directory for later commands. Globs are expanded before matching, so `cat .env*` is caught for files that exist; `$VAR` operands match by basename only.
+
+"Allow for this session" remembers `path:<rule id>:<op>`: allowing a read leaves writes and deletes asking.
+
+## `defaultPermission`
+
+```json
+{ "defaultPermission": { "commands": "allow", "paths": "allow" } }
+```
+
+What happens when no rule matches:
+
+| Value | Commands | Paths |
+|---|---|---|
+| `allow` | run (default) | allowed (default) |
+| `ask` | prompt for the program | prompt for the path |
+| `deny` | only `allow` rules run | only `allow` path rules are reachable |
+
+- Config-level only; ignored in rulesets and presets.
+- Grants: `default:<program>:<flags>` for commands, `path:default:<op>:<absolute path>` for paths. A path fallback grant covers exactly one path.
+- The path fallback does not bypass `outsideCwd`; that gate keeps its own `mode`.
+- With `paths: "deny"`, use an allow rule for the workspace: `{ "id": "workspace", "patterns": ["**"], "action": "allow" }`.
 
 ## `outsideCwd`
 
@@ -158,27 +200,38 @@ Built-in allow list: `/tmp/**`, `/dev/**`, `~/.pi/agent/**`, `~/.cache/**`, `~/.
 
 Only writes and deletes are checked. Reads outside the workspace are not gated, and `mode: block` does not stop them either; use a path rule for files that must never be read.
 
-Paths are resolved to their real location first, so a symlink inside the workspace that points outside is outside, and the allow list is matched against where the write lands rather than the link itself. A symlink whose target does not exist yet counts too. A symlinked workspace stays inside: both the link and the real path of `cwd` count as inside.
+Paths are resolved to their real location first, so a symlink inside the workspace that points outside is outside, and the allow list is matched against where the write lands rather than the link itself. A symlinked workspace stays inside. "Allow for this session" remembers the directory of the approved path, including everything below it.
 
-"Allow for this session" remembers the directory of the approved path, including everything below it.
+## `enabled`
 
-## Shipped rule sets
+```json
+{ "enabled": { "commands": true, "paths": true } }
+```
 
-The three sets and what they gate: [README](../README.md#shipped-rule-sets).
+Both default to `true`. Turning `paths` off skips path rules and the path fallback but leaves `outsideCwd` active. Turning `commands` off skips command rules and the command fallback.
+
+## Diagnostics
+
+Problems are reported as notifications at load time and listed by `/permission`.
+
+Fatal — the config cannot be honored and every gated tool is blocked:
+
+- a `ruleset` that contains `include`, `preset`, `rulesets` or another config field;
+- an unknown `include` or `preset` id, or two equal ids in one `include` list;
+- the same rule id defined twice inside one ruleset or one config file;
+- the same rule id in two selected rulesets;
+- a selected ruleset file that is missing or invalid.
+
+Warnings:
+
+- a `remove` id that matches nothing;
+- a shadowed ruleset id;
+- a config rule that moves a bundled `deny` rule to `ask` or `allow`;
+- an unknown field name;
+- a bad `argvRegex` (the rule is dropped);
+- invalid JSON in a user file (that file is skipped);
+- `presets` in a user file (ignored; presets are shipped only).
 
 ## Schema
 
-`$schema` is optional and only helps editors. The loader reports field names it does not read as warnings.
-
-## Warnings
-
-Problems in a config file are reported as notifications at load time and listed by `/permit`:
-
-- invalid JSON in a user file: that file is skipped;
-- unknown field name: reported and ignored by the loader;
-- unknown set name: skipped;
-- bad `argvRegex`: the rule is dropped and named in the warning;
-- a `deny` rule overridden by `ask` or `allow`: reported, since the safety floor just moved;
-- `"enabled": false` on an id that no rule uses: reported, usually a typo;
-- `enabled` set to anything but `true` or `false`: reported, and the rule stays on;
-- a `deny` rule switched off with `"enabled": false`: reported, for the same reason as an override.
+`$schema` is optional and only helps editors. The loader reports field names it does not read as warnings. A ruleset file uses the smaller `$defs/ruleSet` shape from [`schema.json`](../schema.json).

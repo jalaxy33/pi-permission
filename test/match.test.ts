@@ -38,6 +38,14 @@ describe("matchRule", () => {
     expect(matches(rule, "git status")).toBe(false);
   });
 
+  test("subcommand matches the first positional only", () => {
+    const rule: Rule = { id: "commit", program: "git", subcommand: ["commit"] };
+    expect(matches(rule, "git commit -m x")).toBe(true);
+    expect(matches(rule, "git -C dir commit -m x")).toBe(true);
+    expect(matches(rule, "git log --grep commit")).toBe(false);
+    expect(matches(rule, "git status")).toBe(false);
+  });
+
   test("requires every allFlags entry", () => {
     const rule: Rule = { id: "reset", program: "git", args: ["reset"], allFlags: ["--hard"] };
     expect(matches(rule, "git reset --hard")).toBe(true);

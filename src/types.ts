@@ -4,12 +4,19 @@ export type Section = "deny" | "ask" | "allow";
 
 export const SECTIONS: Section[] = ["deny", "ask", "allow"];
 
+/** What a rule match does. Commands, path rules and defaults share the vocabulary. */
+export type Action = "allow" | "ask" | "deny";
+
+export type PathAction = Action;
+
 export interface Rule {
   id: string;
   /** Program name(s). A `*` wildcard is allowed (e.g. `mkfs.*`). */
   program: string | string[];
   /** Subcommand or operand: matches when any of these appears as a positional. */
   args?: string[];
+  /** Program subcommand: matches the first positional, after global value flags. */
+  subcommand?: string[];
   /** Matches when any of these flags is present. */
   anyFlag?: string[];
   /** Matches only when all of these flags are present. */
@@ -20,8 +27,6 @@ export interface Rule {
   argvRegex?: string;
   reason?: string;
   terminate?: boolean;
-  /** `false` drops the rule after all files are merged; the rest can stay. */
-  enabled?: boolean;
 }
 
 export interface CompiledRule extends Rule {
@@ -40,14 +45,14 @@ export interface GateRules {
   allow: CompiledRule[];
 }
 
-export type Action = "allow" | "ask" | "deny";
-
 export interface Verdict {
   action: Action;
   reasons: string[];
-  /** Session grant keys of the matched ask rules. */
+  /** Session grant keys of the matched ask rules, or of the unmatched fallback. */
   grants: string[];
   terminate: boolean;
+  /** False when the verdict comes from `defaultPermission.commands` instead of a rule. */
+  matched: boolean;
 }
 
 export interface CommandsSection {
@@ -56,17 +61,35 @@ export interface CommandsSection {
   allow?: Rule[];
 }
 
-/** A set is either a path to a rule file or inline rules. */
-export type RuleSetRef =
-  | string
-  | (CommandsSection & { description?: string; paths?: PathRule[] });
-
-export interface RuleFile {
+/** A leaf: rules only, never a reference to another ruleset. */
+export interface RuleSet {
   description?: string;
-  defaultRules?: string[];
-  sets?: Record<string, RuleSetRef>;
   commands?: CommandsSection;
   paths?: PathRule[];
+}
+
+/** A permission level. Only the shipped index defines presets. */
+export interface Preset {
+  description?: string;
+  /** Higher is stricter. A preset's members are the previous level plus its additions. */
+  level: number;
+  /** Ruleset ids, flat. A preset never includes another preset. */
+  include: string[];
+}
+
+/** `{ "id": "git-local", "remove": ["git-add"] }` */
+export interface IncludeEntry {
+  id: string;
+  /** Rule ids to drop from the referenced ruleset. */
+  remove?: string[];
+}
+
+export type IncludeRef = string | IncludeEntry;
+export type PresetRef = string | IncludeEntry;
+
+export interface DefaultPermission {
+  commands?: Action;
+  paths?: Action;
 }
 
 export interface OutsideCwdConfig {
@@ -76,33 +99,37 @@ export interface OutsideCwdConfig {
   allowPaths?: string[];
 }
 
-export interface ConfigFile extends RuleFile {
-  enabled?: { commands?: boolean; paths?: boolean };
+/** A config file. The shipped `rules/index.json` is one too. */
+export interface ConfigFile extends RuleSet {
+  $schema?: string;
+  /** Named rulesets: inline rules or a path to a ruleset file. Merged by id. */
+  rulesets?: Record<string, RuleSet | string>;
+  /** Permission levels. Only the shipped index may define them. */
+  presets?: Record<string, Preset>;
+  /** The active level. The last scope that declares it wins. */
+  preset?: PresetRef;
+  /** Extra rulesets. The last scope that declares it replaces the list. */
+  include?: IncludeRef[];
+  defaultPermission?: DefaultPermission;
   outsideCwd?: OutsideCwdConfig;
+  enabled?: { commands?: boolean; paths?: boolean };
 }
 
 export type PathOp = "read" | "write" | "delete";
-export type Protection = "block" | "read-only";
-/** What a matching path rule does. Default: block. */
-export type PathAction = "block" | "ask";
 
 export interface PathRule {
   id: string;
-  /** Glob patterns. No slash: matches the basename. `~`/`/`: absolute. Else relative to cwd. */
+  /** Globs. No slash: matches the basename. `~`/`/`: absolute. Else relative to cwd. */
   patterns: string[];
   /** Patterns that cancel the rule. */
   except?: string[];
-  /** Default: block every op. `read-only` only blocks write/delete. */
-  protection?: Protection;
+  /** Default: deny. A deny rule on the same path wins over ask and allow. */
+  action?: PathAction;
   /** Default: all operations. */
   ops?: PathOp[];
-  /** Default: block. A block rule on the same path wins over an ask rule. */
-  action?: PathAction;
   /** Only protect paths that already exist. Default false. */
   onlyIfExists?: boolean;
   message?: string;
-  /** `false` drops the rule after all files are merged; `patterns` may then be omitted. */
-  enabled?: boolean;
 }
 
 export interface CompiledPathRule extends PathRule {
@@ -110,10 +137,16 @@ export interface CompiledPathRule extends PathRule {
   compiledExcept: Array<{ value: string; kind: "base" | "abs" | "rel"; re: RegExp }>;
 }
 
-export interface DisabledRule {
+/** One ruleset that ended up in the composition, for `/permission`. */
+export interface ActiveRuleSet {
   id: string;
-  /** File or set that switched the rule off. */
-  source: string;
+  source?: string;
+  /** Rules contributed after removals. */
+  rules: number;
+  /** Path rules contributed after removals. */
+  paths: number;
+  /** Rule ids removed from this ruleset by an include entry. */
+  removed: string[];
 }
 
 export interface ResolvedConfig {
@@ -121,10 +154,14 @@ export interface ResolvedConfig {
   commands: GateRules;
   paths: CompiledPathRule[];
   outside: OutsideRule;
-  /** Rules switched off by `"enabled": false`, for `/permit`. */
-  disabled: DisabledRule[];
-  /** Set when the shipped rules cannot be read: every gated tool is blocked. */
+  defaultPermission: { commands: Action; paths: Action };
+  /** Active preset, when one is selected. */
+  preset?: { name: string; level: number };
+  /** Selected rulesets in composition order. */
+  rulesets: ActiveRuleSet[];
+  /** Config files read, in load order. */
+  sources: string[];
+  /** Set when the config cannot be honored: every gated tool is blocked. */
   fatal?: string;
   warnings: string[];
-  sources: string[];
 }

@@ -48,6 +48,7 @@ function matchesProgram(rule: CompiledRule, program: string): boolean {
 
 export function matchRule(rule: CompiledRule, args: Args): boolean {
   if (!matchesProgram(rule, args.program)) return false;
+  if (rule.subcommand && !rule.subcommand.includes(args.positional[0] ?? "")) return false;
   if (rule.args && !rule.args.some((wanted) => args.positional.includes(wanted))) return false;
   if (rule.anyFlag && !rule.anyFlag.some((flag) => args.flags.has(flag))) return false;
   if (rule.allFlags && !rule.allFlags.every((flag) => args.flags.has(flag))) return false;

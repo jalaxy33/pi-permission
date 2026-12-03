@@ -2,7 +2,7 @@
 
 import { existsSync } from "node:fs";
 import * as fs from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { basename, isAbsolute, resolve } from "node:path";
 import { parseArgs, type Args } from "./argv";
 import { expandTilde } from "./paths";
 import { type SimpleCommand, tokenize } from "./tokenize";
@@ -93,7 +93,7 @@ function expandGlob(value: string, cwd: string): string[] {
 
 /** `$VAR` operands cannot be resolved: keep the literal basename for matching. */
 function unresolvedBasename(value: string): string | undefined {
-  const suffix = value.slice(value.lastIndexOf("/") + 1);
+  const suffix = basename(value);
   if (!suffix || suffix.startsWith("$")) return undefined;
   return EXTENSION.test(suffix) ? suffix : undefined;
 }
@@ -174,8 +174,10 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
       return targets;
     }
     const operands = args.positional;
+    // A move deletes its source; a copy only reads it.
+    const sourceOp: PathOp = args.program === "mv" ? "delete" : "read";
     operands.forEach((operand, index) => {
-      add(operand, index === operands.length - 1 ? "write" : "read");
+      add(operand, index === operands.length - 1 ? "write" : sourceOp);
     });
     return targets;
   }

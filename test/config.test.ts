@@ -1,28 +1,97 @@
-import { describe, expect, test } from "bun:test";
-import { globalConfigPath, loadConfig, projectConfigPath } from "../src/config";
+import { afterAll, describe, expect, test } from "bun:test";
+import { globalConfigPath, projectConfigPath } from "../src/config";
+import { cleanup, workspace } from "./support";
+
+const created: Array<ReturnType<typeof workspace>> = [];
+
+afterAll(() => {
+  for (const item of created) cleanup(item);
+});
+
+function project(prefix = "pi-permission-config-") {
+  const item = workspace(prefix);
+  created.push(item);
+  return item;
+}
 
 describe("config", () => {
-  test("loads the shipped rule sets by default", () => {
-    const config = loadConfig("/nonexistent-cwd", false);
-    expect(config.warnings).toEqual([]);
+  test("loads the shipped defaults for a project with no config", () => {
+    const item = project();
+    const config = item.load();
     expect(config.fatal).toBeUndefined();
-    expect(config.enabled.commands).toBe(true);
-    expect(config.enabled.paths).toBe(true);
-    expect(config.commands.deny.length).toBe(3);
-    expect(config.commands.ask.length).toBeGreaterThan(30);
-    expect(config.commands.allow.length).toBe(1);
-    expect(config.sources[0]?.endsWith("policy/manifest.json")).toBe(true);
-    expect(config.paths.length).toBeGreaterThan(0);
+    expect(config.warnings).toEqual([]);
+    expect(config.enabled).toEqual({ commands: true, paths: true });
+    expect(config.defaultPermission).toEqual({ commands: "allow", paths: "allow" });
+    expect(config.preset).toEqual({ name: "standard", level: 2 });
+    expect(config.commands.deny.length).toBe(4);
+    expect(config.commands.ask.length).toBe(10);
+    expect(config.commands.allow.length).toBe(0);
+    expect(config.paths.length).toBe(2);
+    expect(config.sources).toEqual([config.sources[0]!]);
+    expect(config.sources[0]?.endsWith("rules/index.json")).toBe(true);
   });
 
   test("resolves config paths next to pi's own settings", () => {
-    expect(globalConfigPath().endsWith("/.pi/agent/permit.json")).toBe(true);
-    expect(projectConfigPath("/work")).toBe("/work/.pi/permit.json");
+    expect(globalConfigPath().endsWith("/.pi/agent/permission.json")).toBe(true);
+    expect(projectConfigPath("/work")).toBe("/work/.pi/permission.json");
   });
 
   test("does not read project config when the project is not trusted", () => {
-    const untrusted = loadConfig("/nonexistent-cwd", false);
-    expect(untrusted.sources.some((path) => path.includes("/nonexistent-cwd/"))).toBe(false);
-    expect(untrusted.sources.every((path) => path.includes("/policy/"))).toBe(true);
+    const item = project();
+    item.config({ preset: "minimal" });
+    const trusted = item.load(true);
+    const untrusted = item.load(false);
+    expect(untrusted.sources).toEqual([untrusted.sources[0]!]);
+    expect(untrusted.sources[0]?.endsWith("rules/index.json")).toBe(true);
+    expect(untrusted.preset).toEqual({ name: "standard", level: 2 });
+    expect(trusted.preset).toEqual({ name: "minimal", level: 1 });
+  });
+
+  test("reads the global config before the project config", () => {
+    const item = project();
+    item.global({ defaultPermission: { commands: "ask" } });
+    item.config({ defaultPermission: { commands: "deny" } });
+    const config = item.load();
+    expect(config.defaultPermission.commands).toBe("deny");
+    expect(config.sources).toEqual([
+      config.sources[0]!,
+      item.globalPath,
+      item.projectPath,
+    ]);
+  });
+
+  test("a bad defaultPermission value warns and keeps the default", () => {
+    const item = project();
+    item.config({ defaultPermission: { commands: "maybe", paths: "ask" } });
+    const config = item.load();
+    expect(config.defaultPermission).toEqual({ commands: "allow", paths: "ask" });
+    expect(config.warnings).toContain(
+      `${item.projectPath}: defaultPermission.commands must be allow, ask or deny`,
+    );
+  });
+
+  test("enabled turns a gate off without dropping its rules", () => {
+    const item = project();
+    item.config({ enabled: { commands: false, paths: false } });
+    const config = item.load();
+    expect(config.enabled).toEqual({ commands: false, paths: false });
+    expect(config.commands.deny.length).toBe(4);
+    expect(config.paths.length).toBe(2);
+  });
+
+  test("broken JSON drops that file, not the shipped rules", () => {
+    const item = project();
+    item.file(".pi/permission.json", "{ paths: [ }");
+    const config = item.load();
+    expect(config.warnings.some((warning) => warning.includes("invalid JSON"))).toBe(true);
+    expect(config.fatal).toBeUndefined();
+    expect(config.paths.length).toBe(2);
+  });
+
+  test("a project config is ignored while the project is untrusted", () => {
+    const item = project();
+    item.config({ include: ["git-local"] });
+    const config = item.load(false);
+    expect(config.rulesets.map((entry) => entry.id)).not.toContain("git-local");
   });
 });

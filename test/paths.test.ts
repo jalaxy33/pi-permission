@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { checkPath, compilePathRules, globToRegExp, matchPath, resolveCandidate } from "../src/paths";
 import type { PathRule } from "../src/types";
 
-const root = mkdtempSync(join(tmpdir(), "pi-permit-paths-"));
+const root = mkdtempSync(join(tmpdir(), "pi-permission-paths-"));
 const project = join(root, "project");
 mkdirSync(join(project, "config"), { recursive: true });
 mkdirSync(join(project, "src"), { recursive: true });
@@ -13,7 +13,9 @@ writeFileSync(join(project, ".env"), "SECRET=1\n");
 writeFileSync(join(project, ".env.example"), "SECRET=\n");
 writeFileSync(join(project, "src", "app.ts"), "export {};\n");
 writeFileSync(join(project, "config", "prod.yml"), "a: 1\n");
+writeFileSync(join(root, "outside-target.txt"), "x\n");
 symlinkSync(join(project, ".env"), join(root, "sneaky"));
+symlinkSync(join(root, "outside-target.txt"), join(project, "escape"));
 symlinkSync(join(project, ".env"), join(project, "dangling"));
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -71,8 +73,8 @@ describe("checkPath", () => {
     expect(resolveCandidate("dangling", project).real).toBe(join(project, ".env"));
   });
 
-  test("read-only rules only block writes", () => {
-    const rules = compile([{ id: "ro", patterns: [".env"], protection: "read-only" }]);
+  test("ops excludes the operations a rule does not cover", () => {
+    const rules = compile([{ id: "ro", patterns: [".env"], ops: ["write", "delete"] }]);
     expect(checkPath(rules, ".env", project, "read")).toBeUndefined();
     expect(checkPath(rules, ".env", project, "write")?.rule).toBe("ro");
   });
@@ -94,9 +96,9 @@ describe("checkPath", () => {
     expect(checkPath(rules, ".env", project, "read")?.reason).toBe("hands off");
   });
 
-  test("blocks by default", () => {
+  test("denies by default", () => {
     const rules = compile([{ id: "env", patterns: [".env"] }]);
-    expect(checkPath(rules, ".env", project, "read")?.action).toBe("block");
+    expect(checkPath(rules, ".env", project, "read")?.action).toBe("deny");
   });
 
   test("ask rules report their action", () => {
@@ -115,14 +117,25 @@ describe("checkPath", () => {
     ]);
   });
 
-  test("ask respects ops and read-only", () => {
+  test("ask respects ops", () => {
     const rules = compile([
       { id: "env", patterns: [".env"], action: "ask", ops: ["read"] },
-      { id: "ro", patterns: ["*.pem"], action: "ask", protection: "read-only" },
+      { id: "ro", patterns: ["*.pem"], action: "ask", ops: ["write", "delete"] },
     ]);
     expect(checkPath(rules, ".env", project, "read")?.action).toBe("ask");
     expect(checkPath(rules, ".env", project, "write")).toBeUndefined();
     expect(checkPath(rules, "key.pem", project, "read")).toBeUndefined();
     expect(checkPath(rules, "key.pem", project, "write")?.action).toBe("ask");
+  });
+
+  test("a relative allow rule does not cover a symlink out of the project", () => {
+    const rules = compile([{ id: "workspace", patterns: ["**"], action: "allow" }]);
+    expect(checkPath(rules, ".env", project, "read")?.rule).toBe("workspace");
+    expect(checkPath(rules, "escape", project, "read")).toBeUndefined();
+  });
+
+  test("allow rules report their action", () => {
+    const rules = compile([{ id: "public", patterns: ["*.txt"], action: "allow" }]);
+    expect(checkPath(rules, "notes.txt", project, "read")?.action).toBe("allow");
   });
 });

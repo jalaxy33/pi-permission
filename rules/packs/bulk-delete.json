@@ -1,0 +1,83 @@
+{
+  "$schema": "../../schema.json",
+  "description": "Bulk or hard-to-recover deletes.",
+  "commands": {
+    "ask": [
+      {
+        "id": "rm-recursive",
+        "program": "rm",
+        "anyFlag": [
+          "-r",
+          "-R",
+          "--recursive"
+        ],
+        "reason": "recursive delete"
+      },
+      {
+        "id": "find-delete",
+        "program": "find",
+        "anyFlag": [
+          "-delete"
+        ],
+        "reason": "bulk delete via find"
+      },
+      {
+        "id": "find-exec-rm",
+        "program": "find",
+        "argvRegex": "-exec\\s+rm\\b",
+        "reason": "bulk delete via find -exec rm"
+      },
+      {
+        "id": "xargs-rm",
+        "program": "xargs",
+        "argvRegex": "(^|\\s)rm(\\s|$)",
+        "reason": "bulk delete via xargs"
+      },
+      {
+        "id": "truncate-zero",
+        "program": "truncate",
+        "argvRegex": "-s\\s*0|--size[= ]0",
+        "reason": "truncates a file"
+      },
+      {
+        "id": "rsync-delete",
+        "program": "rsync",
+        "anyFlag": [
+          "--delete",
+          "--delete-after"
+        ],
+        "reason": "deletes destination files"
+      },
+      {
+        "id": "git-clean",
+        "program": "git",
+        "anyFlag": [
+          "-f",
+          "--force"
+        ],
+        "reason": "deletes untracked files",
+        "subcommand": [
+          "clean"
+        ]
+      },
+      {
+        "id": "git-stash-drop",
+        "program": "git",
+        "argvRegex": "(^|\\s)(drop|clear)(\\s|$)",
+        "reason": "deletes a stash",
+        "subcommand": [
+          "stash"
+        ]
+      },
+      {
+        "id": "git-worktree-remove",
+        "program": "git",
+        "argvRegex": "(^|\\s)remove(\\s|$)",
+        "reason": "removes a worktree",
+        "subcommand": [
+          "worktree"
+        ]
+      }
+    ]
+  }
+}

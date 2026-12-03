@@ -132,7 +132,7 @@ function createPromptComponent(
   const bottomBorder = new Text("", 0, 0);
 
   container.addChild(new DynamicBorder((text: string) => fg("error", text)));
-  container.addChild(new Text(fg("error", bold(`pi-permit · ${title}`)), 1, 0));
+  container.addChild(new Text(fg("error", bold(`pi-permission · ${title}`)), 1, 0));
   container.addChild(new Spacer(1));
   container.addChild(new Text(fg("warning", `Reason: ${reason}`), 1, 0));
   container.addChild(new Spacer(1));
@@ -242,34 +242,34 @@ function resolveChoice(choice: Choice | undefined, request: PromptRequest): Outc
   }
   if (choice === "stop") {
     request.abort();
-    return { block: true, reason: `pi-permit: denied and stopped (${reason})` };
+    return { block: true, reason: `pi-permission: denied and stopped (${reason})` };
   }
-  return { block: true, reason: `pi-permit: denied (${reason}). Ask the user instead of retrying.` };
+  return { block: true, reason: `pi-permission: denied (${reason}). Ask the user instead of retrying.` };
 }
 
 export async function ask(request: PromptRequest): Promise<Outcome> {
   const { command, reason } = request;
 
   if (!request.hasUI) {
-    return { block: true, reason: `pi-permit (no UI to confirm): ${reason}. Ask the user to run it.` };
+    return { block: true, reason: `pi-permission (no UI to confirm): ${reason}. Ask the user to run it.` };
   }
 
   if (request.custom) {
     const choice = (await request.custom(
       (tui, theme, _keybindings, done) =>
         createPromptComponent(command, reason, request.title ?? "Dangerous command", theme, tui, done),
-      { blocked: { kind: "permission", message: `pi-permit: ${reason}` } },
+      { blocked: { kind: "permission", message: `pi-permission: ${reason}` } },
     )) as Choice | undefined;
     return resolveChoice(choice, request);
   }
 
   if (request.select) {
     const body = command.replace(/\n/g, "\n    ");
-    const picked = await request.select(`pi-permit: ${reason}\n\n    ${body}`, [...OPTIONS]);
+    const picked = await request.select(`pi-permission: ${reason}\n\n    ${body}`, [...OPTIONS]);
     const index = OPTIONS.indexOf(picked ?? "");
     const byIndex: Choice[] = ["allow", "allow-session", "deny", "stop"];
     return resolveChoice(index >= 0 ? byIndex[index] : undefined, request);
   }
 
-  return { block: true, reason: `pi-permit (no UI to confirm): ${reason}. Ask the user to run it.` };
+  return { block: true, reason: `pi-permission (no UI to confirm): ${reason}. Ask the user to run it.` };
 }

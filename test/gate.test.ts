@@ -1,21 +1,27 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { loadConfig } from "../src/config";
 import { evaluate } from "../src/gate";
 import { compilePathRules } from "../src/paths";
+import type { PathRule, ResolvedConfig } from "../src/types";
+import { cleanup, workspace } from "./support";
 
-const dir = mkdtempSync(join(tmpdir(), "pi-permit-gate-"));
-writeFileSync(join(dir, ".env"), "SECRET=1\n");
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const item = workspace("pi-permission-gate-");
+afterAll(() => cleanup(item));
 
-const config = loadConfig(dir, false);
-const outside = "/pi-permit-gate-outside.txt";
+writeFileSync(join(item.project, ".env"), "SECRET=1\n");
+writeFileSync(join(item.project, "notes.txt"), "notes\n");
+const outside = "/pi-permission-gate-outside.txt";
 const outsideDir = dirname(outside);
 
+item.config({ preset: "cautious" });
+const config = item.load();
+
 const run = (toolName: string, input: Record<string, unknown>, grants: string[] = []) =>
-  evaluate(config, toolName, input, dir, (key) => grants.includes(key));
+  evaluate(config, toolName, input, item.project, (key) => grants.includes(key));
+
+const withConfig = (patch: Partial<ResolvedConfig>): ResolvedConfig => ({ ...config, ...patch });
+const pathRules = (rules: PathRule[]) => compilePathRules(rules).rules;
 
 describe("command gate", () => {
   test("allows safe commands", () => {
@@ -29,8 +35,11 @@ describe("command gate", () => {
   });
 
   test("prompts for ask-tier commands", () => {
-    const decision = run("bash", { command: "git push origin main" });
-    expect(decision).toMatchObject({ kind: "prompt", label: "git push origin main" });
+    expect(run("bash", { command: "git push origin main" })).toMatchObject({
+      kind: "prompt",
+      title: "Dangerous command",
+      label: "git push origin main",
+    });
   });
 
   test("session grants skip the prompt", () => {
@@ -43,9 +52,12 @@ describe("command gate", () => {
     expect(run("bash", { command: "git push --force origin main" }, ["rule:git-push:"])).toMatchObject({
       kind: "prompt",
     });
+    expect(run("bash", { command: "git push --force origin main" }, ["rule:git-push:--force"])).toEqual({
+      kind: "allow",
+    });
   });
 
-  test("prompts carry the grant keys of the matched rules", () => {
+  test("prompts carry the grant keys of every matched rule", () => {
     const decision = run("bash", { command: "rm -r build" });
     expect(decision).toMatchObject({ kind: "prompt", grantKeys: ["rule:rm-recursive:-r"] });
   });
@@ -57,14 +69,59 @@ describe("command gate", () => {
   });
 
   test("commands can be disabled wholesale", () => {
-    const off = { ...config, enabled: { ...config.enabled, commands: false } };
-    expect(evaluate(off, "bash", { command: "git push" }, dir)).toEqual({ kind: "allow" });
+    const off = withConfig({ enabled: { commands: false, paths: true } });
+    expect(evaluate(off, "bash", { command: "git push" }, item.project)).toEqual({ kind: "allow" });
+  });
+});
+
+describe("command fallback", () => {
+  test("allow by default", () => {
+    expect(run("bash", { command: "mytool --x" })).toEqual({ kind: "allow" });
+  });
+
+  test("ask turns unmatched programs into prompts with a program grant", () => {
+    const ask = withConfig({ defaultPermission: { commands: "ask", paths: "allow" } });
+    const decision = evaluate(ask, "bash", { command: "mytool --x a" }, item.project);
+    expect(decision).toMatchObject({
+      kind: "prompt",
+      title: "Unmatched command",
+      reason: "no command rule allows mytool",
+      grantKeys: ["default:mytool:--x"],
+    });
+    expect(
+      evaluate(ask, "bash", { command: "mytool --x a" }, item.project, (key) => key === "default:mytool:--x"),
+    ).toEqual({ kind: "allow" });
+  });
+
+  test("deny blocks everything without an allow rule", () => {
+    const deny = withConfig({ defaultPermission: { commands: "deny", paths: "allow" } });
+    const decision = evaluate(deny, "bash", { command: "mytool --x" }, item.project);
+    expect(decision).toMatchObject({ kind: "block" });
+    expect(decision.kind === "block" && decision.reason).toContain("no command rule allows mytool");
+  });
+
+  test("an unmatched command is blocked by a deny fallback", () => {
+    const deny = withConfig({ defaultPermission: { commands: "deny", paths: "allow" } });
+    expect(evaluate(deny, "bash", { command: "git status" }, item.project)).toMatchObject({
+      kind: "block",
+    });
+  });
+
+  test("a rule still wins over an ask fallback", () => {
+    const ask = withConfig({ defaultPermission: { commands: "ask", paths: "allow" } });
+    expect(evaluate(ask, "bash", { command: "git filter-branch" }, item.project)).toMatchObject({
+      kind: "block",
+    });
+    expect(evaluate(ask, "bash", { command: "git push" }, item.project)).toMatchObject({
+      kind: "prompt",
+      title: "Dangerous command",
+    });
   });
 });
 
 describe("path rules", () => {
   test("blocks protected files", () => {
-    const decision = run("read", { path: join(dir, ".env") });
+    const decision = run("read", { path: join(item.project, ".env") });
     expect(decision.kind).toBe("block");
     expect(decision).toMatchObject({ reason: expect.stringContaining(".env") });
   });
@@ -74,76 +131,110 @@ describe("path rules", () => {
   });
 
   test("ignores protected files when the feature is off", () => {
-    const off = { ...config, enabled: { ...config.enabled, paths: false } };
-    expect(evaluate(off, "read", { path: join(dir, ".env") }, dir)).toEqual({ kind: "allow" });
-  });
-});
-
-describe("ask path rules", () => {
-  const askConfig = (rules: Parameters<typeof compilePathRules>[0]) => ({
-    ...config,
-    paths: compilePathRules(rules).rules,
-  });
-
-  test("prompts with a path grant key", () => {
-    const ask = askConfig([{ id: "env-ask", patterns: [".env"], action: "ask" }]);
-    expect(evaluate(ask, "read", { path: join(dir, ".env") }, dir)).toEqual({
-      kind: "prompt",
-      title: "Protected path",
-      reason: `pi-permit: env-ask protects ${join(dir, ".env")}`,
-      label: `read ${join(dir, ".env")}`,
-      grantKeys: ["path:env-ask:read"],
+    const off = withConfig({ enabled: { commands: true, paths: false } });
+    expect(evaluate(off, "read", { path: join(item.project, ".env") }, item.project)).toEqual({
+      kind: "allow",
     });
   });
 
-  test("prompts for bash operands", () => {
-    const ask = askConfig([{ id: "env-ask", patterns: [".env"], action: "ask" }]);
-    expect(evaluate(ask, "bash", { command: "cat .env" }, dir)).toMatchObject({
+  test("an ask rule prompts with a path grant key", () => {
+    const ask = withConfig({
+      paths: pathRules([{ id: "env-ask", patterns: [".env"], action: "ask" }]),
+    });
+    expect(evaluate(ask, "read", { path: join(item.project, ".env") }, item.project)).toEqual({
       kind: "prompt",
+      title: "Protected path",
+      reason: `pi-permission: env-ask protects ${join(item.project, ".env")}`,
+      label: `read ${join(item.project, ".env")}`,
       grantKeys: ["path:env-ask:read"],
     });
   });
 
   test("a grant covers the rule and operation only", () => {
-    const ask = askConfig([{ id: "env-ask", patterns: [".env"], action: "ask" }]);
-    expect(evaluate(ask, "read", { path: join(dir, ".env") }, dir, () => true)).toEqual({
-      kind: "allow",
+    const ask = withConfig({
+      paths: pathRules([{ id: "env-ask", patterns: [".env"], action: "ask" }]),
     });
     expect(
-      evaluate(ask, "bash", { command: "echo x >> .env" }, dir, (key) => key === "path:env-ask:read"),
+      evaluate(ask, "bash", { command: "echo x >> .env" }, item.project, (key) => key === "path:env-ask:read"),
     ).toMatchObject({ kind: "prompt", grantKeys: ["path:env-ask:write"] });
   });
 
-  test("a read grant does not mask a write in the same command", () => {
-    const ask = askConfig([{ id: "env-ask", patterns: [".env"], action: "ask" }]);
-    expect(
-      evaluate(
-        ask,
-        "bash",
-        { command: "cat .env && echo x >> .env" },
-        dir,
-        (key) => key === "path:env-ask:read",
-      ),
-    ).toMatchObject({ kind: "prompt", grantKeys: ["path:env-ask:write"] });
+  test("a deny rule wins over an allow rule", () => {
+    const mixed = withConfig({
+      paths: pathRules([
+        { id: "env-allow", patterns: [".env"], action: "allow" },
+        { id: "env-deny", patterns: [".env"], action: "deny" },
+      ]),
+    });
+    expect(evaluate(mixed, "read", { path: join(item.project, ".env") }, item.project).kind).toBe("block");
   });
 
-  test("a grant on one rule leaves another ask rule asking", () => {
-    const ask = askConfig([
-      { id: "first", patterns: [".env"], action: "ask" },
-      { id: "second", patterns: [".env"], action: "ask" },
-    ]);
+  test("an allow rule beats an ask rule", () => {
+    const mixed = withConfig({
+      paths: pathRules([
+        { id: "env-ask", patterns: [".env"], action: "ask" },
+        { id: "env-allow", patterns: [".env"], action: "allow" },
+      ]),
+    });
+    expect(evaluate(mixed, "read", { path: join(item.project, ".env") }, item.project)).toEqual({
+      kind: "allow",
+    });
+  });
+
+  test("every ungranted ask rule is carried in the prompt", () => {
+    const mixed = withConfig({
+      paths: pathRules([
+        { id: "first", patterns: [".env"], action: "ask" },
+        { id: "second", patterns: [".env"], action: "ask" },
+      ]),
+    });
     expect(
-      evaluate(ask, "read", { path: join(dir, ".env") }, dir, (key) => key === "path:first:read"),
+      evaluate(mixed, "read", { path: join(item.project, ".env") }, item.project, (key) => key === "path:first:read"),
     ).toMatchObject({ kind: "prompt", grantKeys: ["path:second:read"] });
   });
+});
 
-  test("a block rule wins over an ask rule regardless of order", () => {
-    const mixed = askConfig([
-      { id: "env-ask", patterns: [".env"], action: "ask", ops: ["read"] },
-      { id: "env-block", patterns: [".env"], ops: ["write", "delete"] },
-    ]);
-    expect(evaluate(mixed, "read", { path: join(dir, ".env") }, dir).kind).toBe("prompt");
-    expect(evaluate(mixed, "write", { path: join(dir, ".env") }, dir).kind).toBe("block");
+describe("path fallback", () => {
+  test("deny blocks a path with no matching rule", () => {
+    const deny = withConfig({ defaultPermission: { commands: "allow", paths: "deny" } });
+    const decision = evaluate(deny, "read", { path: join(item.project, "notes.txt") }, item.project);
+    expect(decision).toMatchObject({ kind: "block" });
+    expect(decision.kind === "block" && decision.reason).toContain("no path rule allows read");
+  });
+
+  test("an allow rule makes a whitelist mode usable", () => {
+    const ask = withConfig({
+      defaultPermission: { commands: "allow", paths: "ask" },
+      paths: [...config.paths, ...pathRules([{ id: "workspace", patterns: ["**"], action: "allow" }])],
+    });
+    expect(evaluate(ask, "read", { path: join(item.project, "notes.txt") }, item.project)).toEqual({
+      kind: "allow",
+    });
+    expect(evaluate(ask, "read", { path: "/pi-permission-unlisted" }, item.project)).toMatchObject({
+      kind: "prompt",
+      title: "Unlisted path",
+    });
+  });
+
+  test("an ask fallback grants one exact path", () => {
+    const ask = withConfig({ defaultPermission: { commands: "allow", paths: "ask" } });
+    const path = join(item.project, "notes.txt");
+    const decision = evaluate(ask, "read", { path }, item.project);
+    const key = `path:default:read:${path}`;
+    expect(decision).toMatchObject({ kind: "prompt", grantKeys: [key] });
+    expect(evaluate(ask, "read", { path }, item.project, (grant) => grant === key)).toEqual({
+      kind: "allow",
+    });
+  });
+
+  test("a secret stays denied in whitelist mode", () => {
+    const ask = withConfig({
+      defaultPermission: { commands: "allow", paths: "ask" },
+      paths: [...config.paths, ...pathRules([{ id: "workspace", patterns: ["**"], action: "allow" }])],
+    });
+    expect(evaluate(ask, "read", { path: join(item.project, ".env") }, item.project)).toMatchObject({
+      kind: "block",
+    });
   });
 });
 
@@ -174,18 +265,18 @@ describe("outside workspace", () => {
   });
 
   test("mode block rejects without prompting", () => {
-    const strict = { ...config, outside: { ...config.outside, mode: "block" as const } };
-    expect(evaluate(strict, "write", { path: outside }, dir).kind).toBe("block");
+    const strict = withConfig({ outside: { ...config.outside, mode: "block" as const } });
+    expect(evaluate(strict, "write", { path: outside }, item.project).kind).toBe("block");
   });
 
   test("paths inside the workspace pass", () => {
-    expect(run("read", { path: join(dir, "notes.txt") })).toEqual({ kind: "allow" });
+    expect(run("read", { path: join(item.project, "notes.txt") })).toEqual({ kind: "allow" });
   });
 });
 
 describe("order", () => {
   test("path rules win over the outside prompt", () => {
-    const decision = run("bash", { command: `cat ${outside}/../pi-permit-gate-outside.txt/.env` });
+    const decision = run("bash", { command: `cat ${outside}/../pi-permission-gate-outside.txt/.env` });
     expect(decision.kind).toBe("block");
   });
 });

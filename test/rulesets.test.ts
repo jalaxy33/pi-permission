@@ -1,252 +1,340 @@
-import { describe, expect, test } from "bun:test";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { defaultConfigPath, collectContributions, readJson, resolveContributions, resolvePathContributions, resolveRulePath } from "../src/rulesets";
-import type { CollectedRules } from "../src/rulesets";
-import type { PathRule, Rule, RuleFile, Section } from "../src/types";
+import { afterAll, describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { defaultConfigPath, readJson } from "../src/rulesets";
+import { cleanup, workspace } from "./support";
 
 const builtinPath = defaultConfigPath();
 const builtin = readJson(builtinPath, [])!;
-const rulesDir = dirname(builtinPath);
-const fixtureDir = fileURLToPath(new URL("./fixtures/", import.meta.url));
+const created: Array<ReturnType<typeof workspace>> = [];
 
-function resolve(entries: string[], manifest: RuleFile = builtin, manifestPath = builtinPath) {
-  const warnings: string[] = [];
-  const collected: CollectedRules = { commands: [], paths: [] };
-  collectContributions(collected, entries, manifest, manifestPath, warnings);
-  const resolved = resolveContributions(collected.commands);
-  const paths = resolvePathContributions(collected.paths);
-  return {
-    ...resolved.rules,
-    pathIds: paths.rules.map((rule) => rule.id),
-    ids: {
-      deny: resolved.rules.deny.map((rule) => rule.id),
-      ask: resolved.rules.ask.map((rule) => rule.id),
-      allow: resolved.rules.allow.map((rule) => rule.id),
-    },
-    sources: [...new Set([...resolved.sources, ...paths.sources])],
-    warnings: [...warnings, ...resolved.warnings],
-  };
+afterAll(() => {
+  for (const item of created) cleanup(item);
+});
+
+function project() {
+  const item = workspace("pi-permission-rules-");
+  created.push(item);
+  return item;
 }
 
-describe("builtin manifest", () => {
-  test("lists the default sets in order", () => {
-    expect(builtin.defaultRules).toEqual(["deny", "basic", "strict"]);
-    expect(Object.keys(builtin.sets ?? {})).toEqual(["deny", "basic", "strict"]);
-  });
+const ids = (rules: Array<{ id: string }>) => rules.map((rule) => rule.id);
 
-  test("set entries point at sibling rule files", () => {
-    const rules = resolve(["deny", "basic", "strict"]);
-    expect(rules.warnings).toEqual([]);
-    expect(rules.sources).toEqual([
-      join(rulesDir, "deny.json"),
-      join(rulesDir, "basic.json"),
-      join(rulesDir, "strict.json"),
+describe("shipped index", () => {
+  test("defines the four levels and the nine rulesets", () => {
+    expect(Object.keys(builtin.presets ?? {})).toEqual(["minimal", "standard", "cautious", "paranoid"]);
+    expect(Object.values(builtin.presets ?? {}).map((preset) => preset.level)).toEqual([1, 2, 3, 4]);
+    expect(Object.keys(builtin.rulesets ?? {})).toEqual([
+      "irreversible",
+      "secrets",
+      "privilege",
+      "bulk-delete",
+      "git-local",
+      "git-remote",
+      "publish",
+      "database",
+      "infra",
     ]);
+    expect(builtin.preset).toBe("standard");
   });
 
-  test("defaults cover deny, ask and allow", () => {
-    const rules = resolve(builtin.defaultRules ?? []);
-    expect(rules.ids.deny).toEqual(["git-history", "git-reflog", "git-gc-prune"]);
-    expect(rules.ids.ask).toContain("rm-recursive");
-    expect(rules.ids.ask).toContain("git-push");
-    expect(rules.ids.allow).toEqual(["git-push-lease"]);
-  });
-});
-
-describe("set resolution", () => {
-  test("basic alone has no git workflow prompts", () => {
-    const rules = resolve(["basic"]);
-    expect(rules.ids.ask).toContain("rm-recursive");
-    expect(rules.ids.ask).not.toContain("git-push");
+  test("each level is a superset of the one below it", () => {
+    const presets = builtin.presets ?? {};
+    const members = (name: string) => new Set(presets[name]!.include);
+    const levels = ["minimal", "standard", "cautious", "paranoid"];
+    for (let index = 1; index < levels.length; index += 1) {
+      const lower = members(levels[index - 1]!);
+      const higher = members(levels[index]!);
+      for (const member of lower) expect([levels[index], higher.has(member)]).toEqual([levels[index], true]);
+    }
   });
 
-  test("deny floor is its own set", () => {
-    const rules = resolve(["deny"]);
-    expect(rules.ids.deny).toEqual(["git-history", "git-reflog", "git-gc-prune"]);
-    expect(rules.ids.ask).toEqual([]);
+  test("presets reference rulesets, never presets", () => {
+    const rulesets = new Set(Object.keys(builtin.rulesets ?? {}));
+    for (const preset of Object.values(builtin.presets ?? {})) {
+      for (const member of preset.include) expect([member, rulesets.has(member)]).toEqual([member, true]);
+    }
   });
 
-  test("removing a set removes only its rules", () => {
-    const rules = resolve(["deny", "basic", "strict", "-basic"]);
-    expect(rules.ids.ask).not.toContain("rm-recursive");
-    expect(rules.ids.ask).toContain("git-push");
-    expect(rules.ids.deny).toEqual(["git-history", "git-reflog", "git-gc-prune"]);
-  });
-
-  test("removing the floor leaves no deny rules", () => {
-    const rules = resolve(["deny", "-deny", "basic"]);
-    expect(rules.ids.deny).toEqual([]);
-  });
-
-  test("plus prefix is the same as a plain name", () => {
-    expect(resolve(["+basic"]).ids.ask).toEqual(resolve(["basic"]).ids.ask);
-  });
-
-  test("unknown set warns instead of failing", () => {
-    const rules = resolve(["basic", "nope"]);
-    expect(rules.warnings).toContain("unknown rule set: nope");
-    expect(rules.ids.ask).toContain("rm-recursive");
+  test("the default preset is quiet during normal work", () => {
+    const item = project();
+    const config = item.load();
+    expect(config.fatal).toBeUndefined();
+    expect(config.warnings).toEqual([]);
+    expect(config.preset).toEqual({ name: "standard", level: 2 });
+    expect(ids(config.commands.deny)).toEqual([
+      "git-history",
+      "git-update-ref",
+      "git-reflog",
+      "git-gc-prune",
+    ]);
+    expect(ids(config.commands.ask)).toContain("sudo");
+    expect(ids(config.commands.ask)).not.toContain("rm-recursive");
+    expect(ids(config.commands.ask)).not.toContain("git-push");
+    expect(ids(config.commands.ask)).not.toContain("git-add");
+    expect(ids(config.paths)).toEqual(["secrets-env", "private-keys"]);
+    expect(config.rulesets.map((entry) => entry.id)).toEqual(["irreversible", "secrets", "privilege"]);
   });
 });
 
-describe("rule files", () => {
-  test("loads a file referenced by path relative to the manifest", () => {
-    const rules = resolve(["basic", "./extra-rules.json"], { sets: {} }, join(fixtureDir, "manifest.json"));
-    expect(rules.ids.deny).toContain("my-wipe");
-    expect(rules.ids.ask).toContain("git-status");
+describe("composition", () => {
+  test("a higher preset adds rulesets without repeating rules", () => {
+    const item = project();
+    item.config({ preset: "cautious" });
+    const config = item.load();
+    expect(config.warnings).toEqual([]);
+    expect(ids(config.commands.ask)).toContain("git-push");
+    expect(ids(config.commands.ask)).toContain("rm-recursive");
+    expect(ids(config.commands.ask)).not.toContain("git-add");
+    expect(ids(config.commands.allow)).toEqual(["git-push-lease"]);
   });
 
-  test("loads a set that points at a file", () => {
-    const manifest: RuleFile = { sets: { extra: "./extra-rules.json" } };
-    const rules = resolve(["extra"], manifest, join(fixtureDir, "manifest.json"));
-    expect(rules.ids.deny).toContain("my-wipe");
-    expect(rules.sources).toEqual([join(fixtureDir, "extra-rules.json")]);
+  test("paranoid adds local git state changes", () => {
+    const item = project();
+    item.config({ preset: "paranoid" });
+    const config = item.load();
+    expect(ids(config.commands.ask)).toContain("git-add");
+    expect(ids(config.commands.ask)).toContain("git-commit");
   });
 
-  test("missing file warns and keeps the rest", () => {
-    const rules = resolve(["basic", join(fixtureDir, "missing.json")]);
-    expect(rules.warnings.some((warning) => warning.includes("not found"))).toBe(true);
-    expect(rules.ids.ask).toContain("rm-recursive");
+  test("a preset entry can drop a ruleset", () => {
+    const item = project();
+    item.config({ preset: { id: "cautious", remove: ["bulk-delete"] } });
+    const config = item.load();
+    expect(config.warnings).toEqual([]);
+    expect(ids(config.commands.ask)).not.toContain("rm-recursive");
+    expect(ids(config.commands.ask)).toContain("git-push");
+    expect(config.rulesets.map((entry) => entry.id)).not.toContain("bulk-delete");
   });
 
-  test("later entries win by rule id and warn on deny downgrade", () => {
-    const rules = resolve(["deny", "basic", join(fixtureDir, "downgrade.json")]);
-    expect(rules.ids.ask).toContain("git-history");
-    expect(rules.ids.deny).not.toContain("git-history");
-    expect(rules.warnings.some((warning) => warning.includes("dropped from deny"))).toBe(true);
+  test("dropping a ruleset that is not in the preset warns", () => {
+    const item = project();
+    item.config({ preset: { id: "standard", remove: ["git-local"] } });
+    const config = item.load();
+    expect(config.warnings.some((warning) => warning.includes('remove "git-local" matches no ruleset'))).toBe(true);
   });
 
-  test("resolves absolute and home paths", () => {
-    expect(resolveRulePath("/tmp/x.json", rulesDir)).toBe("/tmp/x.json");
-    expect(resolveRulePath("~/x.json", rulesDir).startsWith("/")).toBe(true);
+  test("an include entry adds a ruleset and removes rules from it", () => {
+    const item = project();
+    item.config({ include: [{ id: "git-local", remove: ["git-add", "git-commit"] }] });
+    const config = item.load();
+    expect(config.warnings).toEqual([]);
+    expect(ids(config.commands.ask)).not.toContain("git-add");
+    expect(ids(config.commands.ask)).not.toContain("git-commit");
+    expect(ids(config.commands.ask)).toContain("git-merge");
+    expect(config.rulesets.find((entry) => entry.id === "git-local")?.removed).toEqual(["git-add", "git-commit"]);
+  });
+
+  test("removing a rule that is not in the ruleset warns", () => {
+    const item = project();
+    item.config({ include: [{ id: "git-local", remove: ["git-add", "nope"] }] });
+    const config = item.load();
+    expect(config.warnings).toEqual(['ruleset "git-local": remove "nope" matches no rule']);
+  });
+
+  test("include replaces the list from a lower scope", () => {
+    const item = project();
+    item.global({ include: ["git-local"] });
+    item.config({ include: ["secrets"] });
+    const config = item.load();
+    expect(config.rulesets.map((entry) => entry.id)).not.toContain("git-local");
+    expect(config.rulesets.map((entry) => entry.id)).toContain("secrets");
+    expect(ids(config.commands.ask)).not.toContain("git-add");
+  });
+
+  test("preset replaces the value from a lower scope", () => {
+    const item = project();
+    item.global({ preset: "cautious" });
+    item.config({ preset: "minimal" });
+    const config = item.load();
+    expect(config.preset).toEqual({ name: "minimal", level: 1 });
+    expect(ids(config.commands.ask)).not.toContain("sudo");
+  });
+
+  test("an include list adds to the active preset", () => {
+    const item = project();
+    item.config({ include: ["git-remote"] });
+    const config = item.load();
+    expect(config.rulesets.map((entry) => entry.id)).toEqual([
+      "irreversible",
+      "secrets",
+      "privilege",
+      "git-remote",
+    ]);
+    expect(ids(config.commands.ask)).toContain("git-push");
+    expect(ids(config.commands.ask)).toContain("sudo");
   });
 });
 
-describe("path rules in sets", () => {
-  test("shipped sets carry path rules", () => {
-    const rules = resolve(["deny", "basic", "strict"]);
-    expect(rules.pathIds).toEqual(["secrets-env", "private-keys"]);
-  });
-
-  test("removing the set removes its path rules", () => {
-    const rules = resolve(["deny", "basic", "strict", "-basic"]);
-    expect(rules.pathIds).toEqual([]);
-  });
-
-  test("a later rule file overrides a shipped path rule by id", () => {
-    const manifest: RuleFile = { paths: [{ id: "secrets-env", patterns: [".env"], protection: "read-only" }] };
-    const rules = resolve(["./.extra-paths.json"], manifest, join(fixtureDir, "manifest.json"));
-    expect(rules.pathIds).toEqual(["secrets-env"]);
-  });
-
-  test("a later entry drops a set collected earlier", () => {
-    const collected: CollectedRules = { commands: [], paths: [] };
-    collectContributions(collected, ["deny", "basic"], builtin, builtinPath, []);
-    expect(resolveContributions(collected.commands).rules.ask.length).toBeGreaterThan(0);
-    expect(resolvePathContributions(collected.paths).rules.length).toBeGreaterThan(0);
-
-    collectContributions(collected, ["-basic"], {} as RuleFile, builtinPath, []);
-    expect(resolveContributions(collected.commands).rules.ask).toEqual([]);
-    expect(resolveContributions(collected.commands).rules.deny.length).toBe(3);
-    expect(resolvePathContributions(collected.paths).rules).toEqual([]);
-  });
-
-  test("inline sets contribute commands and paths", () => {
-    const manifest: RuleFile = {
-      sets: {
+describe("ruleset files and definitions", () => {
+  test("an inline ruleset contributes commands and paths", () => {
+    const item = project();
+    item.config({
+      preset: { id: "minimal", remove: ["irreversible", "secrets"] },
+      rulesets: {
         mine: {
           description: "x",
-          ask: [{ id: "mine-ask", program: "x" }],
+          commands: { ask: [{ id: "mine-ask", program: "x" }] },
           paths: [{ id: "mine-path", patterns: [".env"] }],
         },
       },
-    };
-    const collected: CollectedRules = { commands: [], paths: [] };
-    collectContributions(collected, ["mine"], manifest, join(fixtureDir, "permit.json"), []);
-    expect(resolveContributions(collected.commands).rules.ask.map((rule) => rule.id)).toEqual(["mine-ask"]);
-    expect(resolvePathContributions(collected.paths).rules.map((rule) => rule.id)).toEqual(["mine-path"]);
+      include: ["mine"],
+    });
+    const config = item.load();
+    expect(config.warnings).toEqual([]);
+    expect(ids(config.commands.ask)).toEqual(["mine-ask"]);
+    expect(ids(config.paths)).toEqual(["mine-path"]);
+  });
+
+  test("a ruleset file resolves from the file that names it", () => {
+    const item = project();
+    item.file(".pi/rules/mine.json", JSON.stringify({ commands: { ask: [{ id: "mine-ask", program: "x" }] } }));
+    item.config({
+      preset: { id: "minimal", remove: ["irreversible", "secrets"] },
+      rulesets: { mine: "./rules/mine.json" },
+      include: ["mine"],
+    });
+    const config = item.load();
+    expect(config.warnings).toEqual([]);
+    expect(ids(config.commands.ask)).toEqual(["mine-ask"]);
+    expect(config.rulesets[0]?.source).toBe(join(item.project, ".pi", "rules", "mine.json"));
+  });
+
+  test("a ruleset cannot include another ruleset", () => {
+    const item = project();
+    item.config({ rulesets: { mine: { include: ["secrets"] } }, include: ["mine"] });
+    const config = item.load();
+    expect(config.fatal).toContain("a ruleset must not contain");
+  });
+
+  test("a ruleset file cannot carry config fields", () => {
+    const item = project();
+    item.file(".pi/rules/mine.json", JSON.stringify({ include: ["secrets"] }));
+    item.config({
+      preset: { id: "minimal", remove: ["irreversible", "secrets"] },
+      rulesets: { mine: "./rules/mine.json" },
+      include: ["mine"],
+    });
+    const config = item.load();
+    expect(config.fatal).toContain("a ruleset must not contain");
+  });
+
+  test("redefining a shipped ruleset warns and replaces it", () => {
+    const item = project();
+    item.config({
+      rulesets: { secrets: { paths: [{ id: "only-env", patterns: [".env"] }] } },
+      include: ["secrets"],
+    });
+    const config = item.load();
+    expect(config.warnings.some((warning) => warning.includes('ruleset "secrets" redefines'))).toBe(true);
+    expect(ids(config.paths)).toEqual(["only-env"]);
+  });
+
+  test("a ruleset file that is missing is fatal when selected", () => {
+    const item = project();
+    item.config({ rulesets: { mine: "./rules/missing.json" }, include: ["mine"] });
+    const config = item.load();
+    expect(config.fatal).toContain("rule file not found or invalid");
   });
 });
 
-describe("enabled: false", () => {
-  const pathEntry = (id: string, enabled: boolean | undefined, file: string) => ({
-    set: file,
-    source: file,
-    rule: (enabled === undefined ? { id, patterns: ["*.env"] } : { id, enabled }) as PathRule,
-  });
-  const commandEntry = (id: string, section: Section, enabled: boolean | undefined, file: string) => ({
-    set: file,
-    source: file,
-    section,
-    rule: (enabled === undefined ? { id, program: "x" } : { id, enabled }) as Rule,
+describe("errors", () => {
+  test("an unknown ruleset is fatal", () => {
+    const item = project();
+    item.config({ include: ["nope"] });
+    expect(item.load().fatal).toContain('unknown ruleset "nope"');
   });
 
-  test("drops a path rule and reports the file that did it", () => {
-    const result = resolvePathContributions([pathEntry("secrets-env", undefined, "/a.json"), pathEntry("secrets-env", false, "/b.json")]);
-    expect(result.rules).toEqual([]);
-    expect(result.disabled).toEqual([{ id: "secrets-env", source: "/b.json" }]);
-    expect(result.warnings).toEqual([]);
+  test("an unknown preset is fatal", () => {
+    const item = project();
+    item.config({ preset: "nope" });
+    expect(item.load().fatal).toContain('unknown preset "nope"');
   });
 
-  test("a later file turns the same rule back on", () => {
-    const result = resolvePathContributions([
-      pathEntry("secrets-env", undefined, "/a.json"),
-      pathEntry("secrets-env", false, "/b.json"),
-      pathEntry("secrets-env", true, "/c.json"),
-    ]);
-    expect(result.rules.map((rule) => rule.id)).toEqual(["secrets-env"]);
-    expect(result.disabled).toEqual([]);
+  test("a ruleset listed twice is fatal", () => {
+    const item = project();
+    item.config({ include: ["secrets", { id: "secrets", remove: ["secrets-env"] }] });
+    expect(item.load().fatal).toContain("listed twice");
   });
 
-  test("disabling a rule that does not exist warns", () => {
-    const result = resolvePathContributions([pathEntry("prod-cfg", false, "/b.json")]);
-    expect(result.disabled).toEqual([{ id: "prod-cfg", source: "/b.json" }]);
-    expect(result.warnings).toEqual(['/b.json: enabled:false rule "prod-cfg" matches no rule']);
+  test("one rule id in two selected rulesets is fatal", () => {
+    const item = project();
+    item.config({
+      rulesets: {
+        a: { commands: { ask: [{ id: "same", program: "a" }] } },
+        b: { commands: { ask: [{ id: "same", program: "b" }] } },
+      },
+      include: ["a", "b"],
+    });
+    expect(item.load().fatal).toContain('rule "same" is defined by both "a" and "b"');
   });
 
-  test("drops a command rule and keeps its neighbours", () => {
-    const result = resolveContributions([
-      commandEntry("git-push", "ask", undefined, "/a.json"),
-      commandEntry("rm-recursive", "ask", undefined, "/a.json"),
-      commandEntry("git-push", "ask", false, "/b.json"),
-    ]);
-    expect(result.rules.ask.map((rule) => rule.id)).toEqual(["rm-recursive"]);
-    expect(result.disabled).toEqual([{ id: "git-push", source: "/b.json" }]);
-    expect(result.warnings).toEqual([]);
+  test("one rule id twice in a ruleset is fatal", () => {
+    const item = project();
+    item.config({
+      rulesets: {
+        a: {
+          commands: {
+            ask: [{ id: "same", program: "a" }],
+            allow: [{ id: "same", program: "b" }],
+          },
+        },
+      },
+      include: ["a"],
+    });
+    expect(item.load().fatal).toContain('ruleset "a" defines rule "same" twice');
   });
 
-  test("turning a disabled deny rule back on clears the warning", () => {
-    const result = resolveContributions([
-      commandEntry("git-history", "deny", undefined, "/a.json"),
-      commandEntry("git-history", "deny", false, "/b.json"),
-      commandEntry("git-history", "deny", true, "/c.json"),
-    ]);
-    expect(result.rules.deny.map((rule) => rule.id)).toEqual(["git-history"]);
-    expect(result.warnings).toEqual([]);
+  test("one rule id twice in a config file is fatal", () => {
+    const item = project();
+    item.config({ commands: { ask: [{ id: "same", program: "a" }], allow: [{ id: "same", program: "b" }] } });
+    expect(item.load().fatal).toContain('defines rule "same" twice');
   });
 
-  test("a non-boolean enabled value warns and keeps the rule on", () => {
-    const paths = resolvePathContributions([
-      { set: "/a.json", source: "/a.json", rule: { id: "secrets-env", patterns: [".env"], enabled: "false" as unknown as boolean } },
-    ]);
-    expect(paths.rules.map((rule) => rule.id)).toEqual(["secrets-env"]);
-    expect(paths.disabled).toEqual([]);
-    expect(paths.warnings).toEqual(['/a.json: rule "secrets-env": enabled must be true or false, treating it as on']);
+  test("a fatal config still reports warnings", () => {
+    const item = project();
+    item.config({ include: ["nope"], paths: [{ id: "x", patterns: [".env"], protect: true }] });
+    const config = item.load();
+    expect(config.fatal).toBeDefined();
+    expect(config.warnings.some((warning) => warning.includes('unknown field "paths[0].protect"'))).toBe(true);
+  });
+});
 
-    const commands = resolveContributions([
-      { set: "/a.json", source: "/a.json", section: "ask", rule: { id: "git-push", program: "git", enabled: 0 as unknown as boolean } },
-    ]);
-    expect(commands.rules.ask.map((rule) => rule.id)).toEqual(["git-push"]);
-    expect(commands.warnings).toHaveLength(1);
+describe("config rules", () => {
+  test("a config rule overrides a bundled rule by id", () => {
+    const item = project();
+    item.config({
+      preset: "cautious",
+      commands: { allow: [{ id: "git-push", program: "git", args: ["push"] }] },
+    });
+    const config = item.load();
+    expect(ids(config.commands.ask)).not.toContain("git-push");
+    expect(ids(config.commands.allow)).toContain("git-push");
   });
 
-  test("disabling a deny rule reports the moved floor", () => {
-    const result = resolveContributions([
-      commandEntry("git-history", "deny", undefined, "/a.json"),
-      commandEntry("git-history", "deny", false, "/b.json"),
-    ]);
-    expect(result.rules.deny).toEqual([]);
-    expect(result.warnings).toEqual(["rule git-history disabled by /b.json"]);
+  test("dropping a bundled deny rule to ask warns", () => {
+    const item = project();
+    item.config({ commands: { ask: [{ id: "git-history", program: "git", args: ["filter-repo"] }] } });
+    const config = item.load();
+    expect(config.warnings).toContain(
+      `rule "git-history" dropped from deny by ${join(item.project, ".pi", "permission.json")}`,
+    );
+  });
+
+  test("a config path rule overrides a bundled one by id", () => {
+    const item = project();
+    item.config({ paths: [{ id: "secrets-env", patterns: [".env"], action: "ask" }] });
+    const config = item.load();
+    expect(config.paths.map((rule) => rule.id)).toEqual(["secrets-env", "private-keys"]);
+    expect(config.paths[0]?.action).toBe("ask");
+  });
+
+  test("a later config file wins by rule id", () => {
+    const item = project();
+    item.global({ commands: { allow: [{ id: "sudo", program: "sudo" }] } });
+    item.config({ commands: { ask: [{ id: "sudo", program: "sudo" }] } });
+    const config = item.load();
+    expect(ids(config.commands.ask)).toContain("sudo");
+    expect(ids(config.commands.allow)).not.toContain("sudo");
+    expect(config.warnings).toEqual([]);
   });
 });

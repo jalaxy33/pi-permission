@@ -5,14 +5,31 @@ import { SECTIONS } from "./types";
  * test/schema.test.ts compares both sides.
  */
 export const FIELDS = {
-  root: ["$schema", "description", "enabled", "defaultRules", "sets", "commands", "paths", "outsideCwd"],
+  config: [
+    "$schema",
+    "description",
+    "rulesets",
+    "presets",
+    "preset",
+    "include",
+    "defaultPermission",
+    "outsideCwd",
+    "enabled",
+    "commands",
+    "paths",
+  ],
+  ruleset: ["$schema", "description", "commands", "paths"],
+  preset: ["description", "level", "include"],
+  includeEntry: ["id", "remove"],
+  defaults: ["commands", "paths"],
   enabled: ["commands", "paths"],
   outside: ["mode", "allowPaths"],
   commands: SECTIONS,
-  rule: ["id", "program", "args", "anyFlag", "allFlags", "unlessFlag", "argvRegex", "reason", "terminate", "enabled"],
-  pathRule: ["id", "patterns", "except", "protection", "action", "ops", "onlyIfExists", "message", "enabled"],
-  set: ["description", "deny", "ask", "allow", "paths"],
+  rule: ["id", "program", "args", "subcommand", "anyFlag", "allFlags", "unlessFlag", "argvRegex", "reason", "terminate"],
+  pathRule: ["id", "patterns", "except", "action", "ops", "onlyIfExists", "message"],
 } as const;
+
+export type ConfigKind = "config" | "ruleset";
 
 type Json = Record<string, unknown>;
 
@@ -45,31 +62,64 @@ function checkList(
   value.forEach((item, index) => reportUnknown(item, allowed, path, `${label}[${index}]`, warnings));
 }
 
+function checkCommands(value: unknown, path: string, label: string, warnings: string[]): void {
+  if (!isObject(value)) return;
+  reportUnknown(value, FIELDS.commands, path, label, warnings);
+  for (const section of SECTIONS) {
+    checkList(value[section], FIELDS.rule, path, `${label}.${section}`, warnings);
+  }
+}
+
+function checkRuleSet(value: unknown, path: string, label: string, warnings: string[]): void {
+  if (!isObject(value)) return;
+  reportUnknown(value, FIELDS.ruleset, path, label, warnings);
+  checkCommands(value.commands, path, `${label}.commands`, warnings);
+  checkList(value.paths, FIELDS.pathRule, path, `${label}.paths`, warnings);
+}
+
+function checkEntry(value: unknown, path: string, label: string, warnings: string[]): void {
+  if (typeof value === "string") return;
+  reportUnknown(value, FIELDS.includeEntry, path, label, warnings);
+}
+
 /** Warns once per field name the loader would silently drop. */
-export function checkFields(file: unknown, path: string, warnings: string[]): void {
+export function checkFields(
+  file: unknown,
+  path: string,
+  warnings: string[],
+  kind: ConfigKind = "config",
+): void {
   if (!isObject(file)) return;
 
-  reportUnknown(file, FIELDS.root, path, "", warnings);
+  reportUnknown(file, kind === "config" ? FIELDS.config : FIELDS.ruleset, path, "", warnings);
+  if (kind === "ruleset") {
+    checkCommands(file.commands, path, "commands", warnings);
+    checkList(file.paths, FIELDS.pathRule, path, "paths", warnings);
+    return;
+  }
+
   reportUnknown(file.enabled, FIELDS.enabled, path, "enabled", warnings);
   reportUnknown(file.outsideCwd, FIELDS.outside, path, "outsideCwd", warnings);
+  reportUnknown(file.defaultPermission, FIELDS.defaults, path, "defaultPermission", warnings);
 
-  if (isObject(file.commands)) {
-    reportUnknown(file.commands, FIELDS.commands, path, "commands", warnings);
-    for (const section of SECTIONS) {
-      checkList(file.commands[section], FIELDS.rule, path, `commands.${section}`, warnings);
+  checkCommands(file.commands, path, "commands", warnings);
+  checkList(file.paths, FIELDS.pathRule, path, "paths", warnings);
+
+  if (isObject(file.rulesets)) {
+    for (const [name, value] of Object.entries(file.rulesets)) {
+      if (typeof value === "string") continue;
+      checkRuleSet(value, path, `rulesets.${name}`, warnings);
     }
   }
 
-  checkList(file.paths, FIELDS.pathRule, path, "paths", warnings);
-
-  if (!isObject(file.sets)) return;
-  for (const [name, set] of Object.entries(file.sets)) {
-    if (typeof set === "string") continue;
-    reportUnknown(set, FIELDS.set, path, `sets.${name}`, warnings);
-    if (!isObject(set)) continue;
-    for (const section of SECTIONS) {
-      checkList(set[section], FIELDS.rule, path, `sets.${name}.${section}`, warnings);
+  if (isObject(file.presets)) {
+    for (const [name, value] of Object.entries(file.presets)) {
+      reportUnknown(value, FIELDS.preset, path, `presets.${name}`, warnings);
     }
-    checkList(set.paths, FIELDS.pathRule, path, `sets.${name}.paths`, warnings);
+  }
+
+  checkEntry(file.preset, path, "preset", warnings);
+  if (Array.isArray(file.include)) {
+    file.include.forEach((entry, index) => checkEntry(entry, path, `include[${index}]`, warnings));
   }
 }

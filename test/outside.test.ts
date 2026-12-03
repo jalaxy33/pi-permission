@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkOutside, compileOutside } from "../src/outside";
 
-const root = mkdtempSync(join(tmpdir(), "pi-permit-outside-"));
+const root = mkdtempSync(join(tmpdir(), "pi-permission-outside-"));
 const inside = join(root, "project");
 // Outside the workspace, the home directory and the default allow list.
-const other = "/pi-permit-not-allowed";
+const other = "/pi-permission-not-allowed";
 writeFileSync(join(root, "outside.txt"), "x");
 mkdirSync(inside, { recursive: true });
 symlinkSync(join(other, "outside.txt"), join(inside, "escape-link"));
@@ -42,7 +42,7 @@ describe("checkOutside", () => {
 
   test("default allow list covers tmp and agent dirs", () => {
     expect(checkOutside(ask, "/tmp/anything/x", inside, "write")).toBeUndefined();
-    expect(checkOutside(ask, "~/.pi/agent/permit.json", inside, "write")).toBeUndefined();
+    expect(checkOutside(ask, "~/.pi/agent/permission.json", inside, "write")).toBeUndefined();
     expect(checkOutside(ask, "~/.cache/x", inside, "write")).toBeUndefined();
   });
 
@@ -58,8 +58,8 @@ describe("checkOutside", () => {
   });
 
   test("user allowPaths extend the list", () => {
-    const custom = compileOutside({ mode: "ask", allowPaths: ["/pi-permit-vendor/**"] });
-    expect(checkOutside(custom, "/pi-permit-vendor/lib.js", inside, "write")).toBeUndefined();
+    const custom = compileOutside({ mode: "ask", allowPaths: ["/pi-permission-vendor/**"] });
+    expect(checkOutside(custom, "/pi-permission-vendor/lib.js", inside, "write")).toBeUndefined();
     expect(checkOutside(custom, other, inside, "write")?.mode).toBe("ask");
   });
 });

@@ -1,0 +1,30 @@
+{
+  "$schema": "../../schema.json",
+  "description": "Database drops and flushes.",
+  "commands": {
+    "ask": [
+      {
+        "id": "dropdb",
+        "program": "dropdb",
+        "reason": "drops a database"
+      },
+      {
+        "id": "sql-drop",
+        "program": [
+          "psql",
+          "mysql",
+          "mariadb",
+          "sqlite3"
+        ],
+        "argvRegex": "([Dd][Rr][Oo][Pp]|[Tt][Rr][Uu][Nn][Cc][Aa][Tt][Ee])\\s+([Dd][Aa][Tt][Aa][Bb][Aa][Ss][Ee]|[Tt][Aa][Bb][Ll][Ee]|[Ss][Cc][Hh][Ee][Mm][Aa]|[Ii][Nn][Dd][Ee][Xx]|[Kk][Ee][Yy][Ss][Pp][Aa][Cc][Ee])",
+        "reason": "drops or truncates database objects"
+      },
+      {
+        "id": "redis-flush",
+        "program": "redis-cli",
+        "argvRegex": "[Ff][Ll][Uu][Ss][Hh]([Aa][Ll][Ll]|[Dd][Bb])",
+        "reason": "flushes the database"
+      }
+    ]
+  }
+}

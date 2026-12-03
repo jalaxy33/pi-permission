@@ -1,11 +1,24 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import permit from "../index";
 
-function setup(options: { hasUI: boolean; keys?: string[]; mode?: string }) {
-  const handlers: Function[] = [];
+const root = mkdtempSync(join(tmpdir(), "pi-permission-ext-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+let counter = 0;
+
+async function setup(options: { hasUI: boolean; keys?: string[]; mode?: string }) {
+  counter += 1;
+  const project = join(root, `project-${counter}`);
+  const home = join(root, `home-${counter}`);
+  mkdirSync(join(project, ".pi"), { recursive: true });
+  mkdirSync(join(home, ".pi", "agent"), { recursive: true });
+  writeFileSync(join(project, ".pi", "permission.json"), JSON.stringify({ preset: "cautious" }));
+  process.env.PI_PERMISSION_HOME = home;
+
+  const handlers: Record<string, Function> = {};
   const commands: string[] = [];
   const asked: string[] = [];
   let aborted = 0;
@@ -13,7 +26,7 @@ function setup(options: { hasUI: boolean; keys?: string[]; mode?: string }) {
   const stub: any = new Proxy(
     {
       on(event: string, fn: Function) {
-        if (event === "tool_call") handlers.push(fn);
+        handlers[event] = fn;
       },
       registerCommand(name: string) {
         commands.push(name);
@@ -24,10 +37,10 @@ function setup(options: { hasUI: boolean; keys?: string[]; mode?: string }) {
   );
 
   const ctx: any = {
-    cwd: "/tmp",
+    cwd: project,
     mode: options.mode ?? "tui",
     hasUI: options.hasUI,
-    isProjectTrusted: () => false,
+    isProjectTrusted: () => true,
     abort: () => {
       aborted += 1;
     },
@@ -49,45 +62,41 @@ function setup(options: { hasUI: boolean; keys?: string[]; mode?: string }) {
     },
   };
 
+  await permit(stub);
+  await handlers.session_start!({}, ctx);
+
   const callTool = async (toolName: string, input: Record<string, unknown>) => {
-    for (const handler of handlers) {
-      const result: any = await handler({ type: "tool_call", toolName, input }, ctx);
-      if (result?.block) return result;
-    }
-    return undefined;
+    const result: any = await handlers.tool_call!({ type: "tool_call", toolName, input }, ctx);
+    return result ?? undefined;
   };
 
   const call = (command: string) => callTool("bash", { command });
 
-  return { stub, call, callTool, commands, asked, aborted: () => aborted };
+  return { project, call, callTool, commands, asked, aborted: () => aborted };
 }
 
 describe("extension", () => {
   test("registers commands", async () => {
-    const env = setup({ hasUI: false });
-    await permit(env.stub);
-    expect(env.commands).toEqual(["permit", "permit:reload"]);
+    const env = await setup({ hasUI: false });
+    expect(env.commands).toEqual(["permission", "permission:reload"]);
   });
 
   test("lets safe commands through without prompting", async () => {
-    const env = setup({ hasUI: false });
-    await permit(env.stub);
+    const env = await setup({ hasUI: false });
     expect(await env.call("git status")).toBeUndefined();
     expect(env.asked).toEqual([]);
   });
 
   test("blocks ask-tier commands when there is no UI", async () => {
-    const env = setup({ hasUI: false });
-    await permit(env.stub);
-    const result = await env.call("git reset --hard");
+    const env = await setup({ hasUI: false });
+    const result = await env.call("npm publish");
     expect(result?.block).toBe(true);
     expect(result?.reason).toContain("no UI");
     expect(result?.terminate).toBeUndefined();
   });
 
   test("allow once executes without keeping a grant", async () => {
-    const env = setup({ hasUI: true, keys: ["y", "n"] });
-    await permit(env.stub);
+    const env = await setup({ hasUI: true, keys: ["y", "n"] });
     expect(await env.call("rm -r build")).toBeUndefined();
     const second = await env.call("rm -r build");
     expect(second?.block).toBe(true);
@@ -95,16 +104,14 @@ describe("extension", () => {
   });
 
   test("session grant skips later prompts for the same rule and flags", async () => {
-    const env = setup({ hasUI: true, keys: ["a"] });
-    await permit(env.stub);
+    const env = await setup({ hasUI: true, keys: ["a"] });
     expect(await env.call("rm -r build")).toBeUndefined();
     expect(await env.call("rm -r dist")).toBeUndefined();
     expect(env.asked.length).toBe(1);
   });
 
   test("deny blocks without terminating", async () => {
-    const env = setup({ hasUI: true, keys: ["n"] });
-    await permit(env.stub);
+    const env = await setup({ hasUI: true, keys: ["n"] });
     const result = await env.call("npm publish");
     expect(result?.block).toBe(true);
     expect(result?.terminate).toBeUndefined();
@@ -113,24 +120,21 @@ describe("extension", () => {
   });
 
   test("deny and stop aborts the turn", async () => {
-    const env = setup({ hasUI: true, keys: ["s"] });
-    await permit(env.stub);
+    const env = await setup({ hasUI: true, keys: ["s"] });
     const result = await env.call("npm publish");
     expect(result?.block).toBe(true);
     expect(env.aborted()).toBe(1);
   });
 
   test("asks through a dialog in RPC mode", async () => {
-    const env = setup({ hasUI: true, mode: "rpc" });
-    await permit(env.stub);
+    const env = await setup({ hasUI: true, mode: "rpc" });
     const result = await env.call("npm publish");
     expect(result?.block).toBe(true);
     expect(env.asked.join("\n")).toContain("npm publish");
   });
 
   test("deny rules block with terminate and without a prompt", async () => {
-    const env = setup({ hasUI: true, keys: [] });
-    await permit(env.stub);
+    const env = await setup({ hasUI: true, keys: [] });
     const result: any = await env.call("git filter-repo --path x");
     expect(result?.block).toBe(true);
     expect(result?.terminate).toBe(true);
@@ -139,71 +143,59 @@ describe("extension", () => {
 });
 
 describe("path rules", () => {
-  const dir = mkdtempSync(join(tmpdir(), "pi-permit-ext-"));
-  writeFileSync(join(dir, ".env"), "SECRET=1\n");
-  writeFileSync(join(dir, ".env.example"), "SECRET=\n");
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
-
   test("blocks reading .env through the read tool", async () => {
-    const env = setup({ hasUI: true, keys: [] });
-    await permit(env.stub);
-    const result = await env.callTool("read", { path: join(dir, ".env") });
+    const env = await setup({ hasUI: true, keys: [] });
+    const result = await env.callTool("read", { path: join(env.project, ".env") });
     expect(result?.block).toBe(true);
     expect(result?.reason).toContain(".env");
   });
 
   test("blocks writing .env through the edit tool", async () => {
-    const env = setup({ hasUI: true, keys: [] });
-    await permit(env.stub);
-    const result = await env.callTool("edit", { path: join(dir, ".env"), edits: [] });
+    const env = await setup({ hasUI: true, keys: [] });
+    const result = await env.callTool("edit", { path: join(env.project, ".env"), edits: [] });
     expect(result?.block).toBe(true);
   });
 
   test("allows .env.example", async () => {
-    const env = setup({ hasUI: true, keys: [] });
-    await permit(env.stub);
-    expect(await env.callTool("read", { path: join(dir, ".env.example") })).toBeUndefined();
+    const env = await setup({ hasUI: true, keys: [] });
+    expect(await env.callTool("read", { path: join(env.project, ".env.example") })).toBeUndefined();
   });
 
   test("blocks bash redirection into .env", async () => {
-    const env = setup({ hasUI: true, keys: [] });
-    await permit(env.stub);
+    const env = await setup({ hasUI: true, keys: [] });
     const result = await env.call("echo x > .env");
     expect(result?.block).toBe(true);
     expect(result?.reason).toContain(".env");
   });
 
   test("blocks reading .env as a bash operand", async () => {
-    const env = setup({ hasUI: true, keys: [] });
-    await permit(env.stub);
-    expect((await env.call(`cat ${join(dir, ".env")}`))?.block).toBe(true);
+    const env = await setup({ hasUI: true, keys: [] });
+    expect((await env.call(`cat ${join(env.project, ".env")}`))?.block).toBe(true);
   });
 
   test("blocks deleting .env", async () => {
-    const env = setup({ hasUI: true, keys: [] });
-    await permit(env.stub);
-    expect((await env.call(`rm -f ${join(dir, ".env")}`))?.block).toBe(true);
+    const env = await setup({ hasUI: true, keys: [] });
+    expect((await env.call(`rm -f ${join(env.project, ".env")}`))?.block).toBe(true);
   });
 
   test("blocks a copy into .env", async () => {
-    const env = setup({ hasUI: true, keys: [] });
-    await permit(env.stub);
-    expect((await env.call(`cp ${join(dir, ".env.example")} ${join(dir, ".env")}`))?.block).toBe(true);
+    const env = await setup({ hasUI: true, keys: [] });
+    expect(
+      (await env.call(`cp ${join(env.project, ".env.example")} ${join(env.project, ".env")}`))?.block,
+    ).toBe(true);
   });
 
   test("leaves unrelated paths alone", async () => {
-    const env = setup({ hasUI: true, keys: [] });
-    await permit(env.stub);
-    expect(await env.callTool("read", { path: join(dir, "notes.txt") })).toBeUndefined();
+    const env = await setup({ hasUI: true, keys: [] });
+    expect(await env.callTool("read", { path: join(env.project, "notes.txt") })).toBeUndefined();
   });
 });
 
 describe("outside workspace gate", () => {
-  const outside = "/pi-permit-outside-file.txt";
+  const outside = "/pi-permission-outside-file.txt";
 
   test("asks before writing outside the workspace", async () => {
-    const env = setup({ hasUI: true, keys: ["n"] });
-    await permit(env.stub);
+    const env = await setup({ hasUI: true, keys: ["n"] });
     const result = await env.callTool("write", { path: outside });
     expect(result?.block).toBe(true);
     expect(result?.reason).toContain("outside workspace");
@@ -211,36 +203,31 @@ describe("outside workspace gate", () => {
   });
 
   test("allows the same write when the prompt is approved", async () => {
-    const env = setup({ hasUI: true, keys: ["y"] });
-    await permit(env.stub);
+    const env = await setup({ hasUI: true, keys: ["y"] });
     expect(await env.callTool("write", { path: outside })).toBeUndefined();
   });
 
   test("a session grant covers the directory", async () => {
-    const env = setup({ hasUI: true, keys: ["a"] });
-    await permit(env.stub);
+    const env = await setup({ hasUI: true, keys: ["a"] });
     expect(await env.callTool("write", { path: outside })).toBeUndefined();
-    expect(await env.callTool("write", { path: "/pi-permit-other.txt" })).toBeUndefined();
+    expect(await env.callTool("write", { path: "/pi-permission-other.txt" })).toBeUndefined();
     expect(env.asked.length).toBe(1);
   });
 
   test("reads outside the workspace do not prompt", async () => {
-    const env = setup({ hasUI: true, keys: [] });
-    await permit(env.stub);
+    const env = await setup({ hasUI: true, keys: [] });
     expect(await env.callTool("read", { path: outside })).toBeUndefined();
     expect(env.asked).toEqual([]);
   });
 
   test("does not prompt for paths inside the workspace", async () => {
-    const env = setup({ hasUI: true, keys: [] });
-    await permit(env.stub);
-    expect(await env.callTool("read", { path: "/tmp/pi-permit-inside.txt" })).toBeUndefined();
+    const env = await setup({ hasUI: true, keys: [] });
+    expect(await env.callTool("read", { path: join(env.project, "notes.txt") })).toBeUndefined();
     expect(env.asked).toEqual([]);
   });
 
   test("blocks without a UI", async () => {
-    const env = setup({ hasUI: false });
-    await permit(env.stub);
+    const env = await setup({ hasUI: false });
     expect((await env.callTool("write", { path: outside }))?.block).toBe(true);
   });
 });

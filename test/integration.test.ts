@@ -3,8 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// Bun reads os.homedir() once at startup, so the global config path can only be
-// steered from outside: the checks run in a child process with their own HOME.
+// The checks run in a child process so each one gets its own HOME and work root.
 // /var/tmp is outside the default outside allow list, unlike /tmp.
 const base = existsSync("/var/tmp") ? "/var/tmp" : tmpdir();
 const root = mkdtempSync(join(base, "permit-e2e-"));
@@ -15,7 +14,12 @@ function runFixture(fixture: string, work: string) {
   const script = new URL(`./fixtures/${fixture}`, import.meta.url).pathname;
   const result = Bun.spawnSync({
     cmd: [process.execPath, script],
-    env: { ...process.env, HOME: join(work, "home"), PERMIT_E2E_WORK: work },
+    env: {
+      ...process.env,
+      HOME: join(work, "home"),
+      PI_PERMISSION_HOME: join(work, "home"),
+      PERMIT_E2E_WORK: work,
+    },
     stdout: "pipe",
     stderr: "pipe",
   });

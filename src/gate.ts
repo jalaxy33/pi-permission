@@ -8,7 +8,7 @@ import { dirname } from "node:path";
 import { decide } from "./decide";
 import { collectTargets, type PathTarget } from "./ops";
 import { checkOutside } from "./outside";
-import { matchPath, type PathHit } from "./paths";
+import { matchPath, resolveCandidate, type PathHit } from "./paths";
 import type { PathOp, ResolvedConfig } from "./types";
 
 export const GATED_TOOLS = new Set(["bash", "powershell"]);
@@ -74,6 +74,83 @@ function pathGrantKey(hit: PathHit, op: PathOp): string {
   return `path:${hit.rule}:${op}`;
 }
 
+interface PathAsk {
+  op: PathOp;
+  path: string;
+  reason: string;
+  grantKey: string;
+  fromRule: boolean;
+}
+
+/** A deny rule wins over allow and ask; allow wins over ask; anything unmatched uses the default. */
+function decidePaths(
+  config: ResolvedConfig,
+  targets: PathTarget[],
+  cwd: string,
+  hasGrant: (key: string) => boolean,
+): GateDecision | undefined {
+  const denyReasons: string[] = [];
+  const asks: PathAsk[] = [];
+
+  for (const target of targets) {
+    const hits = matchPath(config.paths, target.path, cwd, target.op, {
+      basenameOnly: target.basenameOnly,
+    });
+
+    const denied = hits.find((hit) => hit.action === "deny");
+    if (denied) {
+      denyReasons.push(denied.reason);
+      continue;
+    }
+    if (hits.some((hit) => hit.action === "allow")) continue;
+
+    const ruleAsks = hits.filter((hit) => hit.action === "ask");
+    if (ruleAsks.length > 0) {
+      for (const hit of ruleAsks) {
+        asks.push({
+          op: target.op,
+          path: hit.path,
+          reason: hit.reason,
+          grantKey: pathGrantKey(hit, target.op),
+          fromRule: true,
+        });
+      }
+      continue;
+    }
+
+    const fallback = config.defaultPermission.paths;
+    if (fallback === "allow") continue;
+    const path = target.basenameOnly ? target.path : resolveCandidate(target.path, cwd).abs;
+    const reason = `no path rule allows ${target.op} ${path}`;
+    if (fallback === "deny") {
+      denyReasons.push(`pi-permission: ${reason}`);
+      continue;
+    }
+    asks.push({
+      op: target.op,
+      path,
+      reason,
+      grantKey: `path:default:${target.op}:${path}`,
+      fromRule: false,
+    });
+  }
+
+  const denied = denyReasons[0];
+  if (denied) return { kind: "block", reason: denied };
+
+  const pending = asks.filter((ask) => !hasGrant(ask.grantKey));
+  if (pending.length === 0) return undefined;
+
+  const first = pending[0] as PathAsk;
+  return {
+    kind: "prompt",
+    title: pending.some((ask) => ask.fromRule) ? "Protected path" : "Unlisted path",
+    reason: first.reason,
+    label: `${first.op} ${first.path}`,
+    grantKeys: pending.map((ask) => ask.grantKey),
+  };
+}
+
 export function evaluate(
   config: ResolvedConfig,
   toolName: string,
@@ -86,26 +163,8 @@ export function evaluate(
   const targets = toolTargets(toolName, input, cwd);
 
   if (config.enabled.paths && targets) {
-    const hits = targets.paths.flatMap((target) =>
-      matchPath(config.paths, target.path, cwd, target.op, { basenameOnly: target.basenameOnly }).map(
-        (hit) => ({ hit, op: target.op }),
-      ),
-    );
-
-    // Blocks are resolved first, so a block rule beats an ask rule wherever either sits.
-    const blocked = hits.find(({ hit }) => hit.action === "block");
-    if (blocked) return { kind: "block", reason: blocked.hit.reason };
-
-    const ask = hits.find(({ hit, op }) => hit.action === "ask" && !hasGrant(pathGrantKey(hit, op)));
-    if (ask) {
-      return {
-        kind: "prompt",
-        title: "Protected path",
-        reason: ask.hit.reason,
-        label: `${ask.op} ${ask.hit.path}`,
-        grantKeys: [pathGrantKey(ask.hit, ask.op)],
-      };
-    }
+    const decision = decidePaths(config, targets.paths, cwd, hasGrant);
+    if (decision) return decision;
   }
 
   if (targets) {
@@ -113,7 +172,7 @@ export function evaluate(
       const hit = checkOutside(config.outside, target.path, cwd, target.op);
       if (!hit || grantedOutside(hit.path, hasGrant)) continue;
       const reason = `outside workspace: ${hit.path}`;
-      if (hit.mode === "block") return { kind: "block", reason: `pi-permit: ${reason}` };
+      if (hit.mode === "block") return { kind: "block", reason: `pi-permission: ${reason}` };
       return {
         kind: "prompt",
         title: "Outside workspace",
@@ -128,7 +187,7 @@ export function evaluate(
   const text = targets?.text;
   if (!text) return { kind: "allow" };
 
-  const verdict = decide(text, config.commands);
+  const verdict = decide(text, config.commands, config.defaultPermission.commands);
   if (verdict.action === "allow") return { kind: "allow" };
   if (verdict.action === "ask" && verdict.grants.length > 0 && verdict.grants.every(hasGrant)) {
     return { kind: "allow" };
@@ -137,7 +196,13 @@ export function evaluate(
   const reason = verdict.reasons.join("; ") || "matched a permission rule";
   if (verdict.action === "deny") {
     const hint = verdict.terminate ? "" : " Ask the user instead of retrying.";
-    return { kind: "block", reason: `pi-permit: ${reason}.${hint}`, terminate: verdict.terminate };
+    return { kind: "block", reason: `pi-permission: ${reason}.${hint}`, terminate: verdict.terminate };
   }
-  return { kind: "prompt", title: "Dangerous command", reason, label: text, grantKeys: verdict.grants };
+  return {
+    kind: "prompt",
+    title: verdict.matched ? "Dangerous command" : "Unmatched command",
+    reason,
+    label: text,
+    grantKeys: verdict.grants,
+  };
 }
