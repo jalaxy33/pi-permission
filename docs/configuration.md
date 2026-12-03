@@ -115,7 +115,10 @@ Matching notes:
 - `subcommand` is the safer choice for command families: a commit message or a flag value cannot pass for the subcommand. For git, `-C`, `-c`, `--git-dir`, `--work-tree`, `--namespace`, `--exec-path` and `--super-prefix` are skipped with their value, so `git -C dir push` still matches `subcommand: ["push"]`.
 - `args` matches any positional, so for programs without a value-flag table it also matches flag values. Use it for operands, not for subcommands.
 - One string can hold several commands (`&&`, `;`, `|`, substitutions); the strictest verdict wins.
-- `sh -c '...'` and other shell `-c` scripts are checked like top-level commands (three levels deep).
+- `sh -c '...'` and other shell `-c` scripts are checked like top-level commands, three levels deep. A deeper script, and a script that reads a variable (`sh -c "$DEPLOY"`), asks.
+- `$(...)`, backticks, `<(...)` and `>(...)` are parsed as commands and checked with the same rules, including inside double quotes. Single-quoted text stays text.
+- Text the splitter cannot resolve — an unterminated quote, `$(` or heredoc — asks with the reason `gate cannot inspect this command`. It is never treated as an allow.
+- A wrapper in front of a command (`env`, `command`, `nice`, `nohup`, `timeout`, …) hides the real program from `program`. The `dynamic-exec` ruleset asks about those programs instead of trying to unwrap them: unwrapping has to know each wrapper's option table, and `env -C dir`, `nice -n 5`, `xargs -I {}` all defeat positional skipping.
 - Precedence inside one simple command: `deny` → `allow` → `ask` → `defaultPermission.commands`.
 - "Allow for this session" remembers the rule and the flags: after allowing `rm -r build`, `rm -r dist` runs without asking, while `rm -rf dist` asks again. Flag order does not matter. A deny rule still blocks a granted command.
 

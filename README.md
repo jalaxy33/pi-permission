@@ -6,7 +6,7 @@ Three gates, checked in order:
 
 1. **Path rules** — file tools and bash paths are matched by operation: `read`, `write`, `delete`. A match can deny, ask, or allow.
 2. **Outside the workspace** — a write or delete outside the session `cwd` asks first, unless the path is on the allow list.
-3. **Commands** — each command in a bash string is matched against command rules. Text inside heredocs, quotes and comments is never matched.
+3. **Commands** — each command in a bash string is matched against command rules. Text inside heredocs, quotes and comments is never matched, and a command the splitter cannot resolve (an unterminated quote, `$(` or heredoc) asks instead of guessed at.
 
 When nothing matches, `defaultPermission` decides: `allow` (default), `ask`, or `deny`.
 
@@ -100,6 +100,7 @@ Field-by-field reference and matching rules: [docs/configuration.md](docs/config
 | `publish` | package publishing (`npm`, `bun`, `pnpm`, `yarn`, `cargo`, `gem`), `gh delete` |
 | `database` | `dropdb`, SQL `DROP`/`TRUNCATE`, Redis `FLUSH` |
 | `infra` | terraform apply/destroy, kubectl delete/drain, helm uninstall, docker volume/prune |
+| `dynamic-exec` | programs that run another command or inline code: `env`, `command`, `eval`, `source`, `timeout`, `nice`, `nohup`, `setsid`, `strace`, `xargs`, `busybox`, `find -exec`/`-delete`, `python -c`, `node -e`, `deno eval`, `perl -e`, `awk 'BEGIN{system(...)}'`, `pwsh` |
 
 ## Presets
 
@@ -110,14 +111,23 @@ Field-by-field reference and matching rules: [docs/configuration.md](docs/config
 | `cautious` | 3 | `standard` + `bulk-delete`, `database`, `infra`, `git-remote`, `publish` |
 | `paranoid` | 4 | `cautious` + `git-local` |
 
+Every preset also includes `dynamic-exec`. It does not add risk levels, it closes a hole in reading the command: `timeout 60 git push` puts `timeout` where the matcher looks for `git`, so the gate asks about the wrapper rather than letting the real command through. Refusing to guess is the only answer that holds for every wrapper.
+
 The shipped default is `standard`: `git add`/`commit` and `rm -rf node_modules` stay quiet, while `sudo`, `.env`, device writes and git history rewrites are still gated. Move up a level for more prompts, or list the rulesets you want.
+
+If you do not want wrapper prompts, drop the ruleset for your config and accept that `timeout 60 git push` runs unguarded:
+
+```json
+{ "preset": { "id": "paranoid", "remove": ["dynamic-exec"] } }
+```
 
 ## Limits
 
 A guard, not a sandbox. It sees the command text and the paths in it, so anything a program resolves on its own is out of reach.
 
-- `python -c "open('.env')"` passes.
-- Shell aliases, functions and `eval` are not expanded. `sh -c '...'` is followed, but a wrapper in front of a command (`env`, `command`, `nice`, `nohup`, …) is not unwrapped.
+- Downloaded code is not inspected: `npx some-package`, `curl … | sh` and `at`/`cron` hand off to something the gate never reads.
+- Shell aliases and functions are not expanded. `sh -c '...'` is followed three levels deep and then treated as unreadable, and a script that reads a variable (`sh -c "$DEPLOY"`) asks.
+- A program can read anything the user can once it runs: `python tools/build.py` is allowed, and the script may open `.env` itself. `dynamic-exec` only covers inline code (`python -c`), which is why the pack exists.
 - Reads outside the workspace are not gated: a path rule is the only check on what the agent may read.
 - Symlinks are followed: a link inside the workspace that points outside is treated as outside, and a path rule matches the file the link resolves to.
 - Tools other than `bash`, `powershell` and the file tools (`read`, `grep`, `find`, `ls`, `write`, `edit`) are not inspected.

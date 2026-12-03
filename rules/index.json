@@ -10,15 +10,17 @@
     "git-remote": "./packs/git-remote.json",
     "publish": "./packs/publish.json",
     "database": "./packs/database.json",
-    "infra": "./packs/infra.json"
+    "infra": "./packs/infra.json",
+    "dynamic-exec": "./packs/dynamic-exec.json"
   },
   "presets": {
     "minimal": {
       "level": 1,
-      "description": "Unrecoverable damage and secrets only.",
+      "description": "Unrecoverable damage, secrets, and commands the gate cannot read.",
       "include": [
         "irreversible",
-        "secrets"
+        "secrets",
+        "dynamic-exec"
       ]
     },
     "standard": {
@@ -27,7 +29,8 @@
       "include": [
         "irreversible",
         "secrets",
-        "privilege"
+        "privilege",
+        "dynamic-exec"
       ]
     },
     "cautious": {
@@ -41,7 +44,8 @@
         "database",
         "infra",
         "git-remote",
-        "publish"
+        "publish",
+        "dynamic-exec"
       ]
     },
     "paranoid": {
@@ -56,7 +60,8 @@
         "infra",
         "git-remote",
         "publish",
-        "git-local"
+        "git-local",
+        "dynamic-exec"
       ]
     }
   },

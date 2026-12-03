@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { tokenize } from "../src/tokenize";
+import { tokenize, tokenizeDetailed } from "../src/tokenize";
 
 describe("tokenize", () => {
   test("splits on separators", () => {
@@ -39,5 +39,40 @@ describe("tokenize", () => {
 
   test("drops comments", () => {
     expect(tokenize("ls # git push").map((c) => c.argv.join(" "))).toEqual(["ls"]);
+  });
+});
+
+describe("tokenizeDetailed", () => {
+  test("resolves substitutions inside double quotes", () => {
+    const { commands, hazards } = tokenizeDetailed('echo "$(git push)" "`id`"');
+    expect(hazards).toEqual([]);
+    expect(commands[0]?.argv[0]).toBe("echo");
+    expect(commands.slice(1).map((c) => c.argv.join(" "))).toEqual(["git push", "id"]);
+  });
+
+  test("keeps single-quoted text literal", () => {
+    const { commands, hazards } = tokenizeDetailed("echo '$(git push)'");
+    expect(hazards).toEqual([]);
+    expect(commands.map((c) => c.argv.join(" "))).toEqual(["echo $(git push)"]);
+  });
+
+  test("resolves process substitution", () => {
+    const { commands } = tokenizeDetailed("diff <(git push) >(cat)");
+    expect(commands.map((c) => c.argv.join(" "))).toEqual(["diff", "git push", "cat"]);
+  });
+
+  test.each([
+    ['echo "x', "unterminated quote"],
+    ["echo 'x", "unterminated quote"],
+    ["echo $(x", "unterminated command substitution"],
+    ["echo `x", "unterminated backtick"],
+    ["diff <(x", "unterminated process substitution"],
+    ["cat <<EOF\nbody", "unterminated heredoc"],
+  ])("reports a hazard for %s", (input, hazard) => {
+    expect(tokenizeDetailed(input).hazards).toContain(hazard);
+  });
+
+  test("a closed command reports no hazard", () => {
+    expect(tokenizeDetailed("git status").hazards).toEqual([]);
   });
 });

@@ -2,9 +2,10 @@
  * Quote-aware command splitter.
  *
  * Turns a raw bash command string into simple commands (argv lists) and
- * throws away text that is not a command: quoted words stay inside argv,
- * heredoc bodies and comments are skipped, and command substitutions are
- * tokenized as their own commands.
+ * throws away text that is not a command: heredoc bodies and comments are
+ * skipped, and command and process substitutions are tokenized as their own
+ * commands. Text the splitter cannot resolve (an unterminated quote, `$(` or
+ * heredoc) is reported as a hazard, so the gate can refuse to guess.
  */
 
 export interface Redirect {
@@ -17,31 +18,111 @@ export interface SimpleCommand {
   redirects: Redirect[];
 }
 
+export interface Tokenized {
+  commands: SimpleCommand[];
+  /** Parts of the command text the splitter could not resolve. */
+  hazards: string[];
+}
+
 const BLANK = /\s/;
 
 function isSeparator(ch: string): boolean {
   return ch === ";" || ch === "&" || ch === "|" || ch === "\n";
 }
 
-/** Reads a quoted string starting at `start`; double quotes honour backslash escapes. */
-function readQuoted(input: string, start: number): { text: string; next: number } {
-  const quote = input[start];
-  let text = "";
-  let i = start + 1;
-  while (i < input.length && input[i] !== quote) {
-    if (quote === '"' && input[i] === "\\") {
-      text += input[i + 1] ?? "";
+interface Scanned {
+  inner: string;
+  next: number;
+}
+
+/** Reads `(...)` open at `open`; nested parentheses are balanced. */
+function scanParen(input: string, open: number): Scanned | undefined {
+  let depth = 1;
+  let i = open + 1;
+  while (i < input.length) {
+    const ch = input[i] as string;
+    if (ch === "\\") {
       i += 2;
       continue;
     }
-    text += input[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") {
+      depth--;
+      if (depth === 0) return { inner: input.slice(open + 1, i), next: i + 1 };
+    }
     i++;
   }
-  return { text, next: i + 1 };
+  return undefined;
 }
 
-export function tokenize(input: string): SimpleCommand[] {
+/** Reads a backtick pair open at `open`. */
+function scanBacktick(input: string, open: number): Scanned | undefined {
+  let i = open + 1;
+  while (i < input.length) {
+    const ch = input[i] as string;
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (ch === "`") return { inner: input.slice(open + 1, i), next: i + 1 };
+    i++;
+  }
+  return undefined;
+}
+
+interface Quoted {
+  text: string;
+  next: number;
+  /** Substitutions the shell still runs inside the quotes. */
+  subs: string[];
+  unterminated: boolean;
+}
+
+/**
+ * Reads a quoted string starting at `start`. Double quotes honour backslash
+ * escapes and keep running `$(...)` and `` `...` ``; single quotes keep
+ * everything literally, the way the shell does.
+ */
+function readQuoted(input: string, start: number): Quoted {
+  const quote = input[start] as string;
+  const subs: string[] = [];
+  let text = "";
+  let i = start + 1;
+
+  while (i < input.length && input[i] !== quote) {
+    const ch = input[i] as string;
+    if (quote === '"') {
+      if (ch === "\\") {
+        text += input[i + 1] ?? "";
+        i += 2;
+        continue;
+      }
+      if (ch === "`") {
+        const found = scanBacktick(input, i);
+        if (!found) return { text, next: input.length, subs, unterminated: true };
+        subs.push(found.inner);
+        i = found.next;
+        continue;
+      }
+      if (ch === "$" && input[i + 1] === "(") {
+        const found = scanParen(input, i + 1);
+        if (!found) return { text, next: input.length, subs, unterminated: true };
+        subs.push(found.inner);
+        i = found.next;
+        continue;
+      }
+    }
+    text += ch;
+    i++;
+  }
+
+  if (i >= input.length) return { text, next: input.length, subs, unterminated: true };
+  return { text, next: i + 1, subs, unterminated: false };
+}
+
+export function tokenizeDetailed(input: string): Tokenized {
   const commands: SimpleCommand[] = [];
+  const hazards: string[] = [];
   const subs: string[] = [];
   let argv: string[] = [];
   let redirects: Redirect[] = [];
@@ -64,19 +145,19 @@ export function tokenize(input: string): SimpleCommand[] {
     redirects = [];
   };
 
-  // Skip to the end of a pending heredoc body; returns the index after it.
-  const skipHeredoc = (from: number, delimiter: string): number => {
+  // Skip to the end of a pending heredoc body.
+  const skipHeredoc = (from: number, delimiter: string): { next: number; found: boolean } => {
     let i = from;
     while (i < input.length) {
       const nl = input.indexOf("\n", i);
       const lineEnd = nl === -1 ? input.length : nl;
       if (input.slice(i, lineEnd).replace(/^\t+/, "").trimEnd() === delimiter) {
-        return nl === -1 ? input.length : nl + 1;
+        return { next: nl === -1 ? input.length : nl + 1, found: true };
       }
-      if (nl === -1) return input.length;
+      if (nl === -1) return { next: input.length, found: false };
       i = nl + 1;
     }
-    return input.length;
+    return { next: input.length, found: false };
   };
 
   const readRedirTarget = (from: number): { target: string; next: number } => {
@@ -110,6 +191,8 @@ export function tokenize(input: string): SimpleCommand[] {
 
     if (ch === "'" || ch === '"') {
       const quoted = readQuoted(input, i);
+      if (quoted.unterminated) hazards.push("unterminated quote");
+      subs.push(...quoted.subs);
       word += quoted.text;
       inWord = true;
       i = quoted.next;
@@ -117,29 +200,49 @@ export function tokenize(input: string): SimpleCommand[] {
     }
 
     if (ch === "`") {
-      const close = input.indexOf("`", i + 1);
-      const stop = close === -1 ? input.length : close;
-      subs.push(input.slice(i + 1, stop));
-      i = stop + 1;
+      const found = scanBacktick(input, i);
+      if (!found) {
+        hazards.push("unterminated backtick");
+        i = input.length;
+        continue;
+      }
+      subs.push(found.inner);
+      i = found.next;
       continue;
     }
 
     if (ch === "$" && input[i + 1] === "(") {
-      let depth = 1;
-      let j = i + 2;
-      while (j < input.length && depth > 0) {
-        const c = input[j] as string;
-        if (c === "(") depth++;
-        else if (c === ")") depth--;
-        if (depth === 0) break;
-        j++;
+      const found = scanParen(input, i + 1);
+      if (!found) {
+        hazards.push("unterminated command substitution");
+        i = input.length;
+        continue;
       }
-      subs.push(input.slice(i + 2, j));
-      i = j + 1;
+      subs.push(found.inner);
+      i = found.next;
+      continue;
+    }
+
+    // `<(cmd)` and `>(cmd)` run a command, so their text is checked too.
+    if ((ch === "<" || ch === ">") && input[i + 1] === "(") {
+      const found = scanParen(input, i + 1);
+      if (!found) {
+        hazards.push("unterminated process substitution");
+        i = input.length;
+        continue;
+      }
+      subs.push(found.inner);
+      i = found.next;
       continue;
     }
 
     if (ch === "<" && input[i + 1] === "<") {
+      // `<<<word` is a here string: `word` is data, and it is parsed below as
+      // an ordinary argv word, so its substitutions are still checked.
+      if (input[i + 2] === "<") {
+        i += 3;
+        continue;
+      }
       let j = i + 2;
       if (input[j] === "-") j++;
       while (input[j] === " " || input[j] === "\t") j++;
@@ -192,7 +295,11 @@ export function tokenize(input: string): SimpleCommand[] {
       endCommand();
       i++;
       if (ch === "\n") {
-        for (const delimiter of heredocs) i = skipHeredoc(i, delimiter);
+        for (const delimiter of heredocs) {
+          const skipped = skipHeredoc(i, delimiter);
+          if (!skipped.found) hazards.push("unterminated heredoc");
+          i = skipped.next;
+        }
         heredocs = [];
       }
       continue;
@@ -216,7 +323,17 @@ export function tokenize(input: string): SimpleCommand[] {
   }
 
   endCommand();
+  if (heredocs.length > 0) hazards.push("unterminated heredoc");
 
-  for (const sub of subs) commands.push(...tokenize(sub));
-  return commands;
+  for (const sub of subs) {
+    const inner = tokenizeDetailed(sub);
+    commands.push(...inner.commands);
+    hazards.push(...inner.hazards);
+  }
+
+  return { commands, hazards };
+}
+
+export function tokenize(input: string): SimpleCommand[] {
+  return tokenizeDetailed(input).commands;
 }

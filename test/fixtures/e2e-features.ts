@@ -183,10 +183,10 @@ const kind = (decision: { kind: string }) => decision.kind;
   check("c15 quoted text is not a command", kind(p.bash('echo "a; rm -rf /"')) === "allow");
   check("c16 comments are not commands", kind(p.bash("# rm -rf /\ngit status")) === "allow");
   check("c17 sh -c is checked", kind(p.bash("sh -c 'rm -rf build'")) === "prompt");
-  check("c18 four levels of -c are out of reach", kind(p.bash("sh -c \"sh -c 'sh -c \\\"sh -c \\\\\\\"rm -rf build\\\\\\\"\\\"'\"")) === "allow");
+  check("c18 nesting past the limit asks", kind(p.bash("sh -c \"sh -c 'sh -c \\\"sh -c \\\\\\\"rm -rf build\\\\\\\"\\\"'\"")) === "prompt");
   check("c19 empty command passes", kind(p.bash("   ")) === "allow");
-  check("c20 python -c is out of reach", kind(p.bash('python3 -c "open(\'.env\')"')) === "allow");
-  check("c21 env wrapper is not unwrapped", kind(p.bash("env rm -rf build")) === "allow");
+  check("c20 python -c asks", kind(p.bash('python3 -c "open(\'.env\')"')) === "prompt");
+  check("c21 env wrapper asks", kind(p.bash("env rm -rf build")) === "prompt");
 }
 
 // ------------------------------------------------------- command fallback

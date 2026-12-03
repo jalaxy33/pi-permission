@@ -1,13 +1,30 @@
 import { parseArgs, type Args } from "./argv";
 import { matchRule } from "./match";
 import { MAX_NESTING, scriptAfterC } from "./ops";
-import { tokenize } from "./tokenize";
+import { tokenizeDetailed } from "./tokenize";
 import type { Action, CompiledRule, GateRules, Verdict } from "./types";
 
 const RANK: Record<Action, number> = { allow: 0, ask: 1, deny: 2 };
 
 function verdict(action: Action, matched: boolean): Verdict {
   return { action, reasons: [], grants: [], terminate: false, matched };
+}
+
+/**
+ * Text the gate could not resolve, and script text that only becomes a
+ * command at runtime. Guessing here would turn a bypass into a silent allow,
+ * so it asks instead.
+ */
+function unreadable(what: string): Verdict {
+  const result = verdict("ask", true);
+  result.reasons = [`gate cannot inspect this command: ${what}`];
+  result.grants = [`unreadable:${what}`];
+  return result;
+}
+
+/** A `-c` script that reads a variable runs code this gate never sees. */
+function hasRuntimeExpansion(script: string): boolean {
+  return /\$(?!\()/.test(script);
 }
 
 /** A session grant covers one rule with the same flags, not every command it matches. */
@@ -79,11 +96,20 @@ function mergeInto(target: Verdict, source: Verdict): void {
 export function decide(command: string, rules: GateRules, fallback: Action = "allow", depth = 0): Verdict {
   const merged: Verdict = { action: "allow", reasons: [], grants: [], terminate: false, matched: false };
 
-  for (const simple of tokenize(command)) {
+  const split = tokenizeDetailed(command);
+  for (const hazard of split.hazards) mergeInto(merged, unreadable(hazard));
+
+  for (const simple of split.commands) {
     mergeInto(merged, decideOne(simple.argv, rules, fallback));
 
     const script = scriptAfterC(simple.argv);
-    if (script && depth < MAX_NESTING) mergeInto(merged, decide(script, rules, fallback, depth + 1));
+    if (!script) continue;
+    if (depth >= MAX_NESTING) {
+      mergeInto(merged, unreadable("nested script"));
+      continue;
+    }
+    mergeInto(merged, decide(script, rules, fallback, depth + 1));
+    if (hasRuntimeExpansion(script)) mergeInto(merged, unreadable("script expansion"));
   }
 
   return merged;

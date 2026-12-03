@@ -20,7 +20,7 @@ function project() {
 const ids = (rules: Array<{ id: string }>) => rules.map((rule) => rule.id);
 
 describe("shipped index", () => {
-  test("defines the four levels and the nine rulesets", () => {
+  test("defines the four levels and the ten rulesets", () => {
     expect(Object.keys(builtin.presets ?? {})).toEqual(["minimal", "standard", "cautious", "paranoid"]);
     expect(Object.values(builtin.presets ?? {}).map((preset) => preset.level)).toEqual([1, 2, 3, 4]);
     expect(Object.keys(builtin.rulesets ?? {})).toEqual([
@@ -33,6 +33,7 @@ describe("shipped index", () => {
       "publish",
       "database",
       "infra",
+      "dynamic-exec",
     ]);
     expect(builtin.preset).toBe("standard");
   });
@@ -72,7 +73,7 @@ describe("shipped index", () => {
     expect(ids(config.commands.ask)).not.toContain("git-push");
     expect(ids(config.commands.ask)).not.toContain("git-add");
     expect(ids(config.paths)).toEqual(["secrets-env", "private-keys"]);
-    expect(config.rulesets.map((entry) => entry.id)).toEqual(["irreversible", "secrets", "privilege"]);
+    expect(config.rulesets.map((entry) => entry.id)).toEqual(["irreversible", "secrets", "privilege", "dynamic-exec"]);
   });
 });
 
@@ -85,7 +86,7 @@ describe("composition", () => {
     expect(ids(config.commands.ask)).toContain("git-push");
     expect(ids(config.commands.ask)).toContain("rm-recursive");
     expect(ids(config.commands.ask)).not.toContain("git-add");
-    expect(ids(config.commands.allow)).toEqual(["git-push-lease"]);
+    expect(ids(config.commands.allow)).toEqual(["git-push-lease", "env-print", "command-query"]);
   });
 
   test("paranoid adds local git state changes", () => {
@@ -158,6 +159,7 @@ describe("composition", () => {
       "irreversible",
       "secrets",
       "privilege",
+      "dynamic-exec",
       "git-remote",
     ]);
     expect(ids(config.commands.ask)).toContain("git-push");
@@ -181,7 +183,8 @@ describe("ruleset files and definitions", () => {
     });
     const config = item.load();
     expect(config.warnings).toEqual([]);
-    expect(ids(config.commands.ask)).toEqual(["mine-ask"]);
+    // dynamic-exec ships with every preset; ignore it when checking this ruleset.
+    expect(ids(config.commands.ask).filter((id) => !id.startsWith("exec-"))).toEqual(["mine-ask"]);
     expect(ids(config.paths)).toEqual(["mine-path"]);
   });
 
@@ -195,8 +198,11 @@ describe("ruleset files and definitions", () => {
     });
     const config = item.load();
     expect(config.warnings).toEqual([]);
-    expect(ids(config.commands.ask)).toEqual(["mine-ask"]);
-    expect(config.rulesets[0]?.source).toBe(join(item.project, ".pi", "rules", "mine.json"));
+    // dynamic-exec ships with every preset; ignore it when checking this ruleset.
+    expect(ids(config.commands.ask).filter((id) => !id.startsWith("exec-"))).toEqual(["mine-ask"]);
+    expect(config.rulesets.find((entry) => entry.id === "mine")?.source).toBe(
+      join(item.project, ".pi", "rules", "mine.json"),
+    );
   });
 
   test("a ruleset cannot include another ruleset", () => {

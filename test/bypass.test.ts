@@ -1,0 +1,151 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { decide } from "../src/decide";
+import { cleanup, workspace } from "./support";
+
+const item = workspace("pi-permission-bypass-");
+afterAll(() => cleanup(item));
+
+item.config({ preset: "paranoid" });
+const config = item.load();
+
+function action(command: string): string {
+  return decide(command, config.commands, config.defaultPermission.commands).action;
+}
+
+describe("wrappers no longer hide the real program", () => {
+  // A wrapper puts its own name where the matched program would be. The gate
+  // cannot read through it, so it asks instead of allowing.
+  test.each([
+    "timeout 60 git push -u origin main",
+    "env FOO=1 git push -u origin main",
+    "nice -n 5 git push -u origin main",
+    "nohup git push -u origin main",
+    "setsid git push -u origin main",
+    "command git push -u origin main",
+    "stdbuf -o0 git push -u origin main",
+    "strace git push -u origin main",
+    "busybox rm -rf /tmp/x",
+  ])("asks about %s", (command) => {
+    expect(action(command)).toBe("ask");
+  });
+
+  test("asks about shell code passed as a string", () => {
+    expect(action(`eval "git push"`)).toBe("ask");
+    expect(action("source ./deploy.sh")).toBe("ask");
+    expect(action(". ./deploy.sh")).toBe("ask");
+  });
+
+  test("asks about arguments built at runtime", () => {
+    expect(action("ls | xargs rm -rf")).toBe("ask");
+    expect(action("find . -exec rm -f {} +")).toBe("ask");
+    expect(action("find . -name x -execdir git push ;")).toBe("ask");
+  });
+});
+
+describe("inline code the gate cannot read", () => {
+  test.each([
+    `python3 -c 'import shutil; shutil.rmtree("/tmp/x")'`,
+    `python -c 'x'`,
+    `node -e 'require("fs")'`,
+    `node --eval 'x'`,
+    `bun -e 'x'`,
+    `bun x some-package`,
+    `deno eval 'x'`,
+    `perl -e 'x'`,
+    `ruby -e 'x'`,
+    `php -r 'x'`,
+    `awk 'BEGIN{system("rm -rf /tmp/x")}'`,
+    `pwsh -Command 'Remove-Item -Recurse x'`,
+  ])("asks about %s", (command) => {
+    expect(action(command)).toBe("ask");
+  });
+
+  test("leaves ordinary scripts alone", () => {
+    expect(action("python3 tools/build.py")).toBe("allow");
+    expect(action("node server.js")).toBe("allow");
+    expect(action("bun test")).toBe("allow");
+    expect(action("git -c user.name=me log")).toBe("allow");
+  });
+});
+
+describe("substitutions are checked, not dropped", () => {
+  test("a command inside double quotes still runs", () => {
+    expect(action(`echo "$(git push)"`)).toBe("ask");
+    expect(action("echo \"`git push`\"")).toBe("ask");
+  });
+
+  test("process substitution runs a command", () => {
+    expect(action("diff <(git push) file")).toBe("ask");
+    expect(action("git push >(cat)")).toBe("ask");
+  });
+
+  test("quoted text stays text", () => {
+    expect(action(`echo 'git reset --hard'`)).toBe("allow");
+    expect(action(`git commit -m "fix push handling"`)).toBe("ask");
+  });
+
+  test("a script that reads a variable is not inspected, so it asks", () => {
+    expect(action(`bash -c "$DEPLOY"`)).toBe("ask");
+    expect(action("sh -c 'git push'")).toBe("ask");
+    expect(action("bash -o pipefail -c 'git status'")).toBe("allow");
+  });
+});
+
+describe("here strings are data, their substitutions are not", () => {
+  test("quoted here string text stays text", () => {
+    expect(action(`cat <<< "git push"`)).toBe("allow");
+    expect(action("cat <<< 'x'")).toBe("allow");
+  });
+
+  test("a substitution in a here string still runs", () => {
+    expect(action(`cat <<< "$(git push)"`)).toBe("ask");
+  });
+});
+
+describe("command relays that only report", () => {
+  test("printing the environment is not running a command", () => {
+    expect(action("env")).toBe("allow");
+    expect(action("env -i")).toBe("allow");
+    expect(action("env | grep PATH")).toBe("allow");
+  });
+
+  test("resolving a name is not running it", () => {
+    expect(action("command -v git")).toBe("allow");
+    expect(action("command -V git")).toBe("allow");
+  });
+
+  test("a relay that runs something still asks", () => {
+    expect(action("env -u FOO")).toBe("ask");
+    expect(action("env FOO=1 git push")).toBe("ask");
+    expect(action("command git push")).toBe("ask");
+  });
+});
+
+describe("unreadable text asks", () => {
+  test.each([
+    `echo "unterminated`,
+    "echo $(unterminated",
+    "echo `unterminated",
+    "cat <<EOF\nno closing delimiter",
+  ])("asks about %s", (command) => {
+    expect(action(command)).toBe("ask");
+  });
+
+  test("a closed heredoc body is not a command", () => {
+    expect(action("cat > /tmp/x.sh <<'EOF'\ngit push\nEOF")).toBe("allow");
+  });
+});
+
+describe("ordinary commands stay quiet", () => {
+  test.each([
+    "ls -la",
+    "git status",
+    "git diff --stat",
+    "git log --grep filter-repo",
+    "rg -n permission src",
+    "echo hello",
+    "cat README.md",
+  ])("allows %s", (command) => {
+    expect(action(command)).toBe("allow");
+  });
+});

@@ -1,0 +1,111 @@
+{
+  "$schema": "../../schema.json",
+  "description": "Programs that run another command, or code the gate cannot read. A wrapper hides the real program from the rule matcher, so it asks instead of guessing.",
+  "commands": {
+    "allow": [
+      {
+        "id": "env-print",
+        "program": "env",
+        "argvRegex": "^env(\\s+-[^\\s]+)*$",
+        "reason": "prints the environment"
+      },
+      {
+        "id": "command-query",
+        "program": "command",
+        "argvRegex": "^command\\s+-[vV]\\s+\\S+$",
+        "reason": "reports what a name resolves to"
+      }
+    ],
+    "ask": [
+      {
+        "id": "exec-relay",
+        "program": ["env", "command", "builtin", "exec", "eval", "source", "."],
+        "reason": "runs a command the gate cannot read"
+      },
+      {
+        "id": "exec-wrapper",
+        "program": [
+          "time",
+          "nice",
+          "nohup",
+          "setsid",
+          "timeout",
+          "watch",
+          "strace",
+          "ltrace",
+          "stdbuf",
+          "ionice",
+          "chrt",
+          "taskset",
+          "unbuffer",
+          "script",
+          "expect"
+        ],
+        "reason": "wraps a command the gate cannot read"
+      },
+      {
+        "id": "exec-applet",
+        "program": "busybox",
+        "reason": "runs an applet the gate cannot read"
+      },
+      {
+        "id": "exec-runtime-args",
+        "program": ["xargs", "parallel"],
+        "reason": "builds the command's arguments at runtime"
+      },
+      {
+        "id": "exec-tree",
+        "program": ["find", "gfind"],
+        "anyFlag": ["-exec", "-execdir", "-ok", "-okdir", "-delete"],
+        "reason": "runs commands while walking the tree"
+      },
+      {
+        "id": "exec-shell-host",
+        "program": ["pwsh", "powershell", "osascript"],
+        "reason": "runs code the gate cannot parse"
+      },
+      {
+        "id": "exec-python",
+        "program": "python*",
+        "anyFlag": ["-c"],
+        "reason": "runs inline code"
+      },
+      {
+        "id": "exec-node",
+        "program": ["node", "nodejs"],
+        "anyFlag": ["-e", "--eval", "-p", "--print"],
+        "reason": "runs inline code"
+      },
+      {
+        "id": "exec-bun",
+        "program": "bun",
+        "anyFlag": ["-e", "--eval", "-p"],
+        "reason": "runs inline code"
+      },
+      {
+        "id": "exec-bun-runner",
+        "program": "bun",
+        "args": ["x"],
+        "reason": "runs a downloaded package"
+      },
+      {
+        "id": "exec-deno",
+        "program": "deno",
+        "args": ["eval"],
+        "reason": "runs inline code"
+      },
+      {
+        "id": "exec-script-lang",
+        "program": ["perl", "ruby", "php", "lua"],
+        "anyFlag": ["-e", "-r"],
+        "reason": "runs inline code"
+      },
+      {
+        "id": "exec-awk-system",
+        "program": ["awk", "gawk", "mawk", "nawk"],
+        "argvRegex": "system\\s*\\(|\\|\\s*(sh|bash|getline)",
+        "reason": "runs shell commands from the awk script"
+      }
+    ]
+  }
+}
