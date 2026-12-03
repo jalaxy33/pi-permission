@@ -27,10 +27,17 @@ export function resolveRulePath(entry: string, baseDir: string): string {
   return isAbsolute(expanded) ? expanded : resolve(baseDir, expanded);
 }
 
+/** A file that exists but cannot be used. A missing file is not one of these. */
+export interface ReadFailure {
+  path: string;
+  reason: string;
+}
+
 export function readJson(
   path: string,
   warnings: string[],
   kind: "config" | "ruleset" = "config",
+  failures?: ReadFailure[],
 ): ConfigFile | undefined {
   let raw: string;
   try {
@@ -42,12 +49,15 @@ export function readJson(
     const parsed: unknown = JSON.parse(raw);
     if (!isObject(parsed)) {
       warnings.push(`${path}: expected a JSON object`);
+      failures?.push({ path, reason: "expected a JSON object" });
       return undefined;
     }
     checkFields(parsed, path, warnings, kind);
     return parsed as ConfigFile;
   } catch (error) {
-    warnings.push(`${path}: invalid JSON (${(error as Error).message})`);
+    const reason = `invalid JSON (${(error as Error).message})`;
+    warnings.push(`${path}: ${reason}`);
+    failures?.push({ path, reason });
     return undefined;
   }
 }

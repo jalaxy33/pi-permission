@@ -160,6 +160,21 @@ export function evaluate(
 ): GateDecision {
   if (config.fatal) return { kind: "block", reason: config.fatal };
 
+  // PowerShell is a different grammar. Reading it with the bash splitter finds
+  // no program it knows and lets the command through, so it is not read at all.
+  // No grant: there is nothing to name in a decision that was never understood.
+  if (toolName === "powershell") {
+    const command = input.command;
+    if (typeof command !== "string" || command.trim() === "") return { kind: "allow" };
+    return {
+      kind: "prompt",
+      title: "Unparsed shell",
+      reason: "PowerShell text is not parsed; read the command and decide",
+      label: command,
+      grantKeys: [],
+    };
+  }
+
   const targets = toolTargets(toolName, input, cwd);
 
   if (config.enabled.paths && targets) {

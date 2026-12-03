@@ -9,8 +9,17 @@ const ALL_OPS: PathOp[] = ["read", "write", "delete"];
 
 export function expandTilde(path: string): string {
   if (path === "~") return homedir();
-  if (path.startsWith("~/")) return resolve(homedir(), path.slice(2));
+  if (path.startsWith("~/") || path.startsWith("~\\")) return resolve(homedir(), path.slice(2));
   return path;
+}
+
+/**
+ * Glob matching works on one separator. A pattern written with `/` has to match
+ * the `\` that `node:path` produces on Windows, so both sides go through here
+ * before they meet a RegExp.
+ */
+export function normalizeSeparators(value: string): string {
+  return value.replace(/\\/g, "/");
 }
 
 export function globToRegExp(glob: string): RegExp {
@@ -35,16 +44,22 @@ export function globToRegExp(glob: string): RegExp {
   return new RegExp(`^${out}$`);
 }
 
+/** Windows drive (`C:/x`), UNC (`//server/share`) or MSYS (`/c/x`) root. */
+function hasWindowsRoot(pattern: string): boolean {
+  return /^[A-Za-z]:\//.test(pattern) || pattern.startsWith("//");
+}
+
 function kindOf(pattern: string): "base" | "abs" | "rel" {
   // `**` is the project tree, not "any basename": a whitelist needs one pattern.
   if (pattern === "**") return "rel";
   if (!pattern.includes("/")) return "base";
-  if (pattern.startsWith("~") || isAbsolute(pattern)) return "abs";
+  if (pattern.startsWith("~") || isAbsolute(pattern) || hasWindowsRoot(pattern)) return "abs";
   return "rel";
 }
 
 function compilePattern(pattern: string): CompiledPathRule["compiled"][number] {
-  return { value: pattern, kind: kindOf(pattern), re: globToRegExp(expandTilde(pattern)) };
+  const normalized = normalizeSeparators(expandTilde(pattern));
+  return { value: pattern, kind: kindOf(normalized), re: globToRegExp(normalized) };
 }
 
 export function compilePathRules(rules: PathRule[]): { rules: CompiledPathRule[]; warnings: string[] } {
@@ -139,10 +154,13 @@ function patternMatches(
     const inside = (value: string) => value !== ".." && !value.startsWith(`..${sep}`);
     if (!inside(candidate.rel)) return false;
     if (candidate.relReal !== undefined && !inside(candidate.relReal)) return false;
-    return pattern.re.test(candidate.rel) || (candidate.relReal !== undefined && pattern.re.test(candidate.relReal));
+    const rel = normalizeSeparators(candidate.rel);
+    const relReal = candidate.relReal === undefined ? undefined : normalizeSeparators(candidate.relReal);
+    return pattern.re.test(rel) || (relReal !== undefined && pattern.re.test(relReal));
   }
-  const paths = pattern.kind === "base" ? [candidate.base, candidate.baseReal] : [candidate.abs, candidate.real];
-  return paths.some((value) => typeof value === "string" && pattern.re.test(value));
+  const raw = pattern.kind === "base" ? [candidate.base, candidate.baseReal] : [candidate.abs, candidate.real];
+  const paths = raw.filter((value): value is string => typeof value === "string").map(normalizeSeparators);
+  return paths.some((value) => pattern.re.test(value));
 }
 
 export interface PathHit {

@@ -79,13 +79,12 @@ describe("config", () => {
     expect(config.paths.length).toBe(2);
   });
 
-  test("broken JSON drops that file, not the shipped rules", () => {
+  test("broken JSON is fatal instead of silently dropping the file's rules", () => {
     const item = project();
     item.file(".pi/permission.json", "{ paths: [ }");
     const config = item.load();
     expect(config.warnings.some((warning) => warning.includes("invalid JSON"))).toBe(true);
-    expect(config.fatal).toBeUndefined();
-    expect(config.paths.length).toBe(2);
+    expect(config.fatal).toBeDefined();
   });
 
   test("a project config is ignored while the project is untrusted", () => {

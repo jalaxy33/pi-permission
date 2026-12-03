@@ -93,8 +93,16 @@ function readQuoted(input: string, start: number): Quoted {
     const ch = input[i] as string;
     if (quote === '"') {
       if (ch === "\\") {
-        text += input[i + 1] ?? "";
-        i += 2;
+        // Inside double quotes bash only removes the backslash before these.
+        // Everywhere else it stays, which is what keeps `"C:\\repo"` intact.
+        const next = input[i + 1];
+        if (next !== undefined && "$`\"\\\n".includes(next)) {
+          text += next;
+          i += 2;
+          continue;
+        }
+        text += ch;
+        i++;
         continue;
       }
       if (ch === "`") {

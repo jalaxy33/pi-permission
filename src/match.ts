@@ -1,4 +1,5 @@
 import type { Args } from "./argv";
+import { normalizeProgram } from "./program";
 import type { CompiledRule, CompileResult, Rule } from "./types";
 
 function wildcardRegex(pattern: string): RegExp {
@@ -42,7 +43,7 @@ export function compileRules(rules: Rule[]): CompileResult {
 
 function matchesProgram(rule: CompiledRule, program: string): boolean {
   const names = Array.isArray(rule.program) ? rule.program : [rule.program];
-  if (names.some((name) => !name.includes("*") && name.replace(/^\//, "") === program)) return true;
+  if (names.some((name) => !name.includes("*") && normalizeProgram(name) === program)) return true;
   return (rule.programRes ?? []).some((re) => re.test(program));
 }
 

@@ -14,6 +14,7 @@ import {
   readJson,
   resolveSelection,
   type LoadedRuleSet,
+  type ReadFailure,
 } from "./rulesets";
 import type {
   Action,
@@ -102,14 +103,16 @@ export function loadConfig(
 
   const scopePaths = [options.globalPath ?? globalConfigPath()];
   if (trusted) scopePaths.push(options.projectPath ?? projectConfigPath(cwd));
+  let fatal: string | undefined;
   for (const path of scopePaths) {
-    const file = readJson(path, warnings, "config");
+    const failures: ReadFailure[] = [];
+    const file = readJson(path, warnings, "config", failures);
+    for (const failure of failures) fatal ??= `pi-permission: ${failure.path}: ${failure.reason}`;
     if (!file) continue;
     sources.push(path);
     scopes.push({ path, baseDir: dirname(path), file });
   }
 
-  let fatal: string | undefined;
   const rulesets = new Map<string, LoadedRuleSet>();
   for (const scope of scopes) {
     const shape = shapeError(scope.file, scope.path);

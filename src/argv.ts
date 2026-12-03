@@ -1,5 +1,7 @@
 /** Turns the argv of one simple command into the pieces rules match on. */
 
+import { normalizeProgram } from "./program";
+
 export interface Args {
   program: string;
   positional: string[];
@@ -18,7 +20,7 @@ function programOf(argv: string[]): { program: string; index: number } | undefin
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i] as string;
     if (ASSIGNMENT.test(token)) continue;
-    return { program: token.split("/").pop() as string, index: i };
+    return { program: normalizeProgram(token), index: i };
   }
   return undefined;
 }
