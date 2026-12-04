@@ -351,20 +351,50 @@ export interface TargetOptions {
 }
 
 /** All path targets of a command string, including `cd` tracking and `sh -c`. */
+/** `$NAME` and `${NAME}` replaced by a value assigned in the same command text. */
+function substitute(value: string, vars: Map<string, string>): string {
+  if (!value.includes("$") || vars.size === 0) return value;
+  return value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (whole, braced, bare) => {
+    const found = vars.get((braced ?? bare) as string);
+    return found === undefined ? whole : found;
+  });
+}
+
+/** `X=value` words, which stay valid for the rest of the command string. */
+function assignments(argv: string[]): Array<[string, string]> {
+  const found: Array<[string, string]> = [];
+  for (const word of argv) {
+    const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(word);
+    if (match) found.push([match[1] as string, match[2] as string]);
+  }
+  return found;
+}
+
 export function collectTargets(command: string, cwd: string, options: TargetOptions = {}): PathTarget[] {
   const targets: PathTarget[] = [];
   const seen = options.seen ?? new Set<string>();
+  const vars = new Map<string, string>();
   let current = cwd;
 
   for (const simple of tokenize(command)) {
-    const argv = unlayer(simple.argv);
+    for (const [name, value] of assignments(simple.argv)) vars.set(name, value);
+    // A word the shell expands carries the value assigned above; a quoted literal
+    // stays literal, which is what the word metadata records.
+    const expand = (word: string, index: number) =>
+      simple.words[index]?.expansion === true ? substitute(word, vars) : word;
+    const expanded: typeof simple = {
+      ...simple,
+      argv: simple.argv.map(expand),
+      redirects: simple.redirects.map((redirect) => ({ ...redirect, target: substitute(redirect.target, vars) })),
+    };
+    const argv = unlayer(expanded.argv);
     const args = argv ? parseArgs(argv) : undefined;
     if (!args) {
       // A segment with no program word can still write: `> .env`.
-      for (const target of redirectTargets(simple, current)) targets.push(pin(target, current, cwd));
+      for (const target of redirectTargets(expanded, current)) targets.push(pin(target, current, cwd));
       continue;
     }
-    const peeled = { ...simple, argv };
+    const peeled = { ...expanded, argv };
     for (const target of targetsOf(args, peeled, current)) targets.push(pin(target, current, cwd));
     const script = scriptAfterC(argv);
     const scriptKey = script === undefined ? "" : `${current}\u0000${scriptHash(script)}`;

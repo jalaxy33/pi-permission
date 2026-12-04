@@ -66,6 +66,23 @@ function isPathProgram(word: string): boolean {
   return word.includes("/") || word.startsWith(".");
 }
 
+/**
+ * An alias defined in the command text runs a command the gate never sees:
+ * `git -c alias.x='…'`, `git config alias.x …`, or the shell's `alias`.
+ */
+function aliasDefinition(simple: SimpleCommand, args: Args | undefined): string | undefined {
+  const words = simple.argv;
+  for (let index = 0; index + 1 < words.length; index += 1) {
+    if (words[index] === "-c" && /^alias\.[^=]+=/.test(words[index + 1] as string)) return words[index + 1];
+  }
+  if (args === undefined) return undefined;
+  if (args.program === "alias") return words.slice(1).join(" ") || undefined;
+  if (args.program === "git" && args.positional[0] === "config" && (args.positional[1] ?? "").startsWith("alias.")) {
+    return args.positional.slice(1).join(" ");
+  }
+  return undefined;
+}
+
 /** A program name built from a substitution, escape or glob is not a name. */
 function isLiteralProgram(meta: WordMeta | undefined): boolean {
   if (!meta) return true;
@@ -315,6 +332,13 @@ export function decide(
       mergeInto(
         merged,
         askFact(facts, "runner-operand", argv.join(" "), options.trace, fallback) ?? verdict("allow", false),
+      );
+    }
+    const alias = aliasDefinition(simple, args);
+    if (alias !== undefined) {
+      mergeInto(
+        merged,
+        askFact(facts, "alias-definition", alias, options.trace, fallback) ?? verdict("allow", false),
       );
     }
     mergeInto(merged, decideOne(argv, rules, fallback, options.trace));

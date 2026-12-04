@@ -93,6 +93,7 @@ export interface CommandsSection {
  * such a fact, so a rule naming it means something exact.
  */
 export type FactKind =
+  | "alias-definition"
   | "program-name"
   | "program-path"
   | "runner-operand"
@@ -103,6 +104,7 @@ export type FactKind =
   | "unparsed-tool";
 
 export const FACT_KINDS: FactKind[] = [
+  "alias-definition",
   "program-name",
   "program-path",
   "runner-operand",

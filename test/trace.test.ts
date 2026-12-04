@@ -131,6 +131,22 @@ describe("an unreadable fact is decided by a config rule", () => {
     expect(trace.some((entry) => entry.source.kind === "fact" && entry.source.fact === "runner-operand")).toBe(true);
   });
 
+  test("an alias defined in the command text is recorded as unread", () => {
+    for (const command of [
+      "git -c alias.fp='push --force' fp",
+      "git config alias.fp 'push --force'",
+      "alias fp='git push --force'",
+    ]) {
+      const { trace, sink } = collect();
+      decide(command, empty, "allow", 0, { trace: sink });
+      const recorded = trace.some((entry) => entry.source.kind === "fact" && entry.source.fact === "alias-definition");
+      expect([command, recorded]).toEqual([command, true]);
+    }
+    const { trace, sink } = collect();
+    decide("git -c user.name=x commit", empty, "allow", 0, { trace: sink });
+    expect(trace.some((entry) => entry.source.kind === "fact" && entry.source.fact === "alias-definition")).toBe(false);
+  });
+
   test("a program that runs stdin is judged by that text", () => {
     const item = workspace("pi-permission-stdin-");
     item.config({ preset: "cautious" });

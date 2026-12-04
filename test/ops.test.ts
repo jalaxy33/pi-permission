@@ -116,6 +116,14 @@ describe("gap fixes", () => {
     expect(collectTargets("git clone https://x/y dir", project)).toEqual([{ path: "dir", op: "write" }]);
   });
 
+  test("expands a variable assigned in the same command text", () => {
+    expect(collectTargets('X=~/.ssh/id_rsa; cat "$X"', project)).toEqual([{ path: "~/.ssh/id_rsa", op: "read" }]);
+  });
+
+  test("leaves a quoted variable literal", () => {
+    expect(collectTargets("X=.env; cat '$X'", project)).toEqual([]);
+  });
+
   test("expands visible globs", () => {
     expect(collectTargets("cat *.pem", project)).toEqual([{ path: "server.pem", op: "read" }]);
   });
