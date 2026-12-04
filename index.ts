@@ -49,7 +49,8 @@ export default async function permission(pi: ExtensionAPI) {
     if (!ctx.hasUI || session === "") return;
     stopWatch = startWatch({
       sessionId: session,
-      canShow: () => ctx.isIdle?.() !== false,
+      // No busy guard: the case this exists for is a parent waiting on the
+      // subagent that is asking, and that parent is busy by definition.
       show: (question) =>
         showLocal(
           {
