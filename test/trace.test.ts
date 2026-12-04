@@ -42,7 +42,7 @@ describe("a trace records the decision without changing it", () => {
       const config = item.load();
       for (const command of ["git push", "rm -rf build", "docker run --privileged x", "cat .env", "ls"]) {
         const { trace, sink } = collect();
-        evaluate(config, "bash", { command }, item.project, () => false, sink);
+        evaluate(config, "bash", { command }, item.project, sink);
         const ids = new Set([
           ...config.commands.deny.map((rule) => rule.id),
           ...config.commands.ask.map((rule) => rule.id),
@@ -131,7 +131,7 @@ describe("the gate traces the layers above the command", () => {
       defaultPermission: { commands: "allow", paths: "ask" },
     };
     const { trace, sink } = collect();
-    evaluate(config, "bash", { command: "cat .env" }, "/tmp", () => false, sink);
+    evaluate(config, "bash", { command: "cat .env" }, "/tmp", sink);
     expect(trace).toContainEqual({
       where: "paths",
       action: "ask",
@@ -140,19 +140,10 @@ describe("the gate traces the layers above the command", () => {
     });
   });
 
-  test("a session grant is named, so a silent allow is never unexplained", () => {
-    const rules = { deny: [], ask: compileRules([{ id: "git-push", program: "git", subcommand: ["push"] }]).rules, allow: [] };
-    const config: ResolvedConfig = { ...base, commands: rules };
-    const { trace, sink } = collect();
-    const decision = evaluate(config, "bash", { command: "git push" }, "/tmp", () => true, sink);
-    expect(decision).toEqual({ kind: "allow" });
-    expect(trace).toContainEqual({ where: "command", action: "allow", source: { kind: "grant" }, subject: scriptHash("git push") });
-  });
-
   test("a fatal config is named", () => {
     const config: ResolvedConfig = { ...base, fatal: "pi-permission: bad config" };
     const { trace, sink } = collect();
-    expect(evaluate(config, "bash", { command: "ls" }, "/tmp", () => false, sink).kind).toBe("block");
+    expect(evaluate(config, "bash", { command: "ls" }, "/tmp", sink).kind).toBe("block");
     expect(trace).toEqual([{ where: "fatal", action: "deny", source: { kind: "fatal" }, subject: "pi-permission: bad config" }]);
   });
 
@@ -162,7 +153,7 @@ describe("the gate traces the layers above the command", () => {
       ...base,
       facts: { ask: [{ id: "unreadable-unparsed-tool", fact: "unparsed-tool", reason: "not parsed" }] },
     };
-    expect(evaluate(config, "powershell", { command: "Get-ChildItem" }, "/tmp", () => false, sink).kind).toBe("prompt");
+    expect(evaluate(config, "powershell", { command: "Get-ChildItem" }, "/tmp", sink).kind).toBe("prompt");
     expect(trace).toContainEqual({
       where: "command",
       action: "ask",

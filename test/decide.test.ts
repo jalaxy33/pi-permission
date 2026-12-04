@@ -144,13 +144,6 @@ describe("decide", () => {
     }
   });
 
-  test("grant keys ignore combined short-flag order", () => {
-    const first = run("rm -fr dist");
-    const second = run("rm -rf dist");
-    expect(first.grants).toEqual(second.grants);
-    expect(first.grants[0]).toMatch(/^rule:rm-recursive:[0-9a-f]{16}$/);
-  });
-
   test("reports reasons and terminate for deny rules", () => {
     const verdict = run("git filter-branch --all");
     expect(verdict.reasons.length).toBeGreaterThan(0);
@@ -168,17 +161,14 @@ describe("defaultPermission.commands", () => {
     const verdict = decide("mytool --x a", config.commands, "ask");
     expect(verdict.action).toBe("ask");
     expect(verdict.matched).toBe(false);
-    expect(verdict.grants).toHaveLength(1);
-    expect(verdict.grants[0]).toMatch(/^default:[0-9a-f]{16}$/);
     expect(verdict.reasons).toEqual(["no command rule allows mytool"]);
   });
 
-  test("a matched rule keeps its own grant", () => {
+  test("a matched rule keeps its own reason", () => {
     const verdict = decide("git push", config.commands, "ask");
     expect(verdict.action).toBe("ask");
     expect(verdict.matched).toBe(true);
-    expect(verdict.grants).toHaveLength(1);
-    expect(verdict.grants[0]).toMatch(/^rule:git-push:[0-9a-f]{16}$/);
+    expect(verdict.reasons).toEqual(["updates the remote"]);
   });
 
   test("cd is structural and never blocked", () => {
@@ -197,7 +187,6 @@ describe("defaultPermission.commands", () => {
   test("the strictest command in a chain wins", () => {
     const verdict = decide("mytool && sudo ls", config.commands, "ask");
     expect(verdict.action).toBe("ask");
-    expect(verdict.grants.some((key) => key.startsWith("default:"))).toBe(true);
-    expect(verdict.grants.some((key) => key.startsWith("rule:sudo:"))).toBe(true);
+    expect(verdict.reasons).toEqual(["no command rule allows mytool", "privilege escalation"]);
   });
 });

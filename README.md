@@ -25,7 +25,6 @@ Then run `/reload`.
 | Key | Action |
 |---|---|
 | `y` / `Enter` | allow once |
-| `a` | allow this rule with these flags, this rule and operation, or this path, for the rest of the session |
 | `n` / `Esc` / `Ctrl+C` | deny; the turn continues |
 | `s` | deny and stop the turn |
 | `j` / `k` / `↑` / `↓` · `o` | scroll · expand the command |
@@ -36,7 +35,7 @@ Without a UI, a call that would ask is blocked.
 
 | Command | Action |
 |---|---|
-| `/permission` | active preset, rulesets, defaults, sources, warnings |
+| `/permission` | active preset, rulesets, defaults, sources, warnings; `/permission:check <command>` explains one decision |
 | `/permission:reload` | re-read the config without restarting pi |
 
 ## Configuration
@@ -80,7 +79,7 @@ The default is `standard`.
 | `irreversible` | git history rewrites, `dd of=`, `mkfs*`, `wipefs`, `blkdiscard`, `fdisk`, `shred` |
 | `secrets` | `.env` files and private keys |
 | `privilege` | `sudo`, `doas`, `pkexec`, privileged containers, recursive `chmod 777`/`chown` |
-| `bulk-delete` | `rm -r`, `find -delete`, `xargs rm`, `truncate`, `rsync --delete`, `git clean`, stash drop, worktree remove |
+| `bulk-delete` | `rm -r`, `truncate`, `rsync --delete`, `git clean`, stash drop, worktree remove (find/xargs are covered by `dynamic-exec`) |
 | `git-local` | `commit`, `merge`, `reset --hard`, discard, branch and tag delete |
 | `git-remote` | `git push`; `--force-with-lease` stays allowed |
 | `publish` | package publishing, `gh delete` |
@@ -96,13 +95,14 @@ A guard, not a sandbox: it reads the command text, and a program's own behaviour
 
 - Not covered: code downloaded and run later (`npx`, `at`, `cron`), project scripts (`make`, `npm run`), `rm` without `-r`, a program that is itself a script (`./deploy`).
 - `ssh host cmd` and `docker exec …` ask, together with `cmd.exe` and `pwsh`; a bare `ssh host` does not, but `ssh -p 2222 host` does, because the gate has no option table for `ssh`.
-- A script on a pipe (`curl … | bash`) asks and cannot be granted; a redirect or a here-string can, because the text is on disk or in the command. `python job.py` asks once per script file; a changed file asks again.
+- A script on a pipe (`curl … | bash`) asks; so does a redirect or a here-string, because the gate reads what it can see. `python job.py` asks each time; a changed file asks again as a different decision.
+- Every `ask` asks on every call: nothing is remembered between calls.
 - Reads outside the workspace pass; only a path rule stops them.
 - Only `bash`, `powershell` and the file tools are inspected.
 
 ## Checking one command
 
-`/permission:check <command>` in a session, or `bun src/explain.ts -- '<command>'` outside it, prints the decision and the trace behind it: the rules that matched, the facts, the grant keys, and which rulesets are active. `--json`, `--cwd DIR`, `--home DIR`, `--trusted` and `--grant KEY` are available.
+`/permission:check <command>` in a session, or `bun src/explain.ts -- '<command>'` outside it, prints the decision and the trace behind it: the rules that matched, the facts, and which rulesets are active. `--json`, `--cwd DIR`, `--home DIR` and `--trusted` are available.
 
 ## Development
 

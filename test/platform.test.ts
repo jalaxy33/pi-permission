@@ -94,8 +94,6 @@ describe("the powershell tool is not parsed", () => {
     expect(decision.kind).toBe("prompt");
     if (decision.kind === "prompt") {
       expect(decision.reason).toContain("not parsed");
-      expect(decision.grantKeys).toHaveLength(1);
-      expect(decision.grantKeys[0]).toMatch(/^fact:unreadable-unparsed-tool:[0-9a-f]{16}$/);
     }
   });
 

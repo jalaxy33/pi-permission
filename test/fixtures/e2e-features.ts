@@ -48,9 +48,8 @@ function project(name: string, config?: unknown) {
   if (config !== undefined) writeFileSync(configPath, JSON.stringify(config, null, 2));
 
   const resolved = loadConfig(proj, true, { globalPath, projectPath: configPath });
-  const run = (toolName: string, input: Record<string, unknown>, grants: string[] = []) =>
-    evaluate(resolved, toolName, input, proj, (key) => grants.includes(key));
-  const bash = (command: string, grants: string[] = []) => run("bash", { command }, grants);
+  const run = (toolName: string, input: Record<string, unknown>) => evaluate(resolved, toolName, input, proj);
+  const bash = (command: string) => run("bash", { command });
   return { proj, configPath, resolved, run, bash };
 }
 
@@ -128,9 +127,7 @@ const kind = (decision: { kind: string }) => decision.kind;
   check("d5 the workspace wildcard stays quiet", kind(ask.run("read", { path: join(ask.proj, "lib", "app.ts") })) === "allow");
   const unlisted = ask.run("read", { path: join(work, "unlisted.txt") });
   check("d6 a path outside the workspace prompts", unlisted.kind === "prompt" && unlisted.title === "Unlisted path", unlisted);
-  const key = (unlisted as { grantKeys: string[] }).grantKeys[0]!;
-  check("d7 the prompt grants that exact path", kind(ask.run("read", { path: join(work, "unlisted.txt") }, [key])) === "allow");
-  check("d8 the grant does not cover another path", kind(ask.run("read", { path: join(work, "other.txt") }, [key])) === "prompt");
+  check("d7 the same path asks again", kind(ask.run("read", { path: join(work, "unlisted.txt") })) === "prompt");
 }
 
 // ------------------------------------------------------------ outsideCwd
@@ -148,8 +145,8 @@ const kind = (decision: { kind: string }) => decision.kind;
   check("o3 read outside passes", kind(p.run("read", { path: join(work, "loose.txt") })) === "allow");
   check("o4 allowPaths passes", kind(p.run("write", { path: join(shared, "button.tsx") })) === "allow");
   check("o5 /tmp is allowed by default", kind(p.run("write", { path: "/tmp/pi-permission-loose.txt" })) === "allow");
-  check("o6 a grant covers the exact path", kind(p.run("write", { path: join(work, "a", "b.txt") }, [`outside:${join(work, "a", "b.txt")}`])) === "allow");
-  check("o7 the grant does not cover a sibling", kind(p.run("write", { path: join(work, "c.txt") }, [`outside:${join(work, "a", "b.txt")}`])) === "prompt");
+  check("o6 a write outside asks", kind(p.run("write", { path: join(work, "a", "b.txt") })) === "prompt");
+  check("o7 the same write asks again", kind(p.run("write", { path: join(work, "a", "b.txt") })) === "prompt");
 
   symlinkSync(join(work, "loose.txt"), join(p.proj, "escape-link"));
   check("o8 symlink to outside asks", kind(p.run("write", { path: "escape-link" })) === "prompt");
@@ -194,10 +191,7 @@ const kind = (decision: { kind: string }) => decision.kind;
   const ask = project("command-ask", { preset: "standard", defaultPermission: { commands: "ask", paths: "allow" } });
   const decision = ask.bash("mytool --x a");
   check("f1 an unmatched program prompts", decision.kind === "prompt" && decision.title === "Unmatched command", decision);
-  const key = (decision as { grantKeys: string[] }).grantKeys[0]!;
-  check("f2 the grant is keyed by the command line", key.startsWith("default:") && !key.includes("mytool"), key);
-  check("f3 the grant allows that command line", kind(ask.bash("mytool --x a", [key])) === "allow");
-  check("f3b another command line still asks", kind(ask.bash("mytool --x b", [key])) === "prompt");
+  check("f2 the same command asks again", ask.bash("mytool --x a").kind === "prompt");
   check("f4 a matched ask keeps its own title", ask.bash("sudo ls").kind === "prompt" && (ask.bash("sudo ls") as { title: string }).title === "Dangerous command");
 
   const deny = project("command-deny", { preset: "standard", defaultPermission: { commands: "deny", paths: "allow" } });
@@ -290,18 +284,15 @@ async function harness(
 }
 
 {
-  const h = await harness("prompt-session", { paths: [{ id: "secrets-env", patterns: [".env"], action: "ask" }] }, { hasUI: true, keys: ["a", "a"] });
+  const h = await harness("prompt-session", { paths: [{ id: "secrets-env", patterns: [".env"], action: "ask" }] }, { hasUI: true, keys: ["y", "n"] });
   await h.start();
-  check("u1 a allows the first call", (await h.call("read", { path: join(work, "prompt-session", ".env") })) === undefined);
-  check("u2 a keeps the call allowed", (await h.call("read", { path: join(work, "prompt-session", ".env") })) === undefined);
-  check("u3 only one prompt for both calls", h.asked.length === 1, h.asked);
+  check("u1 y allows once", (await h.call("read", { path: join(work, "prompt-session", ".env") })) === undefined);
+  const again = await h.call("read", { path: join(work, "prompt-session", ".env") });
+  check("u2 the next call asks again", again?.block === true, again);
+  check("u3 both calls prompted", h.asked.length === 2, h.asked);
   h.notes.length = 0;
   await h.permission();
-  check("u4 /permission shows the grant", h.notes.some((note) => note.includes("session grants: 1")), h.notes);
-  await h.start();
-  h.notes.length = 0;
-  await h.permission();
-  check("u5 a new session clears grants", h.notes.some((note) => note.includes("session grants: 0")), h.notes);
+  check("u4 /permission reports no session grants", !h.notes.some((note) => note.includes("session grants")), h.notes);
 }
 
 {
@@ -322,11 +313,12 @@ async function harness(
 }
 
 {
-  const h = await harness("prompt-rpc", { paths: [{ id: "secrets-env", patterns: [".env"], action: "ask" }] }, { hasUI: true, mode: "rpc", keys: ["Allow for this session", "Allow for this session"] });
+  const h = await harness("prompt-rpc", { paths: [{ id: "secrets-env", patterns: [".env"], action: "ask" }] }, { hasUI: true, mode: "rpc", keys: ["Allow once", "Deny"] });
   await h.start();
   check("u11 rpc allows through select", (await h.call("read", { path: join(work, "prompt-rpc", ".env") })) === undefined);
-  check("u12 rpc remembers the session choice", (await h.call("read", { path: join(work, "prompt-rpc", ".env.local") })) === undefined);
-  check("u13 select was used once", h.asked.length === 1, h.asked);
+  const second = await h.call("read", { path: join(work, "prompt-rpc", ".env") });
+  check("u12 the next call asks again", second?.block === true, second);
+  check("u13 select was used twice", h.asked.length === 2, h.asked);
 }
 
 {
@@ -338,13 +330,13 @@ async function harness(
 }
 
 {
-  const h = await harness("prompt-outside", { outsideCwd: { mode: "ask" } }, { hasUI: true, keys: ["a", "a"] });
+  const h = await harness("prompt-outside", { outsideCwd: { mode: "ask" } }, { hasUI: true, keys: ["y", "y", "y"] });
   await h.start();
   const outsideDir = join(work, "granted");
-  check("u16 outside write allowed", (await h.call("write", { path: join(outsideDir, "a.txt") })) === undefined);
-  check("u17 the grant covers that path again", (await h.call("write", { path: join(outsideDir, "a.txt") })) === undefined);
-  check("u18 a sibling asks again", (await h.call("write", { path: join(outsideDir, "b.txt") })) === undefined);
-  check("u19 two prompts, one per path", h.asked.length === 2, h.asked);
+  check("u16 y allows the outside write", (await h.call("write", { path: join(outsideDir, "a.txt") })) === undefined);
+  check("u17 the same write asks again", (await h.call("write", { path: join(outsideDir, "a.txt") })) === undefined);
+  check("u18 a sibling asks too", (await h.call("write", { path: join(outsideDir, "b.txt") })) === undefined);
+  check("u19 one prompt per write", h.asked.length === 3, h.asked);
 }
 
 {

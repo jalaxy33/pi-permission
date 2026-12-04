@@ -1,17 +1,15 @@
-/** Confirmation prompt built from pi-tui components, plus per-session grants. */
+/** Confirmation prompt built from pi-tui components. */
 
 import { DynamicBorder } from "@earendil-works/pi-coding-agent";
 import { Container, Key, matchesKey, Spacer, Text, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
-export type Choice = "allow" | "allow-session" | "deny" | "stop";
+export type Choice = "allow" | "deny" | "stop";
 
 export type Outcome = { block: false } | { block: true; reason: string };
 
 const KEYS: Record<string, Choice> = {
   y: "allow",
   Y: "allow",
-  a: "allow-session",
-  A: "allow-session",
   n: "deny",
   N: "deny",
   s: "stop",
@@ -46,26 +44,6 @@ export type CustomPrompt = (
 ) => Promise<unknown>;
 
 export type SelectPrompt = (title: string, options: string[]) => Promise<string | undefined>;
-
-export class SessionGrants {
-  private granted = new Set<string>();
-
-  has(command: string): boolean {
-    return this.granted.has(command);
-  }
-
-  add(command: string): void {
-    this.granted.add(command);
-  }
-
-  clear(): void {
-    this.granted.clear();
-  }
-
-  get size(): number {
-    return this.granted.size;
-  }
-}
 
 interface Theme {
   fg?: (name: string, text: string) => string;
@@ -115,7 +93,6 @@ function createPromptComponent(
   command: string,
   reason: string,
   title: string,
-  canRemember: boolean,
   theme: unknown,
   tui: unknown,
   done: Done,
@@ -166,11 +143,10 @@ function createPromptComponent(
       const below = rows.length - scroll - visible.length;
 
       const toggle = expanded ? "o collapse" : "o expand";
-      const session = canRemember ? " · a session" : "";
       const variants = [
-        `y/Enter allow${session} · n deny · s stop · esc cancel${maxScroll > 0 ? " · j/k scroll" : ""} · ${toggle}`,
-        `y/Enter allow${session} · n deny · s stop · esc${maxScroll > 0 ? " · j/k" : ""} · ${toggle}`,
-        `y/Enter${canRemember ? " · a" : ""} · n · s${maxScroll > 0 ? " · j/k" : ""} · esc · ${toggle}`,
+        `y/Enter allow · n deny · s stop · esc cancel${maxScroll > 0 ? " · j/k scroll" : ""} · ${toggle}`,
+        `y/Enter allow · n deny · s stop · esc${maxScroll > 0 ? " · j/k" : ""} · ${toggle}`,
+        `y/Enter · n · s${maxScroll > 0 ? " · j/k" : ""} · esc · ${toggle}`,
       ];
       const keyHint = variants.find((candidate) => candidate.length <= w - 2) ?? variants[variants.length - 1];
       hint.setText(dim(` ${keyHint}`));
@@ -219,16 +195,8 @@ function createPromptComponent(
   };
 }
 
-/**
- * "Allow for this session" only appears when there is a key to remember.
- * A decision without a subject cannot be remembered, and offering the choice
- * would silently allow once instead.
- */
-function optionsFor(canRemember: boolean): { labels: string[]; choices: Choice[] } {
-  return canRemember
-    ? { labels: ["Allow once", "Allow for this session", "Deny", "Deny and stop"], choices: ["allow", "allow-session", "deny", "stop"] }
-    : { labels: ["Allow once", "Deny", "Deny and stop"], choices: ["allow", "deny", "stop"] };
-}
+const OPTIONS = ["Allow once", "Deny", "Deny and stop"];
+const CHOICES: Choice[] = ["allow", "deny", "stop"];
 
 export interface PromptRequest {
   command: string;
@@ -236,9 +204,6 @@ export interface PromptRequest {
   /** Heading line; defaults to "Dangerous command". */
   title?: string;
   hasUI: boolean;
-  grants: SessionGrants;
-  /** Session grant keys; defaults to the command string. */
-  grantKeys?: string[];
   custom?: CustomPrompt;
   select?: SelectPrompt;
   abort: () => void;
@@ -247,11 +212,6 @@ export interface PromptRequest {
 function resolveChoice(choice: Choice | undefined, request: PromptRequest): Outcome {
   const { command, reason } = request;
   if (choice === "allow") return { block: false };
-  if (choice === "allow-session") {
-    const keys = request.grantKeys ?? [command];
-    for (const key of keys) request.grants.add(key);
-    return { block: false };
-  }
   if (choice === "stop") {
     request.abort();
     return { block: true, reason: `pi-permission: denied and stopped (${reason})` };
@@ -266,12 +226,10 @@ export async function ask(request: PromptRequest): Promise<Outcome> {
     return { block: true, reason: `pi-permission (no UI to confirm): ${reason}. Ask the user to run it.` };
   }
 
-  const canRemember = (request.grantKeys ?? [command]).length > 0;
-
   if (request.custom) {
     const choice = (await request.custom(
       (tui, theme, _keybindings, done) =>
-        createPromptComponent(command, reason, request.title ?? "Dangerous command", canRemember, theme, tui, done),
+        createPromptComponent(command, reason, request.title ?? "Dangerous command", theme, tui, done),
       { blocked: { kind: "permission", message: `pi-permission: ${reason}` } },
     )) as Choice | undefined;
     return resolveChoice(choice, request);
@@ -279,10 +237,9 @@ export async function ask(request: PromptRequest): Promise<Outcome> {
 
   if (request.select) {
     const body = command.replace(/\n/g, "\n    ");
-    const { labels, choices } = optionsFor(canRemember);
-    const picked = await request.select(`pi-permission: ${reason}\n\n    ${body}`, [...labels]);
-    const index = labels.indexOf(picked ?? "");
-    return resolveChoice(index >= 0 ? choices[index] : undefined, request);
+    const picked = await request.select(`pi-permission: ${reason}\n\n    ${body}`, [...OPTIONS]);
+    const index = OPTIONS.indexOf(picked ?? "");
+    return resolveChoice(index >= 0 ? CHOICES[index] : undefined, request);
   }
 
   return { block: true, reason: `pi-permission (no UI to confirm): ${reason}. Ask the user to run it.` };

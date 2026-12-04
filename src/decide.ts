@@ -27,13 +27,12 @@ export function askFact(facts: FactRule[], kind: FactKind, subject: string, trac
     trace?.({ where: "command", action: "ask", source: { kind: "rule", section: "ask", id: rule.id }, subject });
     const reason = rule.reason ?? rule.id;
     if (!result.reasons.includes(reason)) result.reasons.push(reason);
-    if (subject !== "") result.grants.push(`fact:${rule.id}:${subject}`);
   }
   return result;
 }
 
 function verdict(action: Action, matched: boolean): Verdict {
-  return { action, reasons: [], grants: [], terminate: false, matched };
+  return { action, reasons: [], terminate: false, matched };
 }
 
 /**
@@ -168,33 +167,6 @@ export function decideInput(
   return undefined;
 }
 
-/**
- * The command as one canonical string: flags sorted, words in order. Two
- * spellings of the same command (`rm -fr x`, `rm -rf x`) are one decision.
- */
-function commandLine(args: Args): string {
-  // A cluster is already present as its letters (`-rf` comes with `-r`, `-f`),
-  // so dropping it keeps flag order and clustering out of the key.
-  const flags = [...args.flags]
-    .filter((flag) => flag.startsWith("-") && !/^-[A-Za-z0-9]{2,}$/.test(flag))
-    .sort();
-  return [args.program, ...flags, ...args.positional].join(" ");
-}
-
-/**
- * An approval names the command line the user saw, and nothing wider: the
- * same rule on another line is a new decision. Approving one command must
- * never cover a command that was not shown.
- */
-function grantKey(rule: CompiledRule, args: Args): string {
-  return `rule:${rule.id}:${scriptHash(commandLine(args))}`;
-}
-
-/** The fallback names the line too, for the same reason. */
-function fallbackGrant(args: Args): string {
-  return `default:${scriptHash(commandLine(args))}`;
-}
-
 function decideOne(argv: string[], rules: GateRules, fallback: Action, trace?: Trace): Verdict {
   const args = parseArgs(argv);
   // A line of assignments has no program; there is nothing to ask about.
@@ -227,7 +199,6 @@ function decideOne(argv: string[], rules: GateRules, fallback: Action, trace?: T
     for (const rule of ask) ruleTrace(trace, "ask", rule.id, args.program);
     const result = verdict("ask", true);
     result.reasons = ask.map((rule) => rule.reason ?? rule.id);
-    result.grants = ask.map((rule) => grantKey(rule, args));
     return result;
   }
 
@@ -236,12 +207,11 @@ function decideOne(argv: string[], rules: GateRules, fallback: Action, trace?: T
 
   const result = verdict(fallback, false);
   result.reasons = [`no command rule allows ${args.program}`];
-  if (fallback === "ask") result.grants = [fallbackGrant(args)];
   return result;
 }
 
 export function mergeVerdicts(left: Verdict, right: Verdict): Verdict {
-  const merged: Verdict = { ...left, reasons: [...left.reasons], grants: [...left.grants] };
+  const merged: Verdict = { ...left, reasons: [...left.reasons] };
   mergeInto(merged, right);
   return merged;
 }
@@ -249,9 +219,6 @@ export function mergeVerdicts(left: Verdict, right: Verdict): Verdict {
 function mergeInto(target: Verdict, source: Verdict): void {
   for (const reason of source.reasons) {
     if (!target.reasons.includes(reason)) target.reasons.push(reason);
-  }
-  for (const grant of source.grants) {
-    if (!target.grants.includes(grant)) target.grants.push(grant);
   }
   if (RANK[source.action] > RANK[target.action]) target.action = source.action;
   if (source.terminate) target.terminate = true;
@@ -284,7 +251,7 @@ export function decide(
   depth = 0,
   options: DecideOptions = {},
 ): Verdict {
-  const merged: Verdict = { action: "allow", reasons: [], grants: [], terminate: false, matched: false };
+  const merged: Verdict = { action: "allow", reasons: [], terminate: false, matched: false };
 
   // A fresh set per top-level call, shared down the recursion: a script that
   // names itself stops instead of repeating, and a repeated verdict adds

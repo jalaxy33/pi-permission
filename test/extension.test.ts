@@ -103,12 +103,11 @@ describe("extension", () => {
     expect(env.asked.length).toBe(2);
   });
 
-  test("session grant skips the same command and keeps a different path asking", async () => {
-    const env = await setup({ hasUI: true, keys: ["a", "a"] });
+  test("the same command asks again", async () => {
+    const env = await setup({ hasUI: true, keys: ["y", "n"] });
     expect(await env.call("rm -r build")).toBeUndefined();
-    expect(await env.call("rm -r build")).toBeUndefined();
-    // The approval named build, so dist is a new decision.
-    expect(await env.call("rm -r dist")).toBeUndefined();
+    const second = await env.call("rm -r build");
+    expect(second?.block).toBe(true);
     expect(env.asked.length).toBe(2);
   });
 
@@ -209,12 +208,11 @@ describe("outside workspace gate", () => {
     expect(await env.callTool("write", { path: outside })).toBeUndefined();
   });
 
-  test("a session grant covers the exact path only", async () => {
-    const env = await setup({ hasUI: true, keys: ["a", "n"] });
+  test("every write outside the workspace asks", async () => {
+    const env = await setup({ hasUI: true, keys: ["y", "n"] });
     expect(await env.callTool("write", { path: outside })).toBeUndefined();
-    expect(await env.callTool("write", { path: outside })).toBeUndefined();
-    const sibling = await env.callTool("write", { path: "/pi-permission-other.txt" });
-    expect(sibling?.block).toBe(true);
+    const second = await env.callTool("write", { path: outside });
+    expect(second?.block).toBe(true);
     expect(env.asked.length).toBe(2);
   });
 

@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { ask, chooseFromKey, SessionGrants } from "../src/prompt";
+import { ask, chooseFromKey } from "../src/prompt";
 
 describe("chooseFromKey", () => {
   test("maps single keys to choices", () => {
     expect(chooseFromKey("y")).toBe("allow");
-    expect(chooseFromKey("a")).toBe("allow-session");
+    expect(chooseFromKey("a")).toBeUndefined();
     expect(chooseFromKey("n")).toBe("deny");
     expect(chooseFromKey("s")).toBe("stop");
     expect(chooseFromKey("Y")).toBe("allow");
@@ -14,13 +14,11 @@ describe("chooseFromKey", () => {
 });
 
 function harness(key: string, command = "rm -r build", reason = "recursive delete") {
-  const grants = new SessionGrants();
   let aborted = 0;
   const request = {
     command,
     reason,
     hasUI: true,
-    grants,
     abort: () => {
       aborted += 1;
     },
@@ -34,20 +32,13 @@ function harness(key: string, command = "rm -r build", reason = "recursive delet
       });
     },
   };
-  return { request, grants, aborted: () => aborted };
+  return { request, aborted: () => aborted };
 }
 
 describe("ask", () => {
-  test("y allows once without a grant", async () => {
+  test("y allows once", async () => {
     const env = harness("y");
     expect(await ask(env.request)).toEqual({ block: false });
-    expect(env.grants.size).toBe(0);
-  });
-
-  test("a allows and records a grant", async () => {
-    const env = harness("a");
-    expect(await ask(env.request)).toEqual({ block: false });
-    expect(env.grants.has("rm -r build")).toBe(true);
   });
 
   test("n denies without aborting", async () => {
@@ -70,12 +61,10 @@ describe("ask", () => {
   });
 
   test("blocks when there is no UI", async () => {
-    const grants = new SessionGrants();
     const outcome = await ask({
       command: "rm -r build",
       reason: "recursive delete",
       hasUI: false,
-      grants,
       abort: () => {},
     });
     expect(outcome.block).toBe(true);
@@ -83,12 +72,10 @@ describe("ask", () => {
   });
 
   test("falls back to select when custom is unavailable", async () => {
-    const grants = new SessionGrants();
     const outcome = await ask({
       command: "npm publish",
       reason: "publishes a package",
       hasUI: true,
-      grants,
       select: async () => "Deny",
       abort: () => {},
     });
@@ -98,14 +85,12 @@ describe("ask", () => {
 
 describe("prompt rendering", () => {
   test("caps long commands and lists the shortcuts", async () => {
-    const grants = new SessionGrants();
     const long = Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n");
     let captured: string[] = [];
     await ask({
       command: long,
       reason: "many lines",
       hasUI: true,
-      grants,
       abort: () => {},
       custom: async (factory: any) =>
         await new Promise((resolve) => {
@@ -122,13 +107,11 @@ describe("prompt rendering", () => {
   });
 
   test("arrows do not deny by accident", async () => {
-    const grants = new SessionGrants();
     let resolved: unknown = "unset";
     await ask({
       command: "rm -r build",
       reason: "recursive delete",
       hasUI: true,
-      grants,
       abort: () => {},
       custom: async (factory: any) =>
         await new Promise<void>((resolve) => {
@@ -146,13 +129,11 @@ describe("prompt rendering", () => {
 
 describe("key handling", () => {
   function feed(keys: string[]) {
-    const grants = new SessionGrants();
     const result: { value: unknown } = { value: "unset" };
     const done = ask({
       command: "rm -r build",
       reason: "recursive delete",
       hasUI: true,
-      grants,
       abort: () => {},
       custom: async (factory: any) =>
         await new Promise<void>((resolve) => {
@@ -195,7 +176,6 @@ describe("layout", () => {
         command: "x".repeat(200),
         reason: "very long command",
         hasUI: true,
-        grants: new SessionGrants(),
         abort: () => {},
         custom: async (factory: any) =>
           await new Promise<void>((resolve) => {
@@ -215,7 +195,6 @@ describe("layout", () => {
       command: "rm -r build",
       reason: "recursive delete",
       hasUI: true,
-      grants: new SessionGrants(),
       abort: () => {},
       custom: async (factory: any) =>
         await new Promise<void>((resolve) => {
@@ -225,7 +204,7 @@ describe("layout", () => {
         }),
     });
     const hint = lines.find((line) => line.includes("esc cancel")) ?? "";
-    for (const key of ["y/Enter allow", "a session", "n deny", "s stop"]) {
+    for (const key of ["y/Enter allow", "n deny", "s stop"]) {
       expect(hint).toContain(key);
     }
   });
@@ -241,7 +220,6 @@ describe("long commands", () => {
       command,
       reason: "long command",
       hasUI: true,
-      grants: new SessionGrants(),
       abort: () => {},
       custom: async (factory: any) =>
         await new Promise<void>((resolve) => {
@@ -276,16 +254,13 @@ describe("long commands", () => {
   });
 });
 
-describe("a decision with nothing to remember", () => {
-  test("offers no session option", async () => {
+describe("the approval is always one call", () => {
+  test("only one kind of approval is offered", async () => {
     const options: string[][] = [];
-    const grants = new SessionGrants();
     await ask({
       command: "Get-ChildItem",
       reason: "this shell's text is not parsed",
       hasUI: true,
-      grants,
-      grantKeys: [],
       abort: () => {},
       select: async (_title, list) => {
         options.push([...list]);
@@ -293,17 +268,14 @@ describe("a decision with nothing to remember", () => {
       },
     });
     expect(options[0]).toEqual(["Allow once", "Deny", "Deny and stop"]);
-    expect(grants.size).toBe(0);
   });
 
-  test("the dialog hint drops the session key too", async () => {
+  test("the dialog hint has no session key", async () => {
     const lines: string[] = [];
     await ask({
       command: "Get-ChildItem",
       reason: "this shell's text is not parsed",
       hasUI: true,
-      grants: new SessionGrants(),
-      grantKeys: [],
       abort: () => {},
       custom: async (factory: any) =>
         await new Promise<void>((resolve) => {

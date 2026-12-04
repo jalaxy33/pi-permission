@@ -2,32 +2,27 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { loadConfig, type ResolvedConfig } from "./src/config";
 import { explain, formatExplanation } from "./src/explain";
 import { evaluate } from "./src/gate";
-import { ask, SessionGrants } from "./src/prompt";
+import { ask } from "./src/prompt";
 
 export default async function permission(pi: ExtensionAPI) {
   let config: ResolvedConfig = loadConfig(process.cwd(), false);
-  const sessionGrants = new SessionGrants();
 
   const reload = (cwd: string, trusted: boolean, notify: (message: string) => void) => {
-    // Grants name decisions made under the old rules; they cannot outlive a reload.
-    sessionGrants.clear();
     config = loadConfig(cwd, trusted);
     for (const warning of config.warnings) notify(`pi-permission: ${warning}`);
   };
 
   pi.on("session_start", (_event, ctx) => {
-    sessionGrants.clear();
     reload(ctx.cwd, ctx.isProjectTrusted(), (message) => ctx.ui.notify(message, "warning"));
   });
 
   const confirm = (
     ctx: { hasUI: boolean; mode: string; ui: any; abort: () => void },
-    request: { command: string; title: string; reason: string; grantKeys: string[] },
+    request: { command: string; title: string; reason: string },
   ) =>
     ask({
       ...request,
       hasUI: ctx.hasUI,
-      grants: sessionGrants,
       // RPC has a no-op custom(); its dialogs go through select().
       custom:
         ctx.mode === "tui" && typeof ctx.ui.custom === "function"
@@ -38,13 +33,7 @@ export default async function permission(pi: ExtensionAPI) {
     });
 
   pi.on("tool_call", async (event, ctx) => {
-    const decision = evaluate(
-      config,
-      event.toolName,
-      event.input as Record<string, unknown>,
-      ctx.cwd,
-      (key) => sessionGrants.has(key),
-    );
+    const decision = evaluate(config, event.toolName, event.input as Record<string, unknown>, ctx.cwd);
 
     if (decision.kind === "allow") return;
     if (decision.kind === "block") {
@@ -55,13 +44,12 @@ export default async function permission(pi: ExtensionAPI) {
       command: decision.label,
       title: decision.title,
       reason: decision.reason,
-      grantKeys: decision.grantKeys,
     });
     return outcome.block ? { block: true, reason: outcome.reason } : undefined;
   });
 
   pi.registerCommand("permission", {
-    description: "Show pi-permission config, composition and session grants",
+    description: "Show pi-permission config and composition",
     handler: async (_args, ctx) => {
       const { deny, ask: askRules, allow } = config.commands;
       const preset = config.preset ? `${config.preset.name} (level ${config.preset.level})` : "none";
@@ -78,7 +66,6 @@ export default async function permission(pi: ExtensionAPI) {
           `rulesets: ${rulesets || "none"}`,
           ...(removed.length > 0 ? [`removed: ${removed.join(", ")}`] : []),
           `sources: ${config.sources.length > 0 ? config.sources.join(", ") : "defaults only"}`,
-          `session grants: ${sessionGrants.size}`,
           ...(config.warnings.length > 0 ? [`warnings:\n  ${config.warnings.join("\n  ")}`] : []),
           ...(config.fatal ? [config.fatal] : []),
         ].join("\n"),
@@ -95,7 +82,7 @@ export default async function permission(pi: ExtensionAPI) {
         ctx.ui.notify("pi-permission: pass a command, for example /permission:check git push", "info");
         return;
       }
-      const explanation = explain(config, "bash", { command }, ctx.cwd, (key) => sessionGrants.has(key));
+      const explanation = explain(config, "bash", { command }, ctx.cwd);
       ctx.ui.notify(formatExplanation(explanation, command), explanation.verdict === "allow" ? "info" : "warning");
     },
   });

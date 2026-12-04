@@ -48,8 +48,6 @@ export interface GateRules {
 export interface Verdict {
   action: Action;
   reasons: string[];
-  /** Session grant keys of the matched ask rules, or of the unmatched fallback. */
-  grants: string[];
   terminate: boolean;
   /** False when the verdict comes from `defaultPermission.commands` instead of a rule. */
   matched: boolean;
@@ -61,8 +59,6 @@ export type TraceSource =
   | { kind: "rule"; section: Section; id: string }
   /** The config's own fallback. */
   | { kind: "default"; scope: "commands" | "paths" | "outside" }
-  /** An approval the user gave earlier in this session. */
-  | { kind: "grant" }
   /** A decision no rule asked for. `label` names the fact it is meant to become. */
   | { kind: "code"; label: string }
   /** The config could not be honored. */

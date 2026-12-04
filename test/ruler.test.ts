@@ -60,7 +60,7 @@ const facts: Call[] = [
 
 function traceOf(config: ResolvedConfig, cwd: string, call: Call): TraceEntry[] {
   const trace: TraceEntry[] = [];
-  evaluate(config, call.tool, call.input, cwd, () => false, (entry) => trace.push(entry));
+  evaluate(config, call.tool, call.input, cwd, (entry) => trace.push(entry));
   return trace;
 }
 

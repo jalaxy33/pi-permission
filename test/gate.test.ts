@@ -17,17 +17,11 @@ const outsideDir = dirname(outside);
 item.config({ preset: "cautious" });
 const config = item.load();
 
-const run = (toolName: string, input: Record<string, unknown>, grants: string[] = []) =>
-  evaluate(config, toolName, input, item.project, (key) => grants.includes(key));
+const run = (toolName: string, input: Record<string, unknown>) =>
+  evaluate(config, toolName, input, item.project);
 
 const withConfig = (patch: Partial<ResolvedConfig>): ResolvedConfig => ({ ...config, ...patch });
 
-/** The keys an approval of this command would remember. */
-function promptKeys(command: string): string[] {
-  const decision = run("bash", { command });
-  if (decision.kind !== "prompt") throw new Error(`${command} did not prompt: ${decision.kind}`);
-  return decision.grantKeys;
-}
 const pathRules = (rules: PathRule[]) => compilePathRules(rules).rules;
 
 describe("command gate", () => {
@@ -49,28 +43,13 @@ describe("command gate", () => {
     });
   });
 
-  test("session grants skip the prompt for that command line", () => {
-    const keys = promptKeys("git push origin main");
-    expect(keys).toHaveLength(1);
-    expect(keys[0]).toMatch(/^rule:git-push:[0-9a-f]{16}$/);
-    expect(run("bash", { command: "git push origin main" }, keys)).toEqual({ kind: "allow" });
+  test("the same command asks again: nothing is remembered", () => {
+    expect(run("bash", { command: "git push origin main" })).toMatchObject({ kind: "prompt" });
+    expect(run("bash", { command: "git push origin main" })).toMatchObject({ kind: "prompt" });
   });
 
-  test("a grant covers the same command line only", () => {
-    const keys = promptKeys("git push --force origin main");
-    expect(run("bash", { command: "git push origin main" }, keys)).toMatchObject({ kind: "prompt" });
-    expect(run("bash", { command: "git push --force origin main" }, keys)).toEqual({ kind: "allow" });
-  });
-
-  test("prompts carry the grant keys of every matched rule", () => {
-    const keys = promptKeys("rm -r build");
-    expect(keys).toHaveLength(1);
-    expect(keys[0]).toMatch(/^rule:rm-recursive:[0-9a-f]{16}$/);
-  });
-
-  test("a granted ask rule does not lift a deny rule elsewhere in the chain", () => {
-    const keys = promptKeys("git push");
-    expect(run("bash", { command: "git push && git filter-repo --force" }, keys)).toMatchObject({ kind: "block" });
+  test("a deny in the chain still wins", () => {
+    expect(run("bash", { command: "git push && git filter-repo --force" })).toMatchObject({ kind: "block" });
   });
 
   test("commands can be disabled wholesale", () => {
@@ -92,13 +71,8 @@ describe("command fallback", () => {
       title: "Unmatched command",
       reason: "no command rule allows mytool",
     });
-    const keys = decision.kind === "prompt" ? decision.grantKeys : [];
-    expect(keys).toHaveLength(1);
-    expect(keys[0]).toMatch(/^default:[0-9a-f]{16}$/);
-    const granted = (key: string) => keys.includes(key);
-    expect(evaluate(ask, "bash", { command: "mytool --x a" }, item.project, granted)).toEqual({ kind: "allow" });
-    // Another line is another decision.
-    expect(evaluate(ask, "bash", { command: "mytool --x b" }, item.project, granted)).toMatchObject({ kind: "prompt" });
+    // No approval is remembered, so the same command prompts again.
+    expect(evaluate(ask, "bash", { command: "mytool --x a" }, item.project)).toMatchObject({ kind: "prompt" });
   });
 
   test("deny blocks everything without an allow rule", () => {
@@ -154,17 +128,14 @@ describe("path rules", () => {
       title: "Protected path",
       reason: `pi-permission: env-ask protects ${join(item.project, ".env")}`,
       label: `read ${join(item.project, ".env")}`,
-      grantKeys: [`path:env-ask:read:${join(item.project, ".env")}`],
     });
   });
 
-  test("a grant covers the rule and operation only", () => {
+  test("a write to an ask path prompts on its own", () => {
     const ask = withConfig({
       paths: pathRules([{ id: "env-ask", patterns: [".env"], action: "ask" }]),
     });
-    expect(
-      evaluate(ask, "bash", { command: "echo x >> .env" }, item.project, (key) => key === `path:env-ask:read:${join(item.project, ".env")}`),
-    ).toMatchObject({ kind: "prompt", grantKeys: [`path:env-ask:write:${join(item.project, ".env")}`] });
+    expect(evaluate(ask, "bash", { command: "echo x >> .env" }, item.project)).toMatchObject({ kind: "prompt" });
   });
 
   test("a deny rule wins over an allow rule", () => {
@@ -189,16 +160,14 @@ describe("path rules", () => {
     });
   });
 
-  test("every ungranted ask rule is carried in the prompt", () => {
+  test("two ask rules on one path still make one prompt", () => {
     const mixed = withConfig({
       paths: pathRules([
         { id: "first", patterns: [".env"], action: "ask" },
         { id: "second", patterns: [".env"], action: "ask" },
       ]),
     });
-    expect(
-      evaluate(mixed, "read", { path: join(item.project, ".env") }, item.project, (key) => key === `path:first:read:${join(item.project, ".env")}`),
-    ).toMatchObject({ kind: "prompt", grantKeys: [`path:second:read:${join(item.project, ".env")}`] });
+    expect(evaluate(mixed, "read", { path: join(item.project, ".env") }, item.project)).toMatchObject({ kind: "prompt" });
   });
 });
 
@@ -224,15 +193,11 @@ describe("path fallback", () => {
     });
   });
 
-  test("an ask fallback grants one exact path", () => {
+  test("an ask fallback prompts for the path", () => {
     const ask = withConfig({ defaultPermission: { commands: "allow", paths: "ask" } });
     const path = join(item.project, "notes.txt");
     const decision = evaluate(ask, "read", { path }, item.project);
-    const key = `path:default:read:${path}`;
-    expect(decision).toMatchObject({ kind: "prompt", grantKeys: [key] });
-    expect(evaluate(ask, "read", { path }, item.project, (grant) => grant === key)).toEqual({
-      kind: "allow",
-    });
+    expect(decision).toMatchObject({ kind: "prompt" });
   });
 
   test("a secret stays denied in whitelist mode", () => {
@@ -254,7 +219,6 @@ describe("outside workspace", () => {
       title: "Outside workspace",
       reason: `outside workspace: ${outside}`,
       label: `write ${outside}`,
-      grantKeys: [`outside:${outside}`],
     });
   });
 
@@ -262,15 +226,10 @@ describe("outside workspace", () => {
     expect(run("read", { path: outside })).toEqual({ kind: "allow" });
   });
 
-  test("an outside grant names one path, not its directory", () => {
-    // Approving `tee /root/.bashrc` must not also approve a sibling write.
-    expect(run("write", { path: outside }, [`outside:${outside}`])).toEqual({ kind: "allow" });
-    expect(run("write", { path: join(outsideDir, "sibling.txt") }, [`outside:${outside}`])).toMatchObject({
-      kind: "prompt",
-    });
-    expect(run("write", { path: join(outsideDir, "nested", "deeper.txt") }, [`outside:${outside}`])).toMatchObject({
-      kind: "prompt",
-    });
+  test("every write outside the workspace asks", () => {
+    expect(run("write", { path: outside })).toMatchObject({ kind: "prompt" });
+    expect(run("write", { path: join(outsideDir, "sibling.txt") })).toMatchObject({ kind: "prompt" });
+    expect(run("write", { path: join(outsideDir, "nested", "deeper.txt") })).toMatchObject({ kind: "prompt" });
   });
 
   test("mode block rejects without prompting", () => {

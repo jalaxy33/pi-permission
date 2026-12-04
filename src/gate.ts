@@ -63,19 +63,10 @@ function isDirectory(path: string): boolean {
   }
 }
 
-/**
- * The session grant for an outside path names that path only. Approving
- * `tee /root/.bashrc` must not also approve `tee /root/.ssh/authorized_keys`;
- * a directory grant belongs in `outsideCwd.allowPaths`, where it is visible.
- */
-function outsideGrantKey(path: string): string {
-  return `outside:${path}`;
-}
-
 export type GateDecision =
   | { kind: "allow" }
   | { kind: "block"; reason: string; terminate?: boolean }
-  | { kind: "prompt"; title: string; reason: string; label: string; grantKeys: string[] };
+  | { kind: "prompt"; title: string; reason: string; label: string };
 
 type Reader = (path: string) => string | undefined;
 
@@ -99,19 +90,10 @@ function toolTargets(
   return { paths: collectTargets(command, cwd, { readScript: read, isFile }), label: command, text: command };
 }
 
-/**
- * The approval names the file: a rule that asks about one path must not
- * approve every other path it could match (`cat a.log` is not `cat b.log`).
- */
-function pathGrantKey(hit: PathHit, op: PathOp, path: string): string {
-  return `path:${hit.rule}:${op}:${path}`;
-}
-
 interface PathAsk {
   op: PathOp;
   path: string;
   reason: string;
-  grantKey: string;
   fromRule: boolean;
 }
 
@@ -120,7 +102,6 @@ function decidePaths(
   config: ResolvedConfig,
   targets: PathTarget[],
   cwd: string,
-  hasGrant: (key: string) => boolean,
   trace?: Trace,
 ): GateDecision | undefined {
   const denyReasons: string[] = [];
@@ -153,7 +134,6 @@ function decidePaths(
           op: target.op,
           path: hit.path,
           reason: hit.reason,
-          grantKey: pathGrantKey(hit, target.op, abs),
           fromRule: true,
         });
       }
@@ -176,7 +156,6 @@ function decidePaths(
       op: target.op,
       path,
       reason,
-      grantKey: `path:default:${target.op}:${path}`,
       fromRule: false,
     });
   }
@@ -184,20 +163,13 @@ function decidePaths(
   const denied = denyReasons[0];
   if (denied) return { kind: "block", reason: denied };
 
-  const pending = asks.filter((ask) => {
-    if (!hasGrant(ask.grantKey)) return true;
-    trace?.({ where: "paths", action: "allow", source: { kind: "grant" }, subject: ask.path });
-    return false;
-  });
-  if (pending.length === 0) return undefined;
-
-  const first = pending[0] as PathAsk;
+  const first = asks[0];
+  if (!first) return undefined;
   return {
     kind: "prompt",
-    title: pending.some((ask) => ask.fromRule) ? "Protected path" : "Unlisted path",
+    title: asks.some((ask) => ask.fromRule) ? "Protected path" : "Unlisted path",
     reason: first.reason,
     label: `${first.op} ${first.path}`,
-    grantKeys: pending.map((ask) => ask.grantKey),
   };
 }
 
@@ -206,7 +178,6 @@ export function evaluate(
   toolName: string,
   input: Record<string, unknown>,
   cwd: string,
-  hasGrant: (key: string) => boolean = () => false,
   trace?: Trace,
 ): GateDecision {
   if (config.fatal) {
@@ -230,7 +201,6 @@ export function evaluate(
       title: "Unparsed shell",
       reason: verdict.reasons.join("; "),
       label: command,
-      grantKeys: verdict.grants,
     };
   }
 
@@ -246,7 +216,7 @@ export function evaluate(
   const targets = toolTargets(toolName, input, cwd, read, isFile);
 
   if (config.enabled.paths && targets) {
-    const decision = decidePaths(config, targets.paths, cwd, hasGrant, trace);
+    const decision = decidePaths(config, targets.paths, cwd, trace);
     if (decision) return decision;
   }
 
@@ -254,10 +224,6 @@ export function evaluate(
     for (const target of targets.paths) {
       const hit = checkOutside(config.outside, target.path, cwd, target.op);
       if (!hit) continue;
-      if (hasGrant(outsideGrantKey(hit.path))) {
-        trace?.({ where: "outside", action: "allow", source: { kind: "grant" }, subject: hit.path });
-        continue;
-      }
       trace?.({
         where: "outside",
         action: hit.mode === "block" ? "deny" : "ask",
@@ -271,7 +237,6 @@ export function evaluate(
         title: "Outside workspace",
         reason,
         label: targets.label,
-        grantKeys: [outsideGrantKey(hit.path)],
       };
     }
   }
@@ -288,10 +253,6 @@ export function evaluate(
     trace,
   });
   if (verdict.action === "allow") return { kind: "allow" };
-  if (verdict.action === "ask" && verdict.grants.length > 0 && verdict.grants.every(hasGrant)) {
-    trace?.({ where: "command", action: "allow", source: { kind: "grant" }, subject: scriptHash(text) });
-    return { kind: "allow" };
-  }
 
   const reason = verdict.reasons.join("; ") || "matched a permission rule";
   if (verdict.action === "deny") {
@@ -303,6 +264,5 @@ export function evaluate(
     title: verdict.matched ? "Dangerous command" : "Unmatched command",
     reason,
     label: text,
-    grantKeys: verdict.grants,
   };
 }

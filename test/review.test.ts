@@ -18,7 +18,6 @@ item.file("job.py", "print(1)\n");
 
 const gate = (command: string) => evaluate(config, "bash", { command }, item.project).kind;
 const action = (command: string) => decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts.ask }).action;
-const grants = (command: string) => decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts.ask }).grants;
 
 describe("bash syntax that used to hide the command", () => {
   test("a subshell is the command inside it", () => {
@@ -100,33 +99,14 @@ describe("a script file is judged, together with what else the command runs", ()
   });
 });
 
-describe("an approval names what was approved", () => {
-  test("an approval names the command line, and nothing wider", () => {
-    expect(grants("terraform apply")).not.toEqual(grants("terraform destroy"));
-    expect(grants("git push origin main")).not.toEqual(grants("git push origin dev"));
-    expect(grants("rm -r build")).not.toEqual(grants("rm -r dist"));
-    expect(grants("sudo ls /root")).not.toEqual(grants("sudo cat /etc/shadow"));
-    expect(grants("git commit -m one")).not.toEqual(grants("git commit -m two"));
-    expect(grants("git add a.txt")).not.toEqual(grants("git add b.txt"));
-  });
-
-  test("the same command line is one key", () => {
-    expect(grants("git push origin main")).toEqual(grants("git push origin main"));
-    // Flag order is a spelling difference, not a different command.
-    expect(grants("rm -fr dist")).toEqual(grants("rm -rf dist"));
-    expect(grants("git push origin main")[0]).toMatch(/^rule:git-push:[0-9a-f]{16}$/);
-  });
-
-  test("one command is gated by one rule, not two packs", () => {
-    // `find -delete` and `xargs rm` used to be claimed by bulk-delete and
-    // dynamic-exec at once, so removing either rule changed nothing.
-    expect(grants("find . -delete")).toHaveLength(1);
-    expect(grants("xargs rm -rf")).toHaveLength(1);
-  });
-
-  test("an unreadable command is keyed by its text", () => {
-    expect(grants('"$CMD" --version')).not.toEqual(grants('"$CMD" rm -rf junk'));
-    expect(grants("r[m] a")).not.toEqual(grants("r[m] b"));
+describe("one command is gated by one rule", () => {
+  test("find and xargs are not claimed twice", () => {
+    // They used to be claimed by bulk-delete and dynamic-exec at once, so
+    // removing either rule changed nothing.
+    const reasons = (command: string) =>
+      decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts.ask }).reasons;
+    expect(reasons("find . -delete")).toHaveLength(1);
+    expect(reasons("xargs rm -rf")).toHaveLength(1);
   });
 });
 
@@ -161,10 +141,5 @@ describe("second review round", () => {
 
   test("`2&>f` keeps the 2 as an argument", () => {
     expect(action("echo hi 2&>f2")).toBe("allow");
-  });
-
-  test("a rule matched on code-carrying flags is keyed by the line", () => {
-    expect(grants("bun -e 'print(1)'")).not.toEqual(grants("bun -e 'evil()'"));
-    expect(grants("docker system prune")).not.toEqual(grants("docker volume rm data"));
   });
 });

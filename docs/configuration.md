@@ -132,7 +132,7 @@ Matching notes:
   - a script that arrives on stdin (`curl … | bash`, `bash < f`, `sh -s`, `<<<`, `<(…)`) is a `script-stdin` fact. A redirect or a here-string gives it a subject, so it can be remembered; a pipe does not.
 - `-c` names inline code and is followed instead of read; when that code also reads stdin (`bash -c 'sh' <<EOF`), it is a `script-stdin` fact. `-n`/`--noexec` parses without running, so neither the script nor its paths are followed. A clustered option keeps working: `bash -euo pipefail -c '…'` is still followed, and `bash -euo pipefail f.sh` still reads `f.sh`. A bare operand that names a file is a script (`bash build`), and one that does not is left to the shell (`bash missing` is not a prompt).
 - Precedence inside one simple command: `deny` → `allow` → `ask` → `defaultPermission.commands`.
-- "Allow for this session" remembers the exact command line: the same words in the same order, with flags in any order and clustered or not (`rm -fr x` is `rm -rf x`). It never covers a command the user was not shown: `sudo ls /root` does not approve `sudo cat /etc/shadow`, `git commit -m a` does not approve `git commit -m b`, and `git push origin main` does not approve `git push origin dev`. Repeating the same line in the session does not ask again; a deny rule still blocks a granted command. A fact rule remembers `fact:<rule id>:<subject>`, where the subject is the file content, the script text or the command line; a fact with no subject (a pipe) offers no session option at all.
+- There is no session approval: a rule marked `ask` asks on every call, and the prompt offers one call only (allow, deny, deny and stop). A deny rule still blocks.
 
 ## Facts
 
@@ -211,7 +211,7 @@ Matching:
 
 For bash commands the gate reads redirections, path arguments of known programs, path-looking arguments of unknown ones, `sed -i`, `mv` sources (as deletes), nested `sh -c` and script files, stopping when a script repeats; `cd` inside the string changes the directory for later commands. Globs are expanded before matching, so `cat .env*` is caught for files that exist; `$VAR` operands match by basename only, with or without a file extension.
 
-"Allow for this session" remembers `path:<rule id>:<op>:<absolute path>`: a read of one file leaves writes, deletes and every other file asking.
+Every ask rule asks every time: approving one call does not approve the next, whatever it is about.
 
 ## `defaultPermission`
 
@@ -228,7 +228,8 @@ What happens when no rule matches:
 | `deny` | only `allow` rules run | only `allow` path rules are reachable |
 
 - Config-level only: a ruleset that carries it is rejected, and a preset never has one.
-- Grants: `default:<program>:<flags>` for commands, `path:default:<op>:<absolute path>` for paths. A path fallback grant covers exactly one path.
+- No grants are remembered: every ask prompts, and the path fallback is no exception.
+- A path fallback prompt names one path; the answer applies to that call.
 - The path fallback does not bypass `outsideCwd`; that gate keeps its own `mode`.
 - With `paths: "deny"`, use an allow rule for the workspace: `{ "id": "workspace", "patterns": ["**"], "action": "allow" }`.
 
@@ -247,7 +248,7 @@ Built-in allow list: `/tmp/**`, `/dev/**`, `~/.pi/agent/**`, `~/.cache/**`, `~/.
 
 Only writes and deletes are checked. Reads outside the workspace are not gated, and `mode: block` does not stop them either; use a path rule for files that must never be read.
 
-Paths are resolved to their real location first, so a symlink inside the workspace that points outside is outside, and the allow list is matched against where the write lands rather than the link itself. A symlinked workspace stays inside. "Allow for this session" remembers the exact path that was approved. A directory grant belongs in `outsideCwd.allowPaths`, where it is written down and visible.
+Paths are resolved to their real location first, so a symlink inside the workspace that points outside is outside, and the allow list is matched against where the write lands rather than the link itself. A symlinked workspace stays inside. Every outside write asks; a directory you want quiet belongs in `outsideCwd.allowPaths`, where it is written down and visible.
 
 ## `enabled`
 

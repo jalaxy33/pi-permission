@@ -26,20 +26,14 @@ const batch = [
 
 describe("explain explains the decision it reports", () => {
   test.each(batch)("%s", (command) => {
-    const grants = new Set<string>();
-    const hasGrant = (key: string) => grants.has(key);
-    expect(explain(config, "bash", { command }, item.project, hasGrant).verdict).toBe(
-      evaluate(config, "bash", { command }, item.project, hasGrant).kind,
+    expect(explain(config, "bash", { command }, item.project).verdict).toBe(
+      evaluate(config, "bash", { command }, item.project).kind,
     );
   });
 
-  test("an approval shows as granted and drops the prompt", () => {
-    const decision = evaluate(config, "bash", { command: "git push" }, item.project);
-    expect(decision.kind).toBe("prompt");
-    const key = decision.kind === "prompt" ? (decision.grantKeys[0] as string) : "";
-    const explanation = explain(config, "bash", { command: "git push" }, item.project, (candidate) => candidate === key);
-    expect(explanation.verdict).toBe("allow");
-    expect(explanation.trace).toContainEqual({ where: "command", action: "allow", source: { kind: "grant" }, subject: expect.any(String) });
+  test("the same command is explained the same way twice", () => {
+    expect(explain(config, "bash", { command: "git push" }, item.project).verdict).toBe("prompt");
+    expect(explain(config, "bash", { command: "git push" }, item.project).verdict).toBe("prompt");
   });
 
   test("the composition is the loaded config", () => {
@@ -54,10 +48,9 @@ describe("explain explains the decision it reports", () => {
     expect(explanation.composition.rulesets.map((entry) => entry.id)).toEqual(config.rulesets.map((entry) => entry.id));
   });
 
-  test("a prompt names what would be granted, and a trace names why", () => {
+  test("a prompt carries the trace that led to it", () => {
     const explanation = explain(config, "bash", { command: "git push" }, item.project);
     expect(explanation.verdict).toBe("prompt");
-    expect(explanation.grantKeys.length).toBeGreaterThan(0);
     expect(explanation.trace).toContainEqual({
       where: "command",
       action: "ask",
@@ -76,7 +69,6 @@ describe("source labels are stable tokens", () => {
     [{ kind: "rule", section: "ask", id: "git-push" }, "rule:ask:git-push"],
     [{ kind: "default", scope: "commands" }, "default:commands"],
     [{ kind: "code", label: "hazard" }, "code:hazard"],
-    [{ kind: "grant" }, "grant"],
     [{ kind: "fatal" }, "fatal"],
   ] as const)("%o is %s", (source, label) => {
     expect(sourceLabel(source)).toBe(label);

@@ -27,10 +27,6 @@ export interface Explanation {
   verdict: GateDecision["kind"];
   title?: string;
   reason?: string;
-  /** Keys an approval would add. Empty when the gate asked nothing. */
-  grantKeys: string[];
-  /** Those keys already approved in this session. */
-  granted: string[];
   trace: TraceEntry[];
   composition: Composition;
 }
@@ -54,17 +50,13 @@ export function explain(
   toolName: string,
   input: Record<string, unknown>,
   cwd: string,
-  hasGrant: (key: string) => boolean = () => false,
 ): Explanation {
   const trace: TraceEntry[] = [];
-  const decision = evaluate(config, toolName, input, cwd, hasGrant, (entry) => trace.push(entry));
-  const grantKeys = decision.kind === "prompt" ? decision.grantKeys : [];
+  const decision = evaluate(config, toolName, input, cwd, (entry) => trace.push(entry));
   return {
     verdict: decision.kind,
     ...(decision.kind === "allow" ? {} : { reason: decision.reason }),
     ...(decision.kind === "prompt" ? { title: decision.title } : {}),
-    grantKeys,
-    granted: grantKeys.filter(hasGrant),
     trace,
     composition: {
       preset: config.preset,
@@ -90,8 +82,6 @@ export function formatExplanation(explanation: Explanation, command: string): st
   const lines = [
     `${explanation.verdict.toUpperCase()}  ${command}`,
     ...(explanation.reason ? [`reason: ${explanation.reason}`] : []),
-    ...(explanation.grantKeys.length > 0 ? [`grants: ${explanation.grantKeys.join(", ")}`] : []),
-    ...(explanation.granted.length > 0 ? [`already granted: ${explanation.granted.join(", ")}`] : []),
     `preset ${preset} · ${counts}`,
     ...(composition.rulesets.length > 0
       ? [
@@ -114,11 +104,10 @@ interface CliOptions {
   tool: string;
   cwd: string;
   home?: string;
-  grants: string[];
 }
 
 function parseCli(argv: string[]): { options: CliOptions; command: string } {
-  const options: CliOptions = { json: false, trusted: false, tool: "bash", cwd: process.cwd(), grants: [] };
+  const options: CliOptions = { json: false, trusted: false, tool: "bash", cwd: process.cwd() };
   const rest: string[] = [];
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index] as string;
@@ -138,10 +127,6 @@ function parseCli(argv: string[]): { options: CliOptions; command: string } {
     } else if (arg === "--home") {
       options.home = value();
       index += 1;
-    } else if (arg === "--grant") {
-      const key = value();
-      if (key) options.grants.push(key);
-      index += 1;
     } else rest.push(arg);
   }
   return { options, command: rest.join(" ") };
@@ -150,12 +135,11 @@ function parseCli(argv: string[]): { options: CliOptions; command: string } {
 if (import.meta.main) {
   const { options, command } = parseCli(process.argv.slice(2));
   if (command.trim() === "") {
-    console.error("usage: bun src/explain.ts [--json] [--tool bash] [--cwd DIR] [--home DIR] [--trusted] [--grant KEY] -- <command>");
+    console.error("usage: bun src/explain.ts [--json] [--tool bash] [--cwd DIR] [--home DIR] [--trusted] -- <command>");
     process.exit(2);
   }
   const globalPath = options.home ? join(options.home, ".pi", "agent", "permission.json") : undefined;
   const config = loadConfig(options.cwd, options.trusted, globalPath ? { globalPath } : {});
-  const granted = new Set(options.grants);
-  const explanation = explain(config, options.tool, { command }, options.cwd, (key) => granted.has(key));
+  const explanation = explain(config, options.tool, { command }, options.cwd);
   console.log(options.json ? JSON.stringify(explanation, null, 2) : formatExplanation(explanation, command));
 }
