@@ -1,6 +1,6 @@
 {
   "$schema": "../../schema.json",
-  "description": "Commands the gate can see but not read. The code states the fact; a rule here decides whether that fact asks. Removing a rule stops its prompt. `program-path` and `runner-operand` are stated but not bound here: they are recorded and fall to the default permission, so a config that wants them asked adds a rule.",
+  "description": "Commands the gate can see but not read. The code states the fact; a rule here decides whether that fact asks. Removing a rule stops its prompt. `program-path`, `runner-operand` and `alias-definition` are stated but not bound here: they are recorded and fall to the default permission, so a config that wants them asked adds a rule.",
   "facts": {
     "ask": [
       {
