@@ -109,7 +109,7 @@ An ask can be answered from any session on the machine, so a headless or unatten
 A guard, not a sandbox: it reads the command text, and a program's own behaviour is out of reach.
 
 - Not covered: code downloaded and run later (`npx`, `at`, `cron`), project scripts (`make`, `npm run`), `rm` without `-r`, a program that is itself a script (`./deploy`).
-- `ssh host cmd` and `docker exec …` ask, together with `cmd.exe` and `pwsh`; a bare `ssh host` does not, but `ssh -p 2222 host` does, because the gate has no option table for `ssh`. `docker container exec`, `docker compose run` and `kubectl exec` do not ask.
+- `ssh host cmd` and `docker exec …` ask, together with `cmd.exe` and `pwsh`; a bare `ssh host`, `ssh -p 2222 host` and `ssh -L … host` do not. `ssh -o`, `-F`, `-S` and `-J` ask, because they can carry a command, a config file or another host; `ssh host < file` passes. `docker container exec`, `docker compose run` and `kubectl exec` do not ask.
 - A line of assignments (`FOO=1`) is allowed, inside a chain too, and leaves no trace entry.
 - A fact with no fact rule in the config is allowed without a trace: `powershell` is the visible case.
 - An empty config still asks for writes outside the workspace, because the shipped data sets `outsideCwd` to ask; an empty list also needs `outsideCwd: { "mode": "allow" }`.

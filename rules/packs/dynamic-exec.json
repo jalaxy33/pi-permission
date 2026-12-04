@@ -67,8 +67,16 @@
       {
         "id": "exec-remote",
         "program": "ssh",
-        "argvRegex": "^ssh\\s+(?:-(?:[pioFlLRDWbceJm])\\s+\\S+\\s+)*(?:-[^\\s]+\\s+)*(?:[^\\s@]+@)?[^\\s]+\\s+\\S",
+        "positionalCount": {
+          "min": 2
+        },
         "reason": "runs a command on another machine"
+      },
+      {
+        "id": "exec-remote-channel",
+        "program": "ssh",
+        "argvRegex": "(^|\\s)-[A-Za-z0-9]*(o|F|S|J)",
+        "reason": "ssh options can carry a command or another host"
       },
       {
         "id": "exec-container",

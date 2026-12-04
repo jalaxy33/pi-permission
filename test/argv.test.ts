@@ -64,6 +64,7 @@ describe("global options that take a value", () => {
     ["git", "-C", "/repo", ["push"], "push"],
     ["grep", "-e", "TODO", ["app.ts"], "app.ts"],
     ["awk", "-f", "prog.awk", ["data.txt"], "data.txt"],
+    ["ssh", "-p", "2222", ["host"], "host"],
   ])("%s %s %s keeps %s first", (program, flag, value, rest, first) => {
     const args = parseArgs([program as string, flag as string, value as string, ...(rest as string[])]);
     expect(args?.positional[0]).toBe(first);
@@ -86,6 +87,7 @@ describe("global options that take a value", () => {
       "pnpm",
       "podman",
       "rg",
+      "ssh",
       "terraform",
       "yarn",
     ];

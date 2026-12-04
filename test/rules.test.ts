@@ -40,6 +40,9 @@ function probe(rule: CompiledRule): string[] | undefined {
   if (rule.args) argv.push(rule.args[0]!);
   if (rule.anyFlag) argv.push(rule.anyFlag[0]!);
   if (rule.allFlags) argv.push(...rule.allFlags);
+  if (rule.positionalCount?.min !== undefined) {
+    while (argv.length - 1 < rule.positionalCount.min) argv.push("x");
+  }
   return argv;
 }
 
@@ -53,7 +56,7 @@ const REGEX_PROBES: Record<string, string[]> = {
   "env-print": ["env", "-i"],
   "exec-awk-system": ["awk", 'BEGIN { system("rm -rf x") }'],
   "exec-compose": ["docker", "compose", "exec", "web", "sh"],
-  "exec-remote": ["ssh", "host", "rm", "-rf", "/data"],
+  "exec-remote-channel": ["ssh", "-o", "ProxyCommand=x", "host"],
   "git-discard": ["git", "checkout", "--", "file.txt"],
   "git-gc-prune": ["git", "gc", "--prune=now"],
   "git-reflog": ["git", "reflog", "expire", "--all"],
@@ -83,6 +86,12 @@ test("a probe that drops the selector does not match", () => {
     if (argv === undefined) continue;
     const selector = rule.args ?? rule.subcommand ?? rule.anyFlag ?? rule.allFlags;
     if (selector === undefined) {
+      if (rule.positionalCount?.min !== undefined) {
+        const shorter = argv.slice(0, -1);
+        const args = parseArgs(shorter);
+        if (args && matchRule(rule, args)) falsePositives.push(`${rule.id}: ${shorter.join(" ")}`);
+        continue;
+      }
       // Program-only rule: a different program must not match it.
       const other = parseArgs(["not-" + argv[0]!]);
       if (other && matchRule(rule, other)) falsePositives.push(rule.id);

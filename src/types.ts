@@ -23,6 +23,8 @@ export interface Rule {
   allFlags?: string[];
   /** Never matches when any of these flags is present. */
   unlessFlag?: string[];
+  /** Bounds the number of positional arguments, after global value flags. */
+  positionalCount?: { min?: number; max?: number };
   /** Last resort: regex over the joined argv of one simple command. */
   argvRegex?: string;
   reason?: string;

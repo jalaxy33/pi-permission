@@ -54,6 +54,11 @@ export function matchRule(rule: CompiledRule, args: Args): boolean {
   if (rule.anyFlag && !rule.anyFlag.some((flag) => args.flags.has(flag))) return false;
   if (rule.allFlags && !rule.allFlags.every((flag) => args.flags.has(flag))) return false;
   if (rule.unlessFlag && rule.unlessFlag.some((flag) => args.flags.has(flag))) return false;
+  if (rule.positionalCount) {
+    const { min, max } = rule.positionalCount;
+    if (min !== undefined && args.positional.length < min) return false;
+    if (max !== undefined && args.positional.length > max) return false;
+  }
   if (rule.re && !rule.re.test(args.joined)) return false;
   return true;
 }
