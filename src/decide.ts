@@ -172,13 +172,6 @@ function decideOne(argv: string[], rules: GateRules, fallback: Action, trace?: T
   // A line of assignments has no program; there is nothing to ask about.
   if (!args) return verdict("allow", true);
 
-  // `cd` is structural: later commands are judged in the directory it reaches,
-  // so it stays allowed even in a deny-by-default setup.
-  if (args.program === "cd" || args.program === "pushd") {
-    trace?.({ where: "command", action: "allow", source: { kind: "code", label: "structural" }, subject: args.program });
-    return verdict("allow", true);
-  }
-
   const deny = rules.deny.filter((rule) => matchRule(rule, args));
   if (deny.length > 0) {
     for (const rule of deny) ruleTrace(trace, "deny", rule.id, args.program);

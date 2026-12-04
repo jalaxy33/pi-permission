@@ -176,10 +176,10 @@ describe("defaultPermission.commands", () => {
     expect(verdict.reasons).toEqual(["updates the remote"]);
   });
 
-  test("cd is structural and never blocked", () => {
-    expect(decide("cd sub && mytool", config.commands, "deny").action).toBe("deny");
-    expect(decide("cd sub", config.commands, "deny").action).toBe("allow");
-    expect(decide("pushd sub", config.commands, "deny").action).toBe("allow");
+  test("cd is an ordinary command", () => {
+    expect(decide("cd sub", config.commands, "allow").action).toBe("allow");
+    expect(decide("cd sub", config.commands, "deny").action).toBe("deny");
+    expect(decide("pushd sub", config.commands, "deny").action).toBe("deny");
   });
 
   test("deny blocks unmatched programs but not matched asks", () => {

@@ -42,6 +42,14 @@ describe("command gate", () => {
     expect(run("bash", { command: "> .env" }).kind).toBe("block");
   });
 
+  test("a deny rule on cd fires", () => {
+    const cdItem = workspace("pi-permission-cd-");
+    cdItem.config({ commands: { deny: [{ id: "no-cd", program: "cd" }] } });
+    const cdConfig = cdItem.load();
+    expect(evaluate(cdConfig, "bash", { command: "cd /tmp" }, cdItem.project).kind).toBe("block");
+    cleanup(cdItem);
+  });
+
   test("blocks history rewriting and asks to terminate", () => {
     const decision = run("bash", { command: "git filter-repo --path x" });
     expect(decision.kind).toBe("block");

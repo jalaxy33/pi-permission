@@ -92,15 +92,11 @@ describe("an unreadable fact is decided by a config rule", () => {
     expect(trace.some((entry) => entry.source.kind === "code")).toBe(false);
   });
 
-  test("structural allows are visible too", () => {
+  test("cd is an ordinary command, decided by the rules", () => {
     const { trace, sink } = collect();
-    decide("cd /tmp", empty, "allow", 0, { trace: sink });
-    expect(trace).toContainEqual({
-      where: "command",
-      action: "allow",
-      source: { kind: "code", label: "structural" },
-      subject: "cd",
-    });
+    expect(decide("cd /tmp", empty, "allow", 0, { trace: sink }).action as Action).toBe("allow");
+    expect(trace.filter((entry) => entry.source.kind === "code")).toEqual([]);
+    expect(decide("cd /tmp", empty, "deny").action as Action).toBe("deny");
   });
 });
 
