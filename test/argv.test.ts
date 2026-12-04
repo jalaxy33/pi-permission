@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseArgs } from "../src/argv";
+import { parseArgs, VALUE_FLAGS } from "../src/argv";
 
 describe("parseArgs", () => {
   test("keeps positionals and expands short flags", () => {
@@ -36,5 +36,45 @@ describe("parseArgs", () => {
   test("keeps global options before subcommands as positionals", () => {
     const args = parseArgs(["git", "-C", "/repo", "reset", "--hard"]);
     expect(args?.positional).toContain("reset");
+  });
+});
+
+describe("global options that take a value", () => {
+  test.each([
+    ["docker", "-H", "tcp://x:2375", ["exec", "c", "ls"], "exec"],
+    ["docker", "--context", "prod", ["exec", "c", "sh"], "exec"],
+    ["podman", "--host", "tcp://x", ["exec"], "exec"],
+    ["nerdctl", "--context", "prod", ["exec"], "exec"],
+    ["gh", "-R", "o/r", ["pr", "create"], "pr"],
+    ["npm", "--registry", "https://x", ["publish"], "publish"],
+    ["npm", "-w", "pkg", ["publish"], "publish"],
+    ["pnpm", "--filter", "pkg", ["add", "x"], "add"],
+    ["yarn", "--cwd", "/repo", ["add", "x"], "add"],
+    ["kubectl", "--context", "prod", ["delete", "ns", "x"], "delete"],
+    ["helm", "--kube-context", "prod", ["uninstall", "app"], "uninstall"],
+    ["terraform", "-chdir", "/repo", ["apply"], "apply"],
+    ["cargo", "--manifest-path", "Cargo.toml", ["publish"], "publish"],
+    ["git", "-C", "/repo", ["push"], "push"],
+  ])("%s %s %s keeps %s first", (program, flag, value, rest, first) => {
+    const args = parseArgs([program as string, flag as string, value as string, ...(rest as string[])]);
+    expect(args?.positional[0]).toBe(first);
+  });
+
+  test("every program with a value table has a case above", () => {
+    const covered = [
+      "cargo",
+      "docker",
+      "gh",
+      "git",
+      "helm",
+      "kubectl",
+      "nerdctl",
+      "npm",
+      "pnpm",
+      "podman",
+      "terraform",
+      "yarn",
+    ];
+    expect(Object.keys(VALUE_FLAGS).sort()).toEqual(covered);
   });
 });

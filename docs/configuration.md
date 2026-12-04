@@ -115,7 +115,7 @@ See [README](../README.md#rulesets) for what each pack gates and [README](../REA
 Matching notes:
 
 - `-rf` is expanded to `-r` and `-f`; `--hard` is also available as `hard`.
-- `subcommand` is the safer choice for command families: a commit message or a flag value cannot pass for the subcommand. For git, `-C`, `-c`, `--git-dir`, `--work-tree`, `--namespace`, `--exec-path` and `--super-prefix` are skipped with their value, so `git -C dir push` still matches `subcommand: ["push"]`.
+- `subcommand` is the safer choice for command families: a commit message or a flag value cannot pass for the subcommand. Options that take a value are skipped with their value, so `git -C dir push`, `docker --context prod exec`, `gh -R o/r pr create` and `npm -w pkg publish` still match their subcommand. The table covers git, docker/podman/nerdctl, gh, npm, pnpm, yarn, kubectl, helm, terraform and cargo; a program missing from it keeps the old behaviour, where an option value can take the subcommand's place.
 - `args` matches any positional, so for programs without a value-flag table it also matches flag values. Use it for operands, not for subcommands.
 - One string can hold several commands (`&&`, `;`, `|`, substitutions); the strictest verdict wins.
 - `sh -c '...'` and other shell `-c` scripts are checked like top-level commands. The same text is judged once, so a script that names itself stops instead of repeating; there is no fixed depth. A `-c` script the shell builds (`sh -c "$DEPLOY"`, `bash -c "$(cat p.sh)"`) is a `script-expansion` fact.

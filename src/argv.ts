@@ -12,8 +12,39 @@ export interface Args {
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 /** Options that consume the next token, so a subcommand keeps its position. */
-const GLOBAL_VALUE_FLAGS: Record<string, Set<string>> = {
+const DOCKER_VALUE_FLAGS = ["-H", "--host", "--context", "--config", "--log-level"];
+const KUBECTL_VALUE_FLAGS = ["--context", "--kubeconfig", "-n", "--namespace", "--cluster", "--user", "-v", "--v"];
+const HELM_VALUE_FLAGS = [
+  "--kube-context",
+  "--kubeconfig",
+  "-n",
+  "--namespace",
+  "--kube-apiserver",
+  "--kube-token",
+  "--kube-ca-file",
+  "--registry-config",
+  "--repository-config",
+];
+
+/**
+ * Options that take a value, per program, so the word after them is not a
+ * subcommand. This is syntax, not policy: rules still say what a program means.
+ * A program missing here keeps the old behaviour (its option values count as
+ * positionals), which is visible as a rule that misses its subcommand.
+ */
+export const VALUE_FLAGS: Record<string, Set<string>> = {
   git: new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"]),
+  docker: new Set(DOCKER_VALUE_FLAGS),
+  podman: new Set(DOCKER_VALUE_FLAGS),
+  nerdctl: new Set(DOCKER_VALUE_FLAGS),
+  gh: new Set(["-R", "--repo"]),
+  npm: new Set(["-w", "--workspace", "--prefix", "--registry", "--userconfig", "--cache"]),
+  pnpm: new Set(["-C", "--dir", "--filter", "-F"]),
+  yarn: new Set(["--cwd"]),
+  kubectl: new Set(KUBECTL_VALUE_FLAGS),
+  helm: new Set(HELM_VALUE_FLAGS),
+  terraform: new Set(["-chdir"]),
+  cargo: new Set(["--manifest-path"]),
 };
 
 /** Index of the word that names the program; -1 for a line of assignments only. */
@@ -39,7 +70,7 @@ export function parseArgs(argv: string[]): Args | undefined {
 
   const positional: string[] = [];
   const flags = new Set<string>();
-  const valueFlags = GLOBAL_VALUE_FLAGS[head.program];
+  const valueFlags = VALUE_FLAGS[head.program];
   let afterDoubleDash = false;
 
   for (let i = head.index + 1; i < argv.length; i++) {

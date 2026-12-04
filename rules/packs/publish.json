@@ -13,7 +13,7 @@
           "cargo",
           "gem"
         ],
-        "args": [
+        "subcommand": [
           "publish",
           "unpublish",
           "push"

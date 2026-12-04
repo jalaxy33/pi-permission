@@ -13,14 +13,14 @@
         "id": "gh-pr",
         "program": "gh",
         "subcommand": ["pr"],
-        "argvRegex": "^gh\\s+pr\\s+(create|merge)\\b",
+        "args": ["create", "merge"],
         "reason": "opens or merges a pull request"
       },
       {
         "id": "gh-release",
         "program": "gh",
         "subcommand": ["release"],
-        "argvRegex": "^gh\\s+release\\s+create\\b",
+        "args": ["create"],
         "reason": "publishes a release"
       },
       {

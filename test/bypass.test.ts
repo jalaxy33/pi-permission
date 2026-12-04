@@ -172,3 +172,30 @@ describe("a command another host, container or shell runs", () => {
     expect(action(command)).toBe("allow");
   });
 });
+
+describe("a global option does not hide the subcommand", () => {
+  test.each([
+    "docker -H tcp://x:2375 exec c ls",
+    "docker --context remote exec -it c sh",
+    "gh -R o/r pr create",
+    "gh --repo o/r release create v1",
+    "npm --registry https://x publish",
+    "npm -w pkg publish",
+    "kubectl --context prod delete ns x",
+    "helm --kube-context prod uninstall app",
+  ])("asks about %s", (command) => {
+    expect(action(command)).toBe("ask");
+  });
+
+  test.each([
+    "docker ps",
+    "docker logs exec",
+    "gh pr view 3",
+    "gh issue list --search pr",
+    "npm run publish",
+    "npm run build",
+    "git -C /tmp status",
+  ])("stays quiet about %s", (command) => {
+    expect(action(command)).toBe("allow");
+  });
+});
