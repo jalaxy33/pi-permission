@@ -1,0 +1,152 @@
+# Design Rules and Working Rules
+
+Two parts. The design rules constrain the plugin; the working rules constrain the
+person doing the work. Each rule has to stand on its own, so the text carries no
+file names, line numbers or current state of the code; the examples only make a
+rule concrete.
+
+## What may be written here
+
+Three tests, all at once:
+
+1. The answer does not change when the implementation changes.
+2. It is met or broken, with nothing in between.
+3. A concrete behaviour can be named that breaks it.
+
+Two format rules: no file names, line numbers or current data; no repetition of
+another rule.
+
+**Good example.** Judge only the rules in effect: whatever the implementation,
+the requirement holds; a push that passes because a flag was spelled differently
+breaks it.
+
+**Bad example.** Every decision must be explainable: change how it is shown
+(prompt, log, command output) and the verdict changes, so it fails the first
+test; "explainable" has no boundary, so it fails the second.
+
+Whether a change is needed at all is working rule 1; this section only answers
+whether a sentence qualifies as a rule.
+
+## Part one: design rules
+
+### 1. Judge only the rules in effect
+
+**Rule.** A decision rests only on the rules in effect. Rules that do not exist
+take no part in it.
+
+**Reading.** A rule in effect cannot be got around by wrapping the command, by
+writing it another way, or by another spelling, and the match has to be exact:
+one command is not another. When rules disagree, they are read in this order:
+deny, then allow, then ask, then the default permission.
+
+**Good examples.** A rule "git push asks" covers `git push`, `git push origin
+main`, `bash -c 'git push'` and `env X=1 git push`. A rule "publishing asks"
+(program npm, pnpm, yarn and the like; first argument publish, unpublish or push)
+matches `npm publish` and does not match `npm run publish`.
+
+**Bad examples.** Adding "a push with `--force-with-lease` is allowed" to "git
+push asks" lets `git push --force --force-with-lease` through. Writing the
+publishing rule as "the word publish appears among the arguments" makes
+`npm run publish` ask as well.
+
+### 2. What cannot be read has to show up, and falls to the default permission
+
+**Rule.** Content the plugin cannot read enters the decision as an unread item; it
+is never passed over in silence. When the plugin cannot tell, the default
+permission decides.
+
+**Reading.** A default of allow means no check at all. An unread item has to be
+distinguishable from "no rule names this"; both end in the same answer, so
+mixing them hides a missed decision.
+
+**Good examples.** `bash -c "$DEPLOY"` produces an unread item saying the program
+name and the script are built at runtime. `curl … | bash` produces an unread item
+saying the script arrives on standard input. A rule then decides whether that
+item asks or passes.
+
+**Bad examples.** `npx cowsay`, `docker run nginx` and `./deploy` are treated as
+ordinary programs and pass, with no unread item recorded.
+
+### 3. Rules live in the config; code provides the mechanism
+
+**Rule.** Code carries no rules. Rules are set in the config.
+
+**Reading.** A rule that cannot be expressed in the config means the mechanism is
+not general enough, and the mechanism is what should change. Code does not change
+its answer for one program, one repository or one spelling.
+
+**Good examples.** Adding "this program asks" takes effect by editing the config
+only. Removing a group of rules makes its behaviour disappear.
+
+**Bad examples.** A rule that forbids `cd` has no effect because the code allows
+it first, so only code can change that. A program whose answer is changed by a
+branch written for that program alone.
+
+### 4. An ask asks every time
+
+**Rule.** An operation marked as an ask is asked every time; no answer is
+remembered.
+
+**Reading.** Operations are not all idempotent: the same operation in another
+directory, at another time or in another situation can have a different result.
+Allow and deny are stable answers; an ask is not.
+
+**Good examples.** The same command run twice is asked twice. A retry after a
+deny is asked again.
+
+**Bad examples.** Remembering one allow and passing the second call. Keeping an
+answer for the session, keyed by command text or by rule field.
+
+### 5. The permission mechanism belongs entirely to this plugin
+
+**Rule.** Deciding and asking are implemented inside this plugin, and neither
+depend on another plugin nor block one.
+
+**Reading.** There is no way to know which plugins a user has installed.
+Depending on one fails wherever it is absent; blocking one hangs, for example
+when a side that waits for confirmation waits forever.
+
+**Good examples.** With no way to show a question and no other session to show it
+in, an ask ends as a deny. The plugin does not require the caller to supply an
+approval.
+
+**Bad examples.** Reading a launcher's auto-approve switch to decide. Hanging the
+question on another plugin's channel and waiting for it. Requiring a particular
+collaboration plugin before any check happens.
+
+## Part two: working rules
+
+### 1. Three questions before a plan
+
+**Rule.** Before a plan is proposed, and again before it is settled, answer three
+questions about every part of it: what problem does it solve; does that problem
+really exist; does it fit the design rules.
+
+**Reading.** The questions cover motive, fact and fit. A part that fails one of
+them is dropped, not reworded. Asking before proposing keeps an unfinished plan
+from leaving the room; asking again before settling keeps a later edit from
+moving the conclusion.
+
+**Good examples.** Before proposing "record an unread item for commands whose
+content cannot be read", say which missed decision it prevents, show one command
+that proves the problem exists, and check it against design rule 2.
+
+**Bad examples.** Giving an action with no problem behind it, such as "add an
+allow rule to silence this prompt". Answering the first question only, guessing
+at the second, and skipping the third.
+
+### 2. A claim comes with its evidence
+
+**Rule.** A conclusion or a plan comes with the evidence behind it.
+
+**Reading.** The evidence is a repeatable command with its output, or a place in
+the code. What has not been checked is marked as unchecked. Evidence stays out of
+the rule text, because the rule has to stand on its own and the evidence changes
+with the code.
+
+**Good examples.** Saying a command will be asked, with the command and its
+output. Saying a rule can be got around, with a spelling that reproduces it.
+
+**Bad examples.** Concluding with "should", "probably" or "usually". Writing an
+unchecked behaviour as the current state. Putting line numbers or a one-time
+result into the rules themselves.

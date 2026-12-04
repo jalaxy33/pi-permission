@@ -127,6 +127,8 @@ bun test
 
 `pi-tui`, `pi-coding-agent` and `ajv` are symlinks in `node_modules/`; the first two are peer dependencies that pi provides at runtime.
 
+What a change is checked against is in [`docs/principles.md`](docs/principles.md).
+
 ## Similar extensions
 
 - [`@aliou/pi-guardrails`](https://pi.dev/packages/%40aliou/pi-guardrails) — the inspiration for this plugin.
