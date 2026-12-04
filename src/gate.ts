@@ -194,7 +194,13 @@ export function evaluate(
     // Facts belong to command gating, so `enabled.commands: false` turns this
     // off together with the command rules.
     if (!config.enabled.commands) return { kind: "allow" };
-    const verdict = askFact(config.facts.ask, "unparsed-tool", scriptHash(command), trace);
+    const verdict = askFact(
+      config.facts.ask,
+      "unparsed-tool",
+      scriptHash(command),
+      trace,
+      config.defaultPermission.commands,
+    );
     if (!verdict) return { kind: "allow" };
     return {
       kind: "prompt",

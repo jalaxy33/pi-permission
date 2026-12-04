@@ -69,6 +69,7 @@ describe("source labels are stable tokens", () => {
     [{ kind: "rule", section: "ask", id: "git-push" }, "rule:ask:git-push"],
     [{ kind: "default", scope: "commands" }, "default:commands"],
     [{ kind: "code", label: "hazard" }, "code:hazard"],
+    [{ kind: "fact", fact: "runner-operand" }, "fact:runner-operand"],
     [{ kind: "fatal" }, "fatal"],
   ] as const)("%o is %s", (source, label) => {
     expect(sourceLabel(source)).toBe(label);

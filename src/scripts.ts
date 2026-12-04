@@ -61,6 +61,55 @@ const RUNNER_SUBCOMMANDS: Record<string, Set<string>> = {
   deno: new Set(["task", "test", "bench", "fmt", "lint", "check", "doc", "publish"]),
 };
 
+/**
+ * Programs that run something the gate did not read: a downloaded tool, a task
+ * from a project file, an image's entrypoint. This is syntax, like the value
+ * tables above: it says an unread item exists, not what to do about it.
+ */
+const RUNNERS = new Set([
+  "npx",
+  "pnpx",
+  "bunx",
+  "uvx",
+  "pipx",
+  "just",
+  "make",
+  "nix",
+  "gradle",
+  "mvn",
+  "rake",
+  "tox",
+  "mise",
+  "task",
+]);
+
+const RUNNER_ARGS: Record<string, Set<string>> = {
+  npm: new Set(["run", "exec", "x"]),
+  pnpm: new Set(["run", "exec", "dlx"]),
+  yarn: new Set(["run", "exec", "dlx"]),
+  bun: new Set(["run", "exec", "x"]),
+  docker: new Set(["run", "exec"]),
+  podman: new Set(["run", "exec"]),
+  nerdctl: new Set(["run", "exec"]),
+  cargo: new Set(["run"]),
+  go: new Set(["run"]),
+  deno: new Set(["run", "task"]),
+  uv: new Set(["run"]),
+  poetry: new Set(["run"]),
+  kubectl: new Set(["exec"]),
+};
+
+/** Whether this program runs code that came from its own arguments. */
+export function runsItsOperands(program: string, positionals: string[]): boolean {
+  const name = normalizeProgram(program).toLowerCase();
+  if (RUNNERS.has(name)) return true;
+  const subcommands = RUNNER_ARGS[name];
+  if (subcommands === undefined) return false;
+  if (positionals[0] !== undefined && subcommands.has(positionals[0])) return true;
+  // `docker compose run` and its siblings: the subcommand is one word deeper.
+  return positionals[0] === "compose" && positionals[1] !== undefined && subcommands.has(positionals[1]);
+}
+
 const SCRIPT_NAME = /\.(sh|bash|zsh|ksh|dash|fish|py|pyw|js|mjs|cjs|ts|pl|rb|php|lua|ps1|tcl)$/i;
 
 function valueFlags(program: string): Set<string> {

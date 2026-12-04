@@ -63,6 +63,8 @@ export type TraceSource =
   | { kind: "default"; scope: "commands" | "paths" | "outside" }
   /** A decision no rule asked for. `label` names the fact it is meant to become. */
   | { kind: "code"; label: string }
+  /** A fact the gate recorded: something it could not read. */
+  | { kind: "fact"; fact: FactKind }
   /** The config could not be honored. */
   | { kind: "fatal" };
 
@@ -92,6 +94,8 @@ export interface CommandsSection {
  */
 export type FactKind =
   | "program-name"
+  | "program-path"
+  | "runner-operand"
   | "script-file"
   | "script-heredoc"
   | "script-stdin"
@@ -100,6 +104,8 @@ export type FactKind =
 
 export const FACT_KINDS: FactKind[] = [
   "program-name",
+  "program-path",
+  "runner-operand",
   "script-file",
   "script-heredoc",
   "script-stdin",

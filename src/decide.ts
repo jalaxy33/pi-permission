@@ -2,7 +2,7 @@ import { isAbsolute, resolve } from "node:path";
 import { parseArgs, programWordIndex, type Args } from "./argv";
 import { matchRule } from "./match";
 import { cwdAfter, isSyntaxCheck, scriptAfterC, scriptOptionIndex, SHELLS } from "./ops";
-import { isCodeRunner, scriptHash, scriptOperand } from "./scripts";
+import { isCodeRunner, runsItsOperands, scriptHash, scriptOperand } from "./scripts";
 import { tokenizeDetailed, type SimpleCommand, type WordMeta } from "./tokenize";
 import { unlayer } from "./unlayer";
 import type { Action, CompiledRule, FactKind, FactRule, GateRules, Section, Trace, Verdict } from "./types";
@@ -19,9 +19,20 @@ function ruleTrace(trace: Trace | undefined, section: Section, id: string, subje
  * fact carries its own subject, so an approval covers one file, one text or
  * one command, never every command the gate could not read.
  */
-export function askFact(facts: FactRule[], kind: FactKind, subject: string, trace?: Trace): Verdict | undefined {
+export function askFact(
+  facts: FactRule[],
+  kind: FactKind,
+  subject: string,
+  trace?: Trace,
+  fallback: Action = "allow",
+): Verdict | undefined {
   const matched = facts.filter((rule) => rule.fact === kind);
-  if (matched.length === 0) return undefined;
+  if (matched.length === 0) {
+    // The item exists whether or not a rule acts on it, so it is recorded. That
+    // is what tells "unread" apart from "no rule names this command".
+    trace?.({ where: "command", action: fallback, source: { kind: "fact", fact: kind }, subject });
+    return undefined;
+  }
   const result = verdict("ask", true);
   for (const rule of matched) {
     trace?.({ where: "command", action: "ask", source: { kind: "rule", section: "ask", id: rule.id }, subject });
@@ -48,6 +59,11 @@ function pinned(path: string, base: string | undefined): string {
 /** A `-c` script that reads a variable runs code this gate never sees. */
 function hasRuntimeExpansion(script: string): boolean {
   return /\$(?!\()/.test(script);
+}
+
+/** A program word that names a file, not a name the shell looks up on PATH. */
+function isPathProgram(word: string): boolean {
+  return word.includes("/") || word.startsWith(".");
 }
 
 /** A program name built from a substitution, escape or glob is not a name. */
@@ -109,7 +125,7 @@ export function decideInput(
   if (scriptAfterC(argv) !== undefined) {
     // The inline code is judged by the caller. Its stdin is not.
     if (heredocs.length > 0 || stdinFed) {
-      return askFact(options.facts ?? [], "script-stdin", stdinSubject(simple, options), options.trace);
+      return askFact(options.facts ?? [], "script-stdin", stdinSubject(simple, options), options.trace, fallback);
     }
     return undefined;
   }
@@ -140,7 +156,7 @@ export function decideInput(
       seen.add(fileKey);
       const text = options.readScript?.(file);
       if (text === undefined) {
-        collect(askFact(options.facts ?? [], "script-file", file, options.trace));
+        collect(askFact(options.facts ?? [], "script-file", file, options.trace, fallback));
       } else if (shell) {
         const key = scriptHash(text);
         if (!seen.has(key)) {
@@ -148,7 +164,7 @@ export function decideInput(
           collect(decide(text, rules, fallback, depth + 1, { ...options, seen }));
         }
       } else {
-        collect(askFact(options.facts ?? [], "script-file", scriptHash(text), options.trace));
+        collect(askFact(options.facts ?? [], "script-file", scriptHash(text), options.trace, fallback));
       }
     }
   }
@@ -158,11 +174,11 @@ export function decideInput(
   // A heredoc is source code written into the command, so it can be approved:
   // the text was on screen. A pipe or a redirect is not, so it cannot.
   if (heredocs.length > 0) {
-    return askFact(options.facts ?? [], "script-heredoc", scriptHash(heredocs.join("\n")), options.trace);
+    return askFact(options.facts ?? [], "script-heredoc", scriptHash(heredocs.join("\n")), options.trace, fallback);
   }
 
   if (stdinFed) {
-    return askFact(options.facts ?? [], "script-stdin", stdinSubject(simple, options), options.trace);
+    return askFact(options.facts ?? [], "script-stdin", stdinSubject(simple, options), options.trace, fallback);
   }
   return undefined;
 }
@@ -261,8 +277,26 @@ export function decide(
     // `FOO=1 "$CMD" x` puts the program one word later than the segment start.
     const wordIndex = programWordIndex(argv);
     const meta = wordIndex === -1 ? undefined : simple.words[simple.argv.length - argv.length + wordIndex];
+    const rawProgram =
+      wordIndex === -1 ? undefined : simple.argv[simple.argv.length - argv.length + wordIndex];
+    if (rawProgram !== undefined && isPathProgram(rawProgram)) {
+      mergeInto(
+        merged,
+        askFact(facts, "program-path", rawProgram, options.trace, fallback) ?? verdict("allow", false),
+      );
+    }
     if (!isLiteralProgram(meta)) {
-      mergeInto(merged, askFact(facts, "program-name", argv.slice(0, 2).join(" "), options.trace) ?? verdict("allow", false));
+      mergeInto(
+        merged,
+        askFact(facts, "program-name", argv.slice(0, 2).join(" "), options.trace, fallback) ?? verdict("allow", false),
+      );
+    }
+    const args = parseArgs(argv);
+    if (args && runsItsOperands(args.program, args.positional)) {
+      mergeInto(
+        merged,
+        askFact(facts, "runner-operand", argv.join(" "), options.trace, fallback) ?? verdict("allow", false),
+      );
     }
     mergeInto(merged, decideOne(argv, rules, fallback, options.trace));
 
@@ -282,7 +316,10 @@ export function decide(
       mergeInto(merged, decide(script, rules, fallback, depth + 1, inner));
     }
     if (built || hasRuntimeExpansion(script)) {
-      mergeInto(merged, askFact(facts, "script-expansion", scriptHash(text), options.trace) ?? verdict("allow", false));
+      mergeInto(
+        merged,
+        askFact(facts, "script-expansion", scriptHash(text), options.trace, fallback) ?? verdict("allow", false),
+      );
     }
   }
 

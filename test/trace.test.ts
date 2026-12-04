@@ -92,6 +92,39 @@ describe("an unreadable fact is decided by a config rule", () => {
     expect(trace.some((entry) => entry.source.kind === "code")).toBe(false);
   });
 
+  test("an unread command is recorded even when no rule acts on it", () => {
+    const { trace, sink } = collect();
+    expect(decide("npx cowsay hi", empty, "allow", 0, { trace: sink }).action as Action).toBe("allow");
+    expect(trace).toContainEqual({
+      where: "command",
+      action: "allow",
+      source: { kind: "fact", fact: "runner-operand" },
+      subject: "npx cowsay hi",
+    });
+  });
+
+  test("a program named by path is recorded as unread", () => {
+    const { trace, sink } = collect();
+    expect(decide("./deploy.sh", empty, "allow", 0, { trace: sink }).action as Action).toBe("allow");
+    expect(trace).toContainEqual({
+      where: "command",
+      action: "allow",
+      source: { kind: "fact", fact: "program-path" },
+      subject: "./deploy.sh",
+    });
+  });
+
+  test("an ordinary command records no unread item", () => {
+    const { trace, sink } = collect();
+    decide("git status", empty, "allow", 0, { trace: sink });
+    expect(trace.filter((entry) => entry.source.kind === "fact")).toEqual([]);
+  });
+
+  test("a fact rule turns the same item into an ask", () => {
+    const facts: FactRule[] = [{ id: "runners", fact: "runner-operand" }];
+    expect(decide("npx cowsay hi", empty, "allow", 0, { facts }).action as Action).toBe("ask");
+  });
+
   test("cd is an ordinary command, decided by the rules", () => {
     const { trace, sink } = collect();
     expect(decide("cd /tmp", empty, "allow", 0, { trace: sink }).action as Action).toBe("allow");
@@ -159,6 +192,15 @@ describe("the gate traces the layers above the command", () => {
   });
 
   test("powershell is allowed when no fact rule names it", () => {
-    expect(evaluate({ ...base } as ResolvedConfig, "powershell", { command: "Get-ChildItem" }, "/tmp").kind).toBe("allow");
+    const { trace, sink } = collect();
+    expect(evaluate({ ...base } as ResolvedConfig, "powershell", { command: "Get-ChildItem" }, "/tmp", sink).kind).toBe(
+      "allow",
+    );
+    expect(trace).toContainEqual({
+      where: "command",
+      action: "allow",
+      source: { kind: "fact", fact: "unparsed-tool" },
+      subject: scriptHash("Get-ChildItem"),
+    });
   });
 });

@@ -40,6 +40,8 @@ export function sourceLabel(source: TraceSource): string {
       return `default:${source.scope}`;
     case "code":
       return `code:${source.label}`;
+    case "fact":
+      return `fact:${source.fact}`;
     default:
       return source.kind;
   }
