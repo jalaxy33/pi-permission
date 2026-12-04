@@ -1,6 +1,6 @@
 # pi-permission
 
-A permission gate for pi. Every tool call is allowed, asks, or is blocked, checked in this order:
+A permission gate for pi. Every call this plugin inspects is allowed, asks, or is blocked, checked in this order:
 
 1. **Path rules** — file tools and bash paths, by operation: `read`, `write`, `delete`.
 2. **Outside the workspace** — writes and deletes outside the session `cwd`.
@@ -29,7 +29,7 @@ Then run `/reload`.
 | `s` | deny and stop the turn |
 | `j` / `k` / `↑` / `↓` · `o` | scroll · expand the command |
 
-Without a UI, a call that would ask is blocked.
+Without a UI, a call that would ask is blocked unless another session answers it.
 
 ## Commands
 
@@ -63,6 +63,10 @@ Without a UI, a call that would ask is blocked.
 }
 ```
 
+The shipped defaults, when no file overrides them: `defaultPermission` allows commands and paths, and `outsideCwd` asks for writes and deletes outside the workspace, allowing `/tmp/**`, `/dev/**`, `~/.pi/agent/**`, `~/.cache/**`, `~/.bun/**`, `~/.npm/**` and `~/.local/share/**`. With no `outsideCwd` in any file the outside gate allows. Reads outside the workspace are not gated.
+
+Full reference: [`docs/configuration.md`](docs/configuration.md).
+
 ## Presets
 
 | Preset | Includes |
@@ -88,14 +92,14 @@ The default is `standard`.
 | `database` | `dropdb`, SQL `DROP`/`TRUNCATE`, Redis `FLUSH` |
 | `infra` | terraform, kubectl delete/drain, helm uninstall, docker prune |
 | `unreadable` | commands the gate can see but not read: a program name built at runtime, a script file, an inline heredoc, a script on stdin, `-c` code the shell builds, an unparsed shell |
-| `checkpoint` | moments that package a change, so it can still be reviewed: `git add` and `git commit`, `rebase`/`revert`/`cherry-pick`, annotated tags, `gh pr create`/`merge`, `gh release create`, database migrations, `kubectl apply`, `helm upgrade` |
+| `checkpoint` | moments that package a change, so it can still be reviewed: `git add`, `rebase`/`revert`/`cherry-pick`, annotated tags, `gh pr create`/`merge`, `gh release create`, database migrations, `kubectl apply`, `helm upgrade` |
 | `dynamic-exec` | commands whose real program cannot be read: `env -S`, `xargs`, `find -exec`, `eval`, `source`, `python -c`, `node -e`, `pwsh`, `cmd`, `busybox`, `ssh host cmd`, `docker exec` |
 
 ## Asks from another session
 
 An ask can be answered from any session on the machine, so a headless or unattended session does not hang on a prompt nobody can see.
 
-- Every ask is published to `~/.pi/agent/permission/board`; `PI_PERMISSION_BOARD` points that elsewhere. Any session that shows prompts offers pending questions, and the first answer ends the question everywhere.
+- Every ask from a session with an id is published to `~/.pi/agent/permission/board`; `PI_PERMISSION_BOARD` points that elsewhere. Any session that shows prompts offers pending questions, and the first answer ends the question everywhere.
 - The prompt names where it came from: session id, cwd and mode. `PI_PERMISSION_LABEL` adds a launcher-provided name.
 - A session never offers its own question, so one window shows it once.
 - `deny` is never published. An ask nobody answers in 90 seconds is withdrawn and blocked, never allowed by timeout.
