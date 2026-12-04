@@ -1,10 +1,11 @@
 /**
  * A machine-wide board for asks nobody is watching.
  *
- * A question is published as a file; any session that can show a prompt claims
- * it by renaming the file (so two sessions cannot both claim one question),
- * shows it, and writes the answer. The asking session waits for the answer and
- * withdraws the question when it gives up: expiry is a failure, never an allow.
+ * A question is published as a file; every session that can show a prompt
+ * offers it, and whoever answers first ends it. Nobody claims a question, so
+ * an unattended session cannot take it away from an attended one. The asking
+ * session waits for the answer and withdraws the question when it gives up:
+ * expiry is a failure, never an allow.
  *
  * The board carries facts only. It does not decide anything, and it keeps no
  * state after a question is answered or withdrawn.
@@ -39,7 +40,6 @@ export interface BoardQuestion {
 
 const POLL_MS = 100;
 const QUESTION_PREFIX = "q-";
-const CLAIMED_PREFIX = "c-";
 const ANSWER_PREFIX = "a-";
 
 /**
@@ -118,20 +118,6 @@ export function questions(): Array<{ id: string; path: string; question: BoardQu
   return out.sort((left, right) => left.question.createdAt.localeCompare(right.question.createdAt));
 }
 
-/**
- * Claims a question for this session. The rename is the claim: exactly one
- * caller can succeed, and a second watcher gets undefined.
- */
-export function claim(path: string): BoardQuestion | undefined {
-  const claimed = path.replace(`${QUESTION_PREFIX}`, CLAIMED_PREFIX);
-  try {
-    renameSync(path, claimed);
-  } catch {
-    return undefined;
-  }
-  return read<BoardQuestion>(claimed);
-}
-
 export function answer(id: string, choice: BoardChoice): void {
   try {
     const dir = boardDir();
@@ -143,7 +129,7 @@ export function answer(id: string, choice: BoardChoice): void {
 export function withdraw(id: string): void {
   try {
     const dir = boardDir();
-    for (const prefix of [QUESTION_PREFIX, CLAIMED_PREFIX, ANSWER_PREFIX]) {
+    for (const prefix of [QUESTION_PREFIX, ANSWER_PREFIX]) {
       rmSync(join(dir, `${prefix}${id}.json`), { force: true });
     }
   } catch {}
@@ -207,7 +193,7 @@ export function sweep(olderThanMs: number): number {
       } catch {}
       continue;
     }
-    const ours = [QUESTION_PREFIX, CLAIMED_PREFIX, ANSWER_PREFIX].some((prefix) => name.startsWith(prefix));
+    const ours = [QUESTION_PREFIX, ANSWER_PREFIX].some((prefix) => name.startsWith(prefix));
     if (!ours || !name.endsWith(".json")) continue;
     const path = join(dir, name);
     try {

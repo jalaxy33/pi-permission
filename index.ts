@@ -2,7 +2,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { loadConfig, type ResolvedConfig } from "./src/config";
 import { explain, formatExplanation } from "./src/explain";
 import { evaluate } from "./src/gate";
-import { ask } from "./src/prompt";
+import { ask, showLocal } from "./src/prompt";
+import { startWatch } from "./src/watch";
 import type { TraceEntry } from "./src/types";
 
 /** The config entries that produced a decision, as `section:id`. */
@@ -24,25 +25,71 @@ export default async function permission(pi: ExtensionAPI) {
     for (const warning of config.warnings) notify(`pi-permission: ${warning}`);
   };
 
+  let stopWatch: (() => void) | undefined;
+
+  const dialogs = (ctx: { mode: string; ui: any }) => ({
+    // RPC has a no-op custom(); its dialogs go through select().
+    custom:
+      ctx.mode === "tui" && typeof ctx.ui.custom === "function"
+        ? (factory: unknown) => ctx.ui.custom(factory)
+        : undefined,
+    select: (title: string, options: string[], dialog?: { signal?: AbortSignal }) =>
+      ctx.ui.select(title, options, dialog),
+  });
+
   pi.on("session_start", (_event, ctx) => {
     reload(ctx.cwd, ctx.isProjectTrusted(), (message) => ctx.ui.notify(message, "warning"));
+
+    // A session that can show a prompt answers questions other sessions
+    // published, so an ask in a headless or unattended session can still reach
+    // a person. Its own questions are never claimed.
+    stopWatch?.();
+    stopWatch = undefined;
+    const session = ctx.sessionManager?.getSessionId?.() ?? "";
+    if (!ctx.hasUI || session === "") return;
+    stopWatch = startWatch({
+      sessionId: session,
+      canShow: () => ctx.isIdle?.() !== false,
+      show: (question) =>
+        showLocal(
+          {
+            command: question.command,
+            reason: question.reason,
+            title: question.title,
+            rules: question.rules,
+            hasUI: true,
+            source: question.from,
+            publish: false,
+            abort: () => {},
+            ...dialogs(ctx),
+          },
+          question.rules,
+        ),
+    });
+  });
+
+  pi.on("session_shutdown", () => {
+    stopWatch?.();
+    stopWatch = undefined;
   });
 
   const confirm = (
-    ctx: { hasUI: boolean; mode: string; ui: any; abort: () => void },
+    ctx: { hasUI: boolean; mode: string; ui: any; abort: () => void; cwd?: string; signal?: AbortSignal; sessionManager?: { getSessionId?: () => string } },
     request: { command: string; title: string; reason: string; rules: string[] },
-  ) =>
-    ask({
+  ) => {
+    const session = ctx.sessionManager?.getSessionId?.() ?? "";
+    return ask({
       ...request,
       hasUI: ctx.hasUI,
-      // RPC has a no-op custom(); its dialogs go through select().
-      custom:
-        ctx.mode === "tui" && typeof ctx.ui.custom === "function"
-          ? (factory: unknown) => ctx.ui.custom(factory)
-          : undefined,
-      select: (title, options) => ctx.ui.select(title, options),
+      from:
+        session === ""
+          ? undefined
+          : { session, cwd: ctx.cwd ?? "", mode: ctx.mode, label: process.env.PI_PERMISSION_LABEL },
+      signal: ctx.signal,
+      ...dialogs(ctx),
       abort: () => ctx.abort(),
     });
+  };
 
   pi.on("tool_call", async (event, ctx) => {
     const entries: TraceEntry[] = [];

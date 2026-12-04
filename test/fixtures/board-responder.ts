@@ -1,20 +1,18 @@
-/**
- * A fake session with a UI: polls the board, claims one question, answers
- * `allow`, and records each claim so a test can prove only one watcher claims.
- */
+/** A fake session with a UI: offers every pending question and answers allow. */
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
-import { answer, boardDir, claim, questions } from "../../src/board.ts";
+import { answer, boardDir, questions } from "../../src/board.ts";
 
 const label = process.env.BOARD_LABEL ?? "responder";
 const deadline = Date.now() + Number(process.env.BOARD_TTL_MS ?? 15_000);
+const answered = new Set<string>();
 
 while (Date.now() < deadline) {
   for (const pending of questions()) {
-    const question = claim(pending.path);
-    if (!question) continue;
-    appendFileSync(join(boardDir(), "claims.log"), `${label} ${question.id}\n`);
-    answer(question.id, "allow");
+    if (answered.has(pending.id)) continue;
+    answered.add(pending.id);
+    appendFileSync(join(boardDir(), "answers.log"), `${label} ${pending.id}\n`);
+    answer(pending.id, "allow");
   }
   await new Promise((resolve) => setTimeout(resolve, Number(process.env.BOARD_POLL_MS ?? 20)));
 }

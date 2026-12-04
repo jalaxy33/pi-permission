@@ -1,13 +1,14 @@
 /**
  * The board is a file protocol, so the tests use real files and real child
- * processes: publish, claim, answer, expire, sweep.
+ * processes: publish, answer, expire, sweep, and several sessions answering
+ * the same question.
  */
 
 import { afterAll, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { answer, boardDir, claim, publish, questions, sweep, waitForAnswer } from "../src/board";
+import { answer, boardDir, publish, questions, sweep, waitForAnswer } from "../src/board";
 
 const root = mkdtempSync(join(tmpdir(), "pi-permission-board-"));
 process.env.PI_PERMISSION_BOARD = root;
@@ -40,20 +41,17 @@ function publishBash(command: string, rules: string[] = ["ask:kubectl-destructiv
   })!;
 }
 
-test("a question is published, claimed once, and answered", async () => {
+test("a question is published with its facts and answered once", async () => {
   const { id } = publishBash("kubectl delete pod x");
   const pending = questions().filter((entry) => entry.id === id);
   expect(pending).toHaveLength(1);
   expect(pending[0]!.question.from.session).toBe("s-test");
   expect(pending[0]!.question.rules).toEqual(["ask:kubectl-destructive"]);
 
-  expect(claim(pending[0]!.path)?.id).toBe(id);
-  expect(claim(pending[0]!.path)).toBeUndefined();
-
   answer(id, "deny");
   expect(await waitForAnswer(id, { timeoutMs: 2000 })).toBe("deny");
   expect(existsSync(join(boardDir(), `a-${id}.json`))).toBe(false);
-  expect(existsSync(join(boardDir(), `c-${id}.json`))).toBe(false);
+  expect(existsSync(join(boardDir(), `q-${id}.json`))).toBe(false);
 });
 
 test("nobody answers: the asker withdraws and gets nothing", async () => {
@@ -62,21 +60,21 @@ test("nobody answers: the asker withdraws and gets nothing", async () => {
   expect(readdirSync(boardDir()).filter((name) => name.includes(id))).toEqual([]);
 });
 
-test("another process claims and answers", async () => {
+test("another process answers", async () => {
   startResponder("one");
   const { id } = publishBash("kubectl delete pod z");
   expect(await waitForAnswer(id, { timeoutMs: 5000 })).toBe("allow");
 });
 
-test("two watchers cannot both claim one question", async () => {
+test("two sessions may offer the same question; the first answer ends it", async () => {
   for (const label of ["a", "b"]) startResponder(label);
   const { id } = publishBash("kubectl delete pod race");
   expect(await waitForAnswer(id, { timeoutMs: 5000 })).toBe("allow");
   await Bun.sleep(150);
-  const claims = readFileSync(join(boardDir(), "claims.log"), "utf8")
+  const answers = readFileSync(join(boardDir(), "answers.log"), "utf8")
     .split("\n")
     .filter((line) => line.endsWith(` ${id}`));
-  expect(claims).toHaveLength(1);
+  expect(answers.length).toBeGreaterThanOrEqual(1);
 });
 
 test("stale questions are swept", async () => {

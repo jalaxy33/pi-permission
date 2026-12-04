@@ -1,4 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { answer, questions } from "../src/board";
 import { ask, chooseFromKey } from "../src/prompt";
 
 describe("chooseFromKey", () => {
@@ -322,5 +326,91 @@ describe("the prompt names the rule that asked", () => {
       abort: () => {},
     });
     expect(title).toContain("Rules: ask:git-push");
+  });
+});
+
+describe("an ask nobody can answer goes to the board", () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-permission-prompt-board-"));
+  process.env.PI_PERMISSION_BOARD = root;
+  const from = { session: "s-child", cwd: "/repo", mode: "json" };
+
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  async function questionId(timeoutMs = 2000): Promise<string> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const pending = questions();
+      if (pending[0]) return pending[0].id;
+      await Bun.sleep(20);
+    }
+    return "";
+  }
+
+  test("another session answers and the ask proceeds", async () => {
+    const pending = ask({
+      command: "kubectl delete pod x",
+      reason: "deletes cluster resources",
+      rules: ["ask:kubectl-destructive"],
+      hasUI: false,
+      from,
+      boardTimeoutMs: 3000,
+    });
+    const id = await questionId();
+    expect(id).not.toBe("");
+    expect(questions()[0]!.question.from.session).toBe("s-child");
+    answer(id, "allow");
+    expect(await pending).toEqual({ block: false });
+  });
+
+  test("nobody answers: block, and the reason says where it came from", async () => {
+    const outcome = await ask({
+      command: "kubectl delete pod y",
+      reason: "deletes cluster resources",
+      hasUI: false,
+      from,
+      boardTimeoutMs: 150,
+    });
+    expect(outcome.block).toBe(true);
+    expect(outcome.block && outcome.reason).toContain("nobody answered");
+    expect(outcome.block && outcome.reason).toContain("s-child");
+  });
+
+  test("a local answer wins and the question is withdrawn", async () => {
+    const outcome = await ask({
+      command: "kubectl delete pod z",
+      reason: "deletes cluster resources",
+      hasUI: true,
+      from,
+      boardTimeoutMs: 3000,
+      custom: async (factory: any) =>
+        await new Promise<void>((resolve) => {
+          const component = factory({}, {}, {}, resolve);
+          component.render(80);
+          component.handleInput("y");
+        }),
+    });
+    expect(outcome).toEqual({ block: false });
+    expect(questions()).toEqual([]);
+  });
+
+  test("a board answer ends a question that is also on screen", async () => {
+    let rendered = "";
+    const pending = ask({
+      command: "kubectl delete pod w",
+      reason: "deletes cluster resources",
+      hasUI: true,
+      from,
+      boardTimeoutMs: 3000,
+      custom: async (factory: any) =>
+        await new Promise<void>((resolve) => {
+          const component = factory({}, {}, {}, resolve);
+          rendered = component.render(80).join("\n");
+          // The human never presses anything; another session answers.
+        }),
+    });
+    const id = await questionId();
+    answer(id, "allow");
+    expect(await pending).toEqual({ block: false });
+    expect(rendered).toContain("kubectl delete pod w");
   });
 });
