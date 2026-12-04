@@ -109,7 +109,14 @@ An ask can be answered from any session on the machine, so a headless or unatten
 A guard, not a sandbox: it reads the command text, and a program's own behaviour is out of reach.
 
 - Not covered: code downloaded and run later (`npx`, `at`, `cron`), project scripts (`make`, `npm run`), `rm` without `-r`, a program that is itself a script (`./deploy`).
-- `ssh host cmd` and `docker exec …` ask, together with `cmd.exe` and `pwsh`; a bare `ssh host` does not, but `ssh -p 2222 host` does, because the gate has no option table for `ssh`.
+- `ssh host cmd` and `docker exec …` ask, together with `cmd.exe` and `pwsh`; a bare `ssh host` does not, but `ssh -p 2222 host` does, because the gate has no option table for `ssh`. `docker container exec`, `docker compose run` and `kubectl exec` do not ask.
+- A write to a bare name is not seen as a path: with a rule denying `protected/**`, `cd protected && printf x > a` passes, while `printf x > protected/a` is blocked.
+- `git push --force --force-with-lease` passes: `--force-with-lease` matches as a substring and `allow` wins over `ask`.
+- A `deny` rule on `cd` or `pushd` never fires: both are allowed before the rules are read.
+- A line of assignments (`FOO=1`) is allowed, inside a chain too, and leaves no trace entry.
+- A fact with no fact rule in the config is allowed without a trace: `powershell` is the visible case.
+- An empty config still asks for writes outside the workspace, because the shipped data sets `outsideCwd` to ask; an empty list also needs `outsideCwd: { "mode": "allow" }`.
+- A config file that exists but cannot be read blocks every tool rather than opening the gate.
 - A script on a pipe (`curl … | bash`) asks; so does a redirect or a here-string, because the gate reads what it can see. `python job.py` asks each time; a changed file asks again as a different decision.
 - Every `ask` asks on every call: nothing is remembered between calls.
 - Reads outside the workspace pass; only a path rule stops them.
