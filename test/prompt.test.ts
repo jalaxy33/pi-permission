@@ -288,3 +288,39 @@ describe("the approval is always one call", () => {
     expect(hint).not.toContain("a session");
   });
 });
+
+describe("the prompt names the rule that asked", () => {
+  test("the rule ids are rendered next to the reason", async () => {
+    const lines: string[] = [];
+    await ask({
+      command: "git push",
+      reason: "updates the remote",
+      rules: ["ask:git-push"],
+      hasUI: true,
+      abort: () => {},
+      custom: async (factory: any) =>
+        await new Promise<void>((resolve) => {
+          const component = factory({}, {}, {}, resolve);
+          lines.push(...component.render(120));
+          component.handleInput("n");
+        }),
+    });
+    expect(lines.join("\n")).toContain("Rules: ask:git-push");
+  });
+
+  test("the select fallback carries them too", async () => {
+    let title = "";
+    await ask({
+      command: "git push",
+      reason: "updates the remote",
+      rules: ["ask:git-push"],
+      hasUI: true,
+      select: async (text) => {
+        title = text;
+        return "Deny";
+      },
+      abort: () => {},
+    });
+    expect(title).toContain("Rules: ask:git-push");
+  });
+});

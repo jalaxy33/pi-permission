@@ -93,6 +93,7 @@ function createPromptComponent(
   command: string,
   reason: string,
   title: string,
+  rules: string[],
   theme: unknown,
   tui: unknown,
   done: Done,
@@ -113,6 +114,7 @@ function createPromptComponent(
   container.addChild(new Text(fg("error", bold(`pi-permission · ${title}`)), 1, 0));
   container.addChild(new Spacer(1));
   container.addChild(new Text(fg("warning", `Reason: ${reason}`), 1, 0));
+  if (rules.length > 0) container.addChild(new Text(fg("dim", `Rules: ${rules.join(", ")}`), 1, 0));
   container.addChild(new Spacer(1));
   container.addChild(topBorder);
   container.addChild(body);
@@ -203,6 +205,8 @@ export interface PromptRequest {
   reason: string;
   /** Heading line; defaults to "Dangerous command". */
   title?: string;
+  /** Rule ids that produced the decision, shown so the config entry is visible. */
+  rules?: string[];
   hasUI: boolean;
   custom?: CustomPrompt;
   select?: SelectPrompt;
@@ -226,10 +230,12 @@ export async function ask(request: PromptRequest): Promise<Outcome> {
     return { block: true, reason: `pi-permission (no UI to confirm): ${reason}. Ask the user to run it.` };
   }
 
+  const rules = request.rules ?? [];
+
   if (request.custom) {
     const choice = (await request.custom(
       (tui, theme, _keybindings, done) =>
-        createPromptComponent(command, reason, request.title ?? "Dangerous command", theme, tui, done),
+        createPromptComponent(command, reason, request.title ?? "Dangerous command", rules, theme, tui, done),
       { blocked: { kind: "permission", message: `pi-permission: ${reason}` } },
     )) as Choice | undefined;
     return resolveChoice(choice, request);
@@ -237,7 +243,8 @@ export async function ask(request: PromptRequest): Promise<Outcome> {
 
   if (request.select) {
     const body = command.replace(/\n/g, "\n    ");
-    const picked = await request.select(`pi-permission: ${reason}\n\n    ${body}`, [...OPTIONS]);
+    const rulesLine = rules.length > 0 ? `\nRules: ${rules.join(", ")}` : "";
+    const picked = await request.select(`pi-permission: ${reason}${rulesLine}\n\n    ${body}`, [...OPTIONS]);
     const index = OPTIONS.indexOf(picked ?? "");
     return resolveChoice(index >= 0 ? CHOICES[index] : undefined, request);
   }

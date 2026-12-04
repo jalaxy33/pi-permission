@@ -3,6 +3,18 @@ import { loadConfig, type ResolvedConfig } from "./src/config";
 import { explain, formatExplanation } from "./src/explain";
 import { evaluate } from "./src/gate";
 import { ask } from "./src/prompt";
+import type { TraceEntry } from "./src/types";
+
+/** The config entries that produced a decision, as `section:id`. */
+function ruleLabels(entries: TraceEntry[]): string[] {
+  const labels: string[] = [];
+  for (const entry of entries) {
+    if (entry.source.kind !== "rule") continue;
+    const label = `${entry.source.section}:${entry.source.id}`;
+    if (!labels.includes(label)) labels.push(label);
+  }
+  return labels;
+}
 
 export default async function permission(pi: ExtensionAPI) {
   let config: ResolvedConfig = loadConfig(process.cwd(), false);
@@ -18,7 +30,7 @@ export default async function permission(pi: ExtensionAPI) {
 
   const confirm = (
     ctx: { hasUI: boolean; mode: string; ui: any; abort: () => void },
-    request: { command: string; title: string; reason: string },
+    request: { command: string; title: string; reason: string; rules: string[] },
   ) =>
     ask({
       ...request,
@@ -33,17 +45,23 @@ export default async function permission(pi: ExtensionAPI) {
     });
 
   pi.on("tool_call", async (event, ctx) => {
-    const decision = evaluate(config, event.toolName, event.input as Record<string, unknown>, ctx.cwd);
+    const entries: TraceEntry[] = [];
+    const decision = evaluate(config, event.toolName, event.input as Record<string, unknown>, ctx.cwd, (entry) =>
+      entries.push(entry),
+    );
+    const rules = ruleLabels(entries);
 
     if (decision.kind === "allow") return;
     if (decision.kind === "block") {
-      return { block: true, reason: decision.reason, terminate: decision.terminate };
+      const label = rules.length > 0 ? ` (${rules.join(", ")})` : "";
+      return { block: true, reason: `${decision.reason}${label}`, terminate: decision.terminate };
     }
 
     const outcome = await confirm(ctx, {
       command: decision.label,
       title: decision.title,
       reason: decision.reason,
+      rules,
     });
     return outcome.block ? { block: true, reason: outcome.reason } : undefined;
   });
@@ -84,6 +102,21 @@ export default async function permission(pi: ExtensionAPI) {
       }
       const explanation = explain(config, "bash", { command }, ctx.cwd);
       ctx.ui.notify(formatExplanation(explanation, command), explanation.verdict === "allow" ? "info" : "warning");
+    },
+  });
+
+  pi.registerCommand("permission:rules", {
+    description: "List the rule ids of one section (deny, ask, allow)",
+    handler: async (args, ctx) => {
+      const wanted = String(args ?? "").trim();
+      const sections = (["deny", "ask", "allow"] as const).filter(
+        (section) => wanted === "" || wanted === section,
+      );
+      const lines = sections.map((section) => {
+        const ids = config.commands[section].map((rule) => rule.id);
+        return `${section} (${ids.length}): ${ids.join(", ") || "none"}`;
+      });
+      ctx.ui.notify(["pi-permission rules", ...lines].join("\n"), "info");
     },
   });
 

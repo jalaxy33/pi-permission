@@ -78,7 +78,7 @@ async function setup(options: { hasUI: boolean; keys?: string[]; mode?: string }
 describe("extension", () => {
   test("registers commands", async () => {
     const env = await setup({ hasUI: false });
-    expect(env.commands).toEqual(["permission", "permission:check", "permission:reload"]);
+    expect(env.commands).toEqual(["permission", "permission:check", "permission:rules", "permission:reload"]);
   });
 
   test("lets safe commands through without prompting", async () => {
@@ -109,6 +109,19 @@ describe("extension", () => {
     const second = await env.call("rm -r build");
     expect(second?.block).toBe(true);
     expect(env.asked.length).toBe(2);
+  });
+
+  test("the prompt names the rule that asked", async () => {
+    const env = await setup({ hasUI: true, mode: "rpc", keys: ["Deny"] });
+    await env.call("kubectl delete pod x");
+    expect(env.asked[0]).toContain("ask:kubectl-destructive");
+  });
+
+  test("a block names the rule that denied", async () => {
+    const env = await setup({ hasUI: false });
+    const result = await env.call("git filter-repo --path x");
+    expect(result?.block).toBe(true);
+    expect(result?.reason).toContain("deny:git-history");
   });
 
   test("deny blocks without terminating", async () => {
