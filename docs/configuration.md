@@ -241,10 +241,10 @@ What happens when no rule matches:
 
 | Field | Meaning |
 |---|---|
-| `mode` | what writes and deletes outside the workspace do: `ask` (default), `block`, `allow` |
-| `allowPaths` | extra globs allowed outside the workspace; relative patterns compare against the project |
+| `mode` | what writes and deletes outside the workspace do: `ask`, `block`, `allow` |
+| `allowPaths` | globs allowed outside the workspace; relative patterns compare against the project. A list here replaces the shipped one; it does not add to it |
 
-Built-in allow list: `/tmp/**`, `/dev/**`, `~/.pi/agent/**`, `~/.cache/**`, `~/.bun/**`, `~/.npm/**`, `~/.local/share/**`.
+With no `outsideCwd` in any config the guard has no opinion: it allows. The shipped `rules/index.json` is what says `ask`, and its list is what keeps the caches and `/tmp` quiet: `/tmp/**`, `/dev/**`, `~/.pi/agent/**`, `~/.cache/**`, `~/.bun/**`, `~/.npm/**`, `~/.local/share/**`.
 
 Only writes and deletes are checked. Reads outside the workspace are not gated, and `mode: block` does not stop them either; use a path rule for files that must never be read.
 

@@ -144,12 +144,16 @@ const kind = (decision: { kind: string }) => decision.kind;
   check("o2 delete outside asks", kind(p.bash(`rm -f ${join(work, "loose.txt")}`)) === "prompt");
   check("o3 read outside passes", kind(p.run("read", { path: join(work, "loose.txt") })) === "allow");
   check("o4 allowPaths passes", kind(p.run("write", { path: join(shared, "button.tsx") })) === "allow");
-  check("o5 /tmp is allowed by default", kind(p.run("write", { path: "/tmp/pi-permission-loose.txt" })) === "allow");
+  check("o5 the project's allow list replaces the shipped one", kind(p.run("write", { path: "/tmp/pi-permission-loose.txt" })) === "prompt");
   check("o6 a write outside asks", kind(p.run("write", { path: join(work, "a", "b.txt") })) === "prompt");
   check("o7 the same write asks again", kind(p.run("write", { path: join(work, "a", "b.txt") })) === "prompt");
 
   symlinkSync(join(work, "loose.txt"), join(p.proj, "escape-link"));
   check("o8 symlink to outside asks", kind(p.run("write", { path: "escape-link" })) === "prompt");
+
+  const shippedList = project("outside-shipped", { preset: "minimal", outsideCwd: { mode: "ask" } });
+  check("o5b the shipped allow list keeps /tmp quiet", kind(shippedList.run("write", { path: "/tmp/pi-permission-loose.txt" })) === "allow");
+  check("o5c but a write elsewhere still asks", kind(shippedList.run("write", { path: join(work, "loose.txt") })) === "prompt");
 
   const blocked = project("outside-block", { preset: "minimal", outsideCwd: { mode: "block" } });
   check("o9 mode block rejects writes", kind(blocked.run("write", { path: join(work, "loose.txt") })) === "block");

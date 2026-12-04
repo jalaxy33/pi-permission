@@ -3,6 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkOutside, compileOutside } from "../src/outside";
+import { defaultConfigPath, readJson } from "../src/rulesets";
+
+const shipped = readJson(defaultConfigPath(), [])!.outsideCwd ?? {};
 
 const root = mkdtempSync(join(tmpdir(), "pi-permission-outside-"));
 const inside = join(root, "project");
@@ -40,10 +43,17 @@ describe("checkOutside", () => {
     expect(checkOutside(compileOutside({ mode: "block" }), other, inside, "write")?.mode).toBe("block");
   });
 
-  test("default allow list covers tmp and agent dirs", () => {
-    expect(checkOutside(ask, "/tmp/anything/x", inside, "write")).toBeUndefined();
-    expect(checkOutside(ask, "~/.pi/agent/permission.json", inside, "write")).toBeUndefined();
-    expect(checkOutside(ask, "~/.cache/x", inside, "write")).toBeUndefined();
+  test("the shipped allow list covers tmp and agent dirs", () => {
+    const shippedAsk = compileOutside({ ...shipped, mode: "ask" });
+    expect(checkOutside(shippedAsk, "/tmp/anything/x", inside, "write")).toBeUndefined();
+    expect(checkOutside(shippedAsk, "~/.pi/agent/permission.json", inside, "write")).toBeUndefined();
+    expect(checkOutside(shippedAsk, "~/.cache/x", inside, "write")).toBeUndefined();
+  });
+
+  test("a user allow list replaces the shipped one", () => {
+    const replaced = compileOutside({ mode: "ask", allowPaths: ["/only/this/**"] });
+    expect(checkOutside(replaced, "/tmp/anything/x", inside, "write")?.mode).toBe("ask");
+    expect(checkOutside(replaced, "/only/this/x", inside, "write")).toBeUndefined();
   });
 
   test("a symlink inside the workspace pointing outside is gated", () => {
@@ -62,4 +72,10 @@ describe("checkOutside", () => {
     expect(checkOutside(custom, "/pi-permission-vendor/lib.js", inside, "write")).toBeUndefined();
     expect(checkOutside(custom, other, inside, "write")?.mode).toBe("ask");
   });
+});
+
+test("the code default is allow: a config that never sets outsideCwd does not gate it", () => {
+  // The shipped rules/index.json sets `ask` as data. If no config names it, the
+  // gate has no opinion of its own.
+  expect(compileOutside(undefined).mode).toBe("allow");
 });

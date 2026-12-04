@@ -78,6 +78,15 @@
     "paths": "allow"
   },
   "outsideCwd": {
-    "mode": "ask"
+    "mode": "ask",
+    "allowPaths": [
+      "/tmp/**",
+      "/dev/**",
+      "~/.pi/agent/**",
+      "~/.cache/**",
+      "~/.bun/**",
+      "~/.npm/**",
+      "~/.local/share/**"
+    ]
   }
 }

@@ -17,20 +17,15 @@ export interface OutsideRule {
   allow: CompiledPattern[];
 }
 
-export const DEFAULT_ALLOW_PATHS = [
-  "/tmp/**",
-  "/dev/**",
-  "~/.pi/agent/**",
-  "~/.cache/**",
-  "~/.bun/**",
-  "~/.npm/**",
-  "~/.local/share/**",
-];
-
+/**
+ * The guard has no opinion of its own: with no `outsideCwd` in any config it
+ * does not gate anything. The shipped `rules/index.json` is what says `ask`,
+ * and its allow list is what keeps `/tmp` and the cache directories quiet.
+ */
 export function compileOutside(config?: OutsideCwdConfig): OutsideRule {
-  const patterns = [...DEFAULT_ALLOW_PATHS, ...(config?.allowPaths ?? [])];
+  const patterns = config?.allowPaths ?? [];
   return {
-    mode: config?.mode ?? "ask",
+    mode: config?.mode ?? "allow",
     allow: patterns.map((pattern) => ({
       kind: pattern.startsWith("~") || isAbsolute(pattern) ? "abs" : "rel",
       re: globToRegExp(expandTilde(pattern)),
