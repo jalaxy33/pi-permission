@@ -88,6 +88,18 @@ describe("extractTargets", () => {
 });
 
 describe("gap fixes", () => {
+  test("reads a bare name as a path for a read command", () => {
+    expect(collectTargets("cat notes", project)).toEqual([{ path: "notes", op: "read" }]);
+  });
+
+  test("keeps a redirect that has no program word", () => {
+    expect(collectTargets("> .env", project)).toEqual([{ path: ".env", op: "write" }]);
+  });
+
+  test("does not read grep's pattern as a path", () => {
+    expect(collectTargets("grep TODO notes", project)).toEqual([{ path: "notes", op: "read" }]);
+  });
+
   test("expands visible globs", () => {
     expect(collectTargets("cat *.pem", project)).toEqual([{ path: "server.pem", op: "read" }]);
   });

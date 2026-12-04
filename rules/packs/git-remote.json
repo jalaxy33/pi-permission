@@ -16,11 +16,17 @@
       {
         "id": "git-push-lease",
         "program": "git",
-        "argvRegex": "--force-with-lease",
-        "reason": "force-with-lease is recoverable",
         "subcommand": [
           "push"
-        ]
+        ],
+        "allFlags": [
+          "--force-with-lease"
+        ],
+        "unlessFlag": [
+          "--force",
+          "-f"
+        ],
+        "reason": "force-with-lease refuses to overwrite unseen work"
       }
     ]
   }

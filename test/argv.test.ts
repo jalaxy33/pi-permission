@@ -16,6 +16,13 @@ describe("parseArgs", () => {
     expect(args?.flags.has("hard")).toBe(true);
   });
 
+  test("keeps the flag name of an attached value", () => {
+    const args = parseArgs(["git", "push", "--force-with-lease=origin/main"]);
+    expect(args?.positional).toEqual(["push"]);
+    expect(args?.flags.has("--force-with-lease")).toBe(true);
+    expect(args?.flags.has("force-with-lease")).toBe(true);
+  });
+
   test("keeps non-letter flags", () => {
     const args = parseArgs(["find", ".", "-delete"]);
     expect(args?.flags.has("-delete")).toBe(true);
@@ -55,6 +62,8 @@ describe("global options that take a value", () => {
     ["terraform", "-chdir", "/repo", ["apply"], "apply"],
     ["cargo", "--manifest-path", "Cargo.toml", ["publish"], "publish"],
     ["git", "-C", "/repo", ["push"], "push"],
+    ["grep", "-e", "TODO", ["app.ts"], "app.ts"],
+    ["awk", "-f", "prog.awk", ["data.txt"], "data.txt"],
   ])("%s %s %s keeps %s first", (program, flag, value, rest, first) => {
     const args = parseArgs([program as string, flag as string, value as string, ...(rest as string[])]);
     expect(args?.positional[0]).toBe(first);
@@ -62,16 +71,21 @@ describe("global options that take a value", () => {
 
   test("every program with a value table has a case above", () => {
     const covered = [
+      "ag",
+      "awk",
       "cargo",
       "docker",
+      "egrep",
       "gh",
       "git",
+      "grep",
       "helm",
       "kubectl",
       "nerdctl",
       "npm",
       "pnpm",
       "podman",
+      "rg",
       "terraform",
       "yarn",
     ];

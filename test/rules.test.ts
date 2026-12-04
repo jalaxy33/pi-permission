@@ -56,7 +56,6 @@ const REGEX_PROBES: Record<string, string[]> = {
   "exec-remote": ["ssh", "host", "rm", "-rf", "/data"],
   "git-discard": ["git", "checkout", "--", "file.txt"],
   "git-gc-prune": ["git", "gc", "--prune=now"],
-  "git-push-lease": ["git", "push", "--force-with-lease"],
   "git-reflog": ["git", "reflog", "expire", "--all"],
   "git-stash-drop": ["git", "stash", "drop"],
   "git-worktree-remove": ["git", "worktree", "remove", "dir"],

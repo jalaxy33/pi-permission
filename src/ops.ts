@@ -12,6 +12,10 @@ import { type SimpleCommand, tokenize } from "./tokenize";
 import { unlayer } from "./unlayer";
 import type { PathOp } from "./types";
 
+/** Programs whose first operand is a pattern, not a path. */
+const PATTERN_PROGRAMS = new Set(["grep", "egrep", "rg", "ag", "awk"]);
+const PATTERN_FLAGS = ["-e", "--regexp", "-f", "--file"];
+
 const READ = new Set([
   "cat",
   "bat",
@@ -135,30 +139,40 @@ export function extractTargets(simple: SimpleCommand, cwd: string): PathTarget[]
   return args ? targetsOf(args, simple, cwd) : [];
 }
 
+/** A path by grammar, so no "looks like a path" guess is needed. */
+function resolveTarget(value: string, op: PathOp, cwd: string, alwaysPath: boolean): PathTarget[] {
+  if (!value) return [];
+
+  if (hasGlobChars(value)) return expandGlob(value, cwd).map((path) => ({ path, op }));
+
+  if (value.includes("$")) {
+    const basename = unresolvedBasename(value);
+    return basename ? [{ path: basename, op, basenameOnly: true }] : [];
+  }
+
+  if (!alwaysPath && !looksLikePath(value, cwd)) return [];
+  return [{ path: value, op }];
+}
+
+/** Redirect targets are paths by grammar, also in a segment with no program word. */
+export function redirectTargets(simple: SimpleCommand, cwd: string): PathTarget[] {
+  const targets: PathTarget[] = [];
+  for (const redirect of simple.redirects) {
+    const op: PathOp = redirect.op === "<" ? "read" : "write";
+    for (const target of resolveTarget(redirect.target, op, cwd, true)) targets.push(target);
+  }
+  return targets;
+}
+
 function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[] {
   const targets: PathTarget[] = [];
-  const add = (value: string | undefined, op: PathOp) => {
+  const add = (value: string | undefined, op: PathOp, alwaysPath = false) => {
     if (!value) return;
-
-    if (hasGlobChars(value)) {
-      for (const match of expandGlob(value, cwd)) targets.push({ path: match, op });
-      return;
-    }
-
-    if (value.includes("$")) {
-      const basename = unresolvedBasename(value);
-      if (basename) targets.push({ path: basename, op, basenameOnly: true });
-      return;
-    }
-
-    if (!looksLikePath(value, cwd)) return;
-    targets.push({ path: value, op });
+    for (const target of resolveTarget(value, op, cwd, alwaysPath)) targets.push(target);
   };
 
   // Redirections: `> file` writes, `>> file` writes, `< file` reads.
-  for (const redirect of simple.redirects) {
-    add(redirect.target, redirect.op === "<" ? "read" : "write");
-  }
+  targets.push(...redirectTargets(simple, cwd));
 
   if (args.program === "cd" || args.program === "pushd") return targets;
 
@@ -169,38 +183,44 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
     return targets;
   }
 
+  // These programs take paths as operands: the word is a path whatever it looks
+  // like, so a bare name in a protected directory cannot slip past a rule.
   if (DELETE.has(args.program)) {
-    for (const operand of args.positional) add(operand, "delete");
+    for (const operand of args.positional) add(operand, "delete", true);
     return targets;
   }
 
   if (COPY.has(args.program)) {
     if (args.program === "dd") {
-      for (const operand of args.positional) add(operand, "write");
+      for (const operand of args.positional) add(operand, "write", true);
       return targets;
     }
     const operands = args.positional;
     // A move deletes its source; a copy only reads it.
     const sourceOp: PathOp = args.program === "mv" ? "delete" : "read";
     operands.forEach((operand, index) => {
-      add(operand, index === operands.length - 1 ? "write" : sourceOp);
+      add(operand, index === operands.length - 1 ? "write" : sourceOp, true);
     });
     return targets;
   }
 
   if (args.program === "sed") {
     const inPlace = args.flags.has("-i") || args.flags.has("--in-place");
-    for (const operand of args.positional.slice(1)) add(operand, inPlace ? "write" : "read");
+    for (const operand of args.positional.slice(1)) add(operand, inPlace ? "write" : "read", true);
     return targets;
   }
 
   if (WRITE.has(args.program)) {
-    for (const operand of args.positional) add(operand, "write");
+    for (const operand of args.positional) add(operand, "write", true);
     return targets;
   }
 
   if (READ.has(args.program)) {
-    for (const operand of args.positional) add(operand, "read");
+    // grep and awk take a pattern first, unless the pattern came in by flag.
+    const patternFirst =
+      PATTERN_PROGRAMS.has(args.program) && !PATTERN_FLAGS.some((flag) => args.flags.has(flag));
+    const operands = patternFirst ? args.positional.slice(1) : args.positional;
+    for (const operand of operands) add(operand, "read", true);
     return targets;
   }
 
@@ -265,9 +285,12 @@ export function collectTargets(command: string, cwd: string, options: TargetOpti
 
   for (const simple of tokenize(command)) {
     const argv = unlayer(simple.argv);
-    if (!argv) continue;
-    const args = parseArgs(argv);
-    if (!args) continue;
+    const args = argv ? parseArgs(argv) : undefined;
+    if (!args) {
+      // A segment with no program word can still write: `> .env`.
+      for (const target of redirectTargets(simple, current)) targets.push(pin(target, current, cwd));
+      continue;
+    }
     const peeled = { ...simple, argv };
     for (const target of targetsOf(args, peeled, current)) targets.push(pin(target, current, cwd));
     const script = scriptAfterC(argv);

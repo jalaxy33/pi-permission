@@ -292,7 +292,8 @@ export function tokenizeDetailed(input: string): Tokenized {
 
   const endCommand = () => {
     flushWord();
-    if (argv.length > 0) {
+    // A segment can carry only a redirect (`> .env`); it still touches a path.
+    if (argv.length > 0 || redirects.length > 0) {
       const command: SimpleCommand = { argv, words, redirects };
       if (piped) command.stdinPiped = true;
       if (processSub) command.processSubstitution = true;

@@ -29,6 +29,19 @@ describe("command gate", () => {
     expect(run("bash", { command: "git status" })).toEqual({ kind: "allow" });
   });
 
+  test("sees a bare name inside a directory reached by cd", () => {
+    const guarded = withConfig({
+      paths: pathRules([{ id: "guard", patterns: [join(item.project, "protected", "**")], action: "deny", reason: "guarded" }]),
+    });
+    const decide = (command: string) => evaluate(guarded, "bash", { command }, item.project);
+    expect(decide("cat protected/a").kind).toBe("block");
+    expect(decide("cd protected && cat a").kind).toBe("block");
+  });
+
+  test("blocks a redirect that has no program word", () => {
+    expect(run("bash", { command: "> .env" }).kind).toBe("block");
+  });
+
   test("blocks history rewriting and asks to terminate", () => {
     const decision = run("bash", { command: "git filter-repo --path x" });
     expect(decision.kind).toBe("block");

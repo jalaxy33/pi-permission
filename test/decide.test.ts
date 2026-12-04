@@ -83,6 +83,9 @@ describe("decide", () => {
       "npm publish",
       "bun publish",
       "gh release delete v1",
+      "git push --force --force-with-lease",
+      "git push -f --force-with-lease",
+      "git push --force-with-lease=origin main --force",
     ]) {
       expect([command, action(command)]).toEqual([command, "ask"]);
     }
@@ -117,6 +120,8 @@ describe("decide", () => {
       "git stash list",
       "git branch feature",
       "git push --force-with-lease",
+      "git push --force-with-lease=origin main",
+      "git push -u --force-with-lease origin main",
       "rm a.txt",
       "rm -f lockfile",
       "rsync -av a/ b/",

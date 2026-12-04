@@ -45,6 +45,11 @@ export const VALUE_FLAGS: Record<string, Set<string>> = {
   helm: new Set(HELM_VALUE_FLAGS),
   terraform: new Set(["-chdir"]),
   cargo: new Set(["--manifest-path"]),
+  grep: new Set(["-e", "--regexp", "-f", "--file"]),
+  egrep: new Set(["-e", "--regexp", "-f", "--file"]),
+  rg: new Set(["-e", "--regexp", "-f", "--file"]),
+  ag: new Set(["-e", "--regexp", "-f", "--file"]),
+  awk: new Set(["-f", "--file"]),
 };
 
 /** Index of the word that names the program; -1 for a line of assignments only. */
@@ -90,6 +95,13 @@ export function parseArgs(argv: string[]): Args | undefined {
     if (token.startsWith("--")) {
       flags.add(token);
       flags.add(token.slice(2));
+      // `--flag=value` also answers to its flag name, so a rule can name it
+      // whatever value the caller attaches.
+      const equals = token.indexOf("=");
+      if (equals > 2) {
+        flags.add(token.slice(0, equals));
+        flags.add(token.slice(2, equals));
+      }
       continue;
     }
     if (/^-[A-Za-z0-9]+$/.test(token)) {
