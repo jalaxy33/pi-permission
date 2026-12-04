@@ -85,6 +85,19 @@
         "reason": "runs a command inside a container"
       },
       {
+        "id": "exec-container-namespace",
+        "program": ["docker", "podman", "nerdctl"],
+        "subcommand": ["container"],
+        "args": ["exec"],
+        "reason": "runs a command inside a container"
+      },
+      {
+        "id": "exec-kubectl",
+        "program": "kubectl",
+        "subcommand": ["exec"],
+        "reason": "runs a command inside a pod"
+      },
+      {
         "id": "exec-compose",
         "program": ["docker", "podman", "nerdctl"],
         "subcommand": ["compose"],

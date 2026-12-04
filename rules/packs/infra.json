@@ -37,7 +37,7 @@
           "podman",
           "nerdctl"
         ],
-        "argvRegex": "(system\\s+prune|volume\\s+(rm|prune)|compose\\s+down\\b.*-v)",
+        "argvRegex": "(system\\s+prune|volume\\s+(rm|prune)|(image|container|builder|network)\\s+prune|compose\\s+down\\b.*-v)",
         "reason": "removes volumes or prunes"
       }
     ]

@@ -40,7 +40,6 @@ const READ = new Set([
   "sha1sum",
   "sha256sum",
   "sha512sum",
-  "openssl",
   "gpg",
   "jq",
   "yq",
@@ -69,12 +68,47 @@ const DELETE = new Set(["rm", "unlink", "shred", "rmdir"]);
 /** First operand is the source (read), the rest are written. */
 const COPY = new Set(["cp", "mv", "rsync", "scp", "dd"]);
 
+/**
+ * Targets that live in a parameter rather than a positional word: `dd of=`,
+ * `curl -o`, `openssl -out`. This is syntax, like the value tables.
+ */
+interface ParamSpec {
+  op: PathOp;
+  keys?: string[];
+  flags?: string[];
+}
+
+const PARAMS: Record<string, ParamSpec[]> = {
+  dd: [
+    { op: "read", keys: ["if"] },
+    { op: "write", keys: ["of"] },
+  ],
+  curl: [{ op: "write", flags: ["-o", "--output"] }],
+  openssl: [
+    { op: "read", flags: ["-in"] },
+    { op: "write", flags: ["-out"] },
+  ],
+  unzip: [{ op: "write", flags: ["-d"] }],
+};
+
+/** Programs whose target is a positional word at a fixed place. */
+interface PositionalSpec {
+  subcommand?: string;
+  index: number;
+  op: PathOp;
+}
+
+const POSITIONAL_PARAMS: Record<string, PositionalSpec[]> = {
+  git: [{ subcommand: "clone", index: -1, op: "write" }],
+};
+
 const EXTENSION = /\.[A-Za-z0-9_]+$/;
 const MAX_GLOB_MATCHES = 50;
 
 /** Conservative heuristic: anything that looks like a filesystem path. */
 export function looksLikePath(value: string, cwd: string): boolean {
   if (!value || value.startsWith("-")) return false;
+  if (value.includes("://")) return false;
   if (value.includes("$") || value.includes("*") || value.includes("?")) return false;
   if (value.includes("/") || value.startsWith(".") || value.startsWith("~")) return true;
   if (EXTENSION.test(value)) return true;
@@ -164,6 +198,31 @@ export function redirectTargets(simple: SimpleCommand, cwd: string): PathTarget[
   return targets;
 }
 
+/** Targets named by a parameter: `dd of=`, `curl -o`, `openssl -out`. */
+function parameterTargets(program: string, argv: string[], cwd: string): PathTarget[] {
+  const specs = PARAMS[program];
+  if (!specs) return [];
+  const targets: PathTarget[] = [];
+  for (let index = 1; index < argv.length; index += 1) {
+    const token = argv[index] as string;
+    for (const spec of specs) {
+      for (const key of spec.keys ?? []) {
+        if (token.startsWith(`${key}=`)) {
+          for (const target of resolveTarget(token.slice(key.length + 1), spec.op, cwd, true)) targets.push(target);
+        }
+      }
+      for (const flag of spec.flags ?? []) {
+        if (token === flag && index + 1 < argv.length) {
+          for (const target of resolveTarget(argv[index + 1] as string, spec.op, cwd, true)) targets.push(target);
+        } else if (token.startsWith(`${flag}=`)) {
+          for (const target of resolveTarget(token.slice(flag.length + 1), spec.op, cwd, true)) targets.push(target);
+        }
+      }
+    }
+  }
+  return targets;
+}
+
 function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[] {
   const targets: PathTarget[] = [];
   const add = (value: string | undefined, op: PathOp, alwaysPath = false) => {
@@ -173,6 +232,24 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
 
   // Redirections: `> file` writes, `>> file` writes, `< file` reads.
   targets.push(...redirectTargets(simple, cwd));
+
+  // A target can live in a parameter: `dd of=`, `curl -o`, `openssl -out`.
+  targets.push(...parameterTargets(args.program, simple.argv, cwd));
+  const positionalParams = POSITIONAL_PARAMS[args.program];
+  if (positionalParams) {
+    for (const spec of positionalParams) {
+      if (spec.subcommand !== undefined && spec.subcommand !== args.positional[0]) continue;
+      const value = spec.index < 0 ? args.positional[args.positional.length + spec.index] : args.positional[spec.index];
+      if (value !== undefined) {
+        for (const target of resolveTarget(value, spec.op, cwd, true)) targets.push(target);
+      }
+    }
+    // The other words of such a command are not paths: `git clone <url> <dir>`.
+    if (positionalParams.some((spec) => spec.subcommand === args.positional[0])) return targets;
+  }
+
+  // `dd` names its files with `if=`/`of=`; a bare operand is not one.
+  if (args.program === "dd") return targets;
 
   if (args.program === "cd" || args.program === "pushd") return targets;
 
@@ -191,10 +268,6 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
   }
 
   if (COPY.has(args.program)) {
-    if (args.program === "dd") {
-      for (const operand of args.positional) add(operand, "write", true);
-      return targets;
-    }
     const operands = args.positional;
     // A move deletes its source; a copy only reads it.
     const sourceOp: PathOp = args.program === "mv" ? "delete" : "read";

@@ -100,6 +100,22 @@ describe("gap fixes", () => {
     expect(collectTargets("grep TODO notes", project)).toEqual([{ path: "notes", op: "read" }]);
   });
 
+  test("reads dd's if= as a read and of= as a write", () => {
+    expect(collectTargets("dd if=.env of=out.bin", project)).toEqual([
+      { path: ".env", op: "read" },
+      { path: "out.bin", op: "write" },
+    ]);
+  });
+
+  test("reads a target that lives in a parameter", () => {
+    expect(collectTargets("curl -o out.bin http://e", project)).toEqual([{ path: "out.bin", op: "write" }]);
+    expect(collectTargets("openssl genrsa -out key.pem 2048", project)).toEqual([{ path: "key.pem", op: "write" }]);
+  });
+
+  test("reads the destination of git clone, not its url", () => {
+    expect(collectTargets("git clone https://x/y dir", project)).toEqual([{ path: "dir", op: "write" }]);
+  });
+
   test("expands visible globs", () => {
     expect(collectTargets("cat *.pem", project)).toEqual([{ path: "server.pem", op: "read" }]);
   });

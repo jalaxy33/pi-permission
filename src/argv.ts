@@ -73,6 +73,9 @@ export const VALUE_FLAGS: Record<string, Set<string>> = {
   rg: new Set(["-e", "--regexp", "-f", "--file"]),
   ag: new Set(["-e", "--regexp", "-f", "--file"]),
   awk: new Set(["-f", "--file"]),
+  curl: new Set(["-o", "--output"]),
+  openssl: new Set(["-in", "-out"]),
+  unzip: new Set(["-d"]),
 };
 
 /** Index of the word that names the program; -1 for a line of assignments only. */

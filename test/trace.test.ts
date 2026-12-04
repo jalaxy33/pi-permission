@@ -125,6 +125,23 @@ describe("an unreadable fact is decided by a config rule", () => {
     expect(decide("npx cowsay hi", empty, "allow", 0, { facts }).action as Action).toBe("ask");
   });
 
+  test("an object word does not hide a runner's operands", () => {
+    const { trace, sink } = collect();
+    decide("docker container exec c sh", empty, "allow", 0, { trace: sink });
+    expect(trace.some((entry) => entry.source.kind === "fact" && entry.source.fact === "runner-operand")).toBe(true);
+  });
+
+  test("a program that runs stdin is judged by that text", () => {
+    const item = workspace("pi-permission-stdin-");
+    item.config({ preset: "cautious" });
+    const rules = item.load().commands;
+    const readScript = () => "rm -rf /data\n";
+    expect(decide("ssh host < deploy.sh", rules, "allow", 0, { readScript }).action as Action).toBe("ask");
+    expect(decide("mosh host < deploy.sh", rules, "allow", 0, { readScript }).action as Action).toBe("ask");
+    expect(decide("ssh host <<< 'rm -rf /data'", rules, "allow", 0).action as Action).toBe("ask");
+    cleanup(item);
+  });
+
   test("cd is an ordinary command, decided by the rules", () => {
     const { trace, sink } = collect();
     expect(decide("cd /tmp", empty, "allow", 0, { trace: sink }).action as Action).toBe("allow");

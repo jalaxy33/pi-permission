@@ -65,6 +65,9 @@ describe("global options that take a value", () => {
     ["grep", "-e", "TODO", ["app.ts"], "app.ts"],
     ["awk", "-f", "prog.awk", ["data.txt"], "data.txt"],
     ["ssh", "-p", "2222", ["host"], "host"],
+    ["curl", "-o", "out.bin", ["http://e"], "http://e"],
+    ["openssl", "-out", "key.pem", ["genrsa"], "genrsa"],
+    ["unzip", "-d", "dir", ["a.zip"], "a.zip"],
   ])("%s %s %s keeps %s first", (program, flag, value, rest, first) => {
     const args = parseArgs([program as string, flag as string, value as string, ...(rest as string[])]);
     expect(args?.positional[0]).toBe(first);
@@ -75,6 +78,7 @@ describe("global options that take a value", () => {
       "ag",
       "awk",
       "cargo",
+      "curl",
       "docker",
       "egrep",
       "gh",
@@ -84,11 +88,13 @@ describe("global options that take a value", () => {
       "kubectl",
       "nerdctl",
       "npm",
+      "openssl",
       "pnpm",
       "podman",
       "rg",
       "ssh",
       "terraform",
+      "unzip",
       "yarn",
     ];
     expect(Object.keys(VALUE_FLAGS).sort()).toEqual(covered);

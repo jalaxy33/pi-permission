@@ -99,15 +99,29 @@ const RUNNER_ARGS: Record<string, Set<string>> = {
   kubectl: new Set(["exec"]),
 };
 
+/** Object words that sit between a container program and its verb. */
+const OBJECT_WORDS: Record<string, Set<string>> = {
+  docker: new Set(["container", "image", "volume", "system", "network", "builder"]),
+  podman: new Set(["container", "image", "volume", "system", "network", "pod"]),
+  nerdctl: new Set(["container", "image", "volume", "system", "network"]),
+};
+
+/** Programs that run the code arriving on stdin: a shell is one of them. */
+export const STDIN_EXECUTORS = new Set(["ssh", "mosh", "at", "batch"]);
+
 /** Whether this program runs code that came from its own arguments. */
 export function runsItsOperands(program: string, positionals: string[]): boolean {
   const name = normalizeProgram(program).toLowerCase();
   if (RUNNERS.has(name)) return true;
   const subcommands = RUNNER_ARGS[name];
   if (subcommands === undefined) return false;
-  if (positionals[0] !== undefined && subcommands.has(positionals[0])) return true;
-  // `docker compose run` and its siblings: the subcommand is one word deeper.
-  return positionals[0] === "compose" && positionals[1] !== undefined && subcommands.has(positionals[1]);
+  const words = OBJECT_WORDS[name];
+  let index = 0;
+  while (words?.has(positionals[index] ?? "")) index += 1;
+  const verb = positionals[index];
+  if (verb !== undefined && subcommands.has(verb)) return true;
+  // `docker compose run` and its siblings: the verb is one word deeper.
+  return verb === "compose" && positionals[index + 1] !== undefined && subcommands.has(positionals[index + 1]);
 }
 
 const SCRIPT_NAME = /\.(sh|bash|zsh|ksh|dash|fish|py|pyw|js|mjs|cjs|ts|pl|rb|php|lua|ps1|tcl)$/i;

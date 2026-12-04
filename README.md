@@ -113,7 +113,11 @@ An ask can be answered from any session on the machine, so a headless or unatten
 A guard, not a sandbox: it reads the command text, and a program's own behaviour is out of reach.
 
 - Run but not read: `npx`, `uvx`, `make`, `npm run`, `docker run`, a program named by path (`./deploy`). Each is recorded as an unread item and passes unless a fact rule asks. `at`, `crontab` and `rm` without `-r` are not named by any command rule; their file operands still go through the path rules.
-- `ssh host cmd` and `docker exec …` ask, together with `cmd.exe` and `pwsh`; a bare `ssh host`, `ssh -p 2222 host` and `ssh -L … host` do not. `ssh -o`, `-F`, `-S` and `-J` ask, because they reach outside the command text: a command, a config file, another host or a control socket; `ssh host < file` passes. `docker container exec`, `docker compose run` and `kubectl exec` do not ask, and are recorded as unread items like `docker run`.
+- `ssh host cmd` and `docker exec …` ask, together with `cmd.exe` and `pwsh`; a bare `ssh host`, `ssh -p 2222 host` and `ssh -L … host` do not. `ssh -o`, `-F`, `-S` and `-J` ask, because they reach outside the command text: a command, a config file, another host or a control socket. `ssh host < file` and `ssh host <<< …` are judged by the text they read, like `bash < file`; `docker container exec` and `kubectl exec` ask, and `docker compose run` does not.
+- `git -c alias.<name>='<command>' <name>` passes: the alias is not expanded, so the command it runs is never matched.
+- A path built from a variable cannot be resolved: only a literal basename is matched, so with a rule denying `id_rsa`, `X=~/.ssh/id_rsa; cat "$X"` passes.
+- A target that a program names with an option is read only for the programs in the parameter table (`dd`, `curl`, `openssl`, `unzip`, `git clone`); elsewhere the option value stays an ordinary operand, as with `tar -C dir`.
+- Inline code in another language asks as a command (`python3 -c …`), but the paths inside it are invisible to the path rules.
 - A line of assignments (`FOO=1`) is allowed, inside a chain too, and leaves no trace entry.
 - A fact with no fact rule in the config is recorded in the trace and allowed; adding a fact rule makes that kind ask.
 - An empty config still asks for writes outside the workspace, because the shipped data sets `outsideCwd` to ask; an empty list also needs `outsideCwd: { "mode": "allow" }`.

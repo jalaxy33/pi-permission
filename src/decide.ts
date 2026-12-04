@@ -2,7 +2,7 @@ import { isAbsolute, resolve } from "node:path";
 import { parseArgs, programWordIndex, type Args } from "./argv";
 import { matchRule } from "./match";
 import { cwdAfter, isSyntaxCheck, scriptAfterC, scriptOptionIndex, SHELLS } from "./ops";
-import { isCodeRunner, runsItsOperands, scriptHash, scriptOperand } from "./scripts";
+import { isCodeRunner, runsItsOperands, scriptHash, scriptOperand, STDIN_EXECUTORS } from "./scripts";
 import { tokenizeDetailed, type SimpleCommand, type WordMeta } from "./tokenize";
 import { unlayer } from "./unlayer";
 import type { Action, CompiledRule, FactKind, FactRule, GateRules, Section, Trace, Verdict } from "./types";
@@ -105,7 +105,8 @@ export function decideInput(
   const args = parseArgs(argv);
   if (!args) return undefined;
   const shell = SHELLS.has(args.program);
-  if (!shell && !isCodeRunner(args.program)) return undefined;
+  const stdinRunner = STDIN_EXECUTORS.has(args.program);
+  if (!shell && !stdinRunner && !isCodeRunner(args.program)) return undefined;
   // `-n` only parses; `-c` names code inline. An option after the script name
   // belongs to the script, not to the shell.
   if (isSyntaxCheck(args.program, argv)) return undefined;
@@ -128,6 +129,24 @@ export function decideInput(
       return askFact(options.facts ?? [], "script-stdin", stdinSubject(simple, options), options.trace, fallback);
     }
     return undefined;
+  }
+
+  if (stdinRunner) {
+    if (!stdinFed) return undefined;
+    // The program runs what it reads on stdin, so judge that text when it is at
+    // hand: a here-string was on screen, a redirect target may be readable.
+    const redirect = simple.redirects.find((candidate) => candidate.op === "<");
+    const text =
+      simple.stdinText ??
+      (redirect ? options.readScript?.(pinned(redirect.target, options.cwd)) : undefined) ??
+      (heredocs.length > 0 ? heredocs.join("\n") : undefined);
+    if (text === undefined) {
+      return askFact(options.facts ?? [], "script-stdin", stdinSubject(simple, options), options.trace, fallback);
+    }
+    const key = scriptHash(text);
+    if (seen.has(key)) return undefined;
+    seen.add(key);
+    return decide(text, rules, fallback, depth + 1, options);
   }
 
   let merged: Verdict | undefined;
