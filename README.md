@@ -89,6 +89,19 @@ The default is `standard`.
 | `checkpoint` | moments that package a change, so it can still be reviewed: `git add` and `git commit`, `rebase`/`revert`/`cherry-pick`, annotated tags, `gh pr create`/`merge`, `gh release create`, database migrations, `kubectl apply`, `helm upgrade` |
 | `dynamic-exec` | commands whose real program cannot be read: `env -S`, `xargs`, `find -exec`, `eval`, `source`, `python -c`, `node -e`, `pwsh`, `cmd`, `busybox`, `ssh host cmd`, `docker exec` |
 
+## Asks from another session
+
+An ask can be answered from any session on the machine, so a headless or unattended session does not hang on a prompt nobody can see.
+
+- Every ask is published to `~/.pi/agent/permission/board`; `PI_PERMISSION_BOARD` points that elsewhere. Any session that shows prompts offers pending questions, and the first answer ends the question everywhere.
+- The prompt names where it came from: session id, cwd and mode. `PI_PERMISSION_LABEL` adds a launcher-provided name.
+- A session never offers its own question, so one window shows it once.
+- `deny` is never published. An ask nobody answers in 90 seconds is withdrawn and blocked, never allowed by timeout.
+- Nothing is remembered: each ask is a new question.
+- Two attended sessions may both show the same question; answering one closes the other.
+- The board is a convenience, not a boundary: the directory is private to the user (`0700`), but any process of the same user can write to it.
+- A session takes part only if this extension is loaded. A launcher that starts pi with `--no-extensions` has no gate at all.
+
 ## Limits
 
 A guard, not a sandbox: it reads the command text, and a program's own behaviour is out of reach.
