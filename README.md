@@ -108,8 +108,8 @@ An ask can be answered from any session on the machine, so a headless or unatten
 
 A guard, not a sandbox: it reads the command text, and a program's own behaviour is out of reach.
 
-- Run but not read: `npx`, `uvx`, `make`, `npm run`, `docker run`, a program named by path (`./deploy`). Each is recorded as an unread item and passes unless a fact rule asks. `at`, `cron` and `rm` without `-r` stay outside the gate entirely.
-- `ssh host cmd` and `docker exec …` ask, together with `cmd.exe` and `pwsh`; a bare `ssh host`, `ssh -p 2222 host` and `ssh -L … host` do not. `ssh -o`, `-F`, `-S` and `-J` ask, because they can carry a command, a config file or another host; `ssh host < file` passes. `docker container exec`, `docker compose run` and `kubectl exec` do not ask.
+- Run but not read: `npx`, `uvx`, `make`, `npm run`, `docker run`, a program named by path (`./deploy`). Each is recorded as an unread item and passes unless a fact rule asks. `at`, `crontab` and `rm` without `-r` are not named by any command rule; their file operands still go through the path rules.
+- `ssh host cmd` and `docker exec …` ask, together with `cmd.exe` and `pwsh`; a bare `ssh host`, `ssh -p 2222 host` and `ssh -L … host` do not. `ssh -o`, `-F`, `-S` and `-J` ask, because they reach outside the command text: a command, a config file, another host or a control socket; `ssh host < file` passes. `docker container exec`, `docker compose run` and `kubectl exec` do not ask, and are recorded as unread items like `docker run`.
 - A line of assignments (`FOO=1`) is allowed, inside a chain too, and leaves no trace entry.
 - A fact with no fact rule in the config is recorded in the trace and allowed; adding a fact rule makes that kind ask.
 - An empty config still asks for writes outside the workspace, because the shipped data sets `outsideCwd` to ask; an empty list also needs `outsideCwd: { "mode": "allow" }`.
