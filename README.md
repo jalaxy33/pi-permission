@@ -35,7 +35,9 @@ Without a UI, a call that would ask is blocked.
 
 | Command | Action |
 |---|---|
-| `/permission` | active preset, rulesets, defaults, sources, warnings; `/permission:check <command>` explains one decision |
+| `/permission` | active preset, rulesets, defaults, sources, warnings |
+| `/permission:check <command>` | explain one decision: the rules that matched and the trace behind it |
+| `/permission:rules [deny\|ask\|allow]` | list the rule ids of one section |
 | `/permission:reload` | re-read the config without restarting pi |
 
 ## Configuration
