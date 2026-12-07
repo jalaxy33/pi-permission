@@ -101,7 +101,13 @@
         "id": "exec-compose",
         "program": ["docker", "podman", "nerdctl"],
         "subcommand": ["compose"],
-        "argvRegex": "(^|\\s)exec(\\s|$)",
+        "argvRegex": "(^|\\s)compose\\s+(?:-\\S+\\s+\\S+\\s+)*(?:exec|run)\\b",
+        "reason": "runs a command inside a container"
+      },
+      {
+        "id": "exec-docker-compose",
+        "program": "docker-compose",
+        "subcommand": ["run", "exec"],
         "reason": "runs a command inside a container"
       },
       {

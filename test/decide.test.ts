@@ -86,6 +86,9 @@ describe("decide", () => {
       "git push --force --force-with-lease",
       "git push -f --force-with-lease",
       "git push --force-with-lease=origin main --force",
+      "docker compose run svc sh",
+      "docker-compose run svc sh",
+      "docker compose --profile prod run svc sh",
     ]) {
       expect([command, action(command)]).toEqual([command, "ask"]);
     }
@@ -132,6 +135,8 @@ describe("decide", () => {
       "chown alice file.txt",
       "mkfs-tool --version",
       "docker run img",
+      "docker compose up",
+      "docker compose logs exec",
       "SELECT * FROM users",
     ]) {
       expect([command, action(command)]).toEqual([command, "allow"]);

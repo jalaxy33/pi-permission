@@ -93,7 +93,7 @@ The default is `standard`.
 | `infra` | terraform, kubectl delete/drain, helm uninstall, docker prune |
 | `unreadable` | commands the gate can see but not read: a program name built at runtime, a script file, an inline heredoc, a script on stdin, `-c` code the shell builds, an unparsed shell. A program named by path, a runner's operand and an alias defined in the command are recorded the same way but are not asked by default |
 | `checkpoint` | moments that package a change, so it can still be reviewed: `git add`, `rebase`/`revert`/`cherry-pick`, annotated tags, `gh pr create`/`merge`, `gh release create`, database migrations, `kubectl apply`, `helm upgrade` |
-| `dynamic-exec` | commands whose real program cannot be read: `env -S`, `xargs`, `find -exec`, `eval`, `source`, `python -c`, `node -e`, `pwsh`, `cmd`, `busybox`, `ssh host cmd`, `docker exec`, `docker container exec`, `kubectl exec` |
+| `dynamic-exec` | commands whose real program cannot be read: `env -S`, `xargs`, `find -exec`, `eval`, `source`, `python -c`, `node -e`, `pwsh`, `cmd`, `busybox`, `ssh host cmd`, `docker exec`, `docker container exec`, `docker compose run`/`exec`, `docker-compose run`/`exec`, `kubectl exec` |
 
 ## Asks from another session
 
@@ -129,8 +129,6 @@ What it does not cover, by design:
 
 Known gaps, as behaviour today:
 
-- `docker compose run` does not ask, and `docker-compose run` is not recognised at all.
-- `docker compose --profile … run …` produces no unread item.
 - `tar -C dir` is an ordinary operand; the parameter table covers only `dd`, `curl`, `openssl`, `unzip` and `git clone`.
 - `sed '1e …'` runs a command from sed's own language; the file itself is not read.
 - `git config core.pager …` writes the setting; the command it names runs later and is never read.

@@ -97,6 +97,7 @@ const RUNNER_ARGS: Record<string, Set<string>> = {
   uv: new Set(["run"]),
   poetry: new Set(["run"]),
   kubectl: new Set(["exec"]),
+  "docker-compose": new Set(["run", "exec"]),
 };
 
 /** Object words that sit between a container program and its verb. */
