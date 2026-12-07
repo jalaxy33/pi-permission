@@ -2,7 +2,15 @@ import { isAbsolute, resolve } from "node:path";
 import { parseArgs, programWordIndex, type Args } from "./argv";
 import { matchRule } from "./match";
 import { cwdAfter, isSyntaxCheck, scriptAfterC, scriptOptionIndex, SHELLS } from "./ops";
-import { commandInOption, isCodeRunner, runsItsOperands, scriptHash, scriptOperand, STDIN_EXECUTORS } from "./scripts";
+import {
+  commandInOption,
+  isCodeRunner,
+  programFile,
+  runsItsOperands,
+  scriptHash,
+  scriptOperand,
+  STDIN_EXECUTORS,
+} from "./scripts";
 import { tokenizeDetailed, type SimpleCommand, type WordMeta } from "./tokenize";
 import { unlayer } from "./unlayer";
 import type { Action, CompiledRule, FactKind, FactRule, GateRules, Section, Trace, Verdict } from "./types";
@@ -347,6 +355,13 @@ export function decide(
         mergeInto(
           merged,
           askFact(facts, "option-command", optionCommand, options.trace, fallback) ?? verdict("allow", false),
+        );
+      }
+      const file = programFile(args.program, simple.argv, args.positional);
+      if (file !== undefined) {
+        mergeInto(
+          merged,
+          askFact(facts, "script-file", pinned(file, options.cwd), options.trace, fallback) ?? verdict("allow", false),
         );
       }
     }

@@ -129,6 +129,35 @@ const COMMAND_CONFIG_KEYS = new Set([
 
 const COMMAND_VARIABLES = new Set(["GIT_PAGER", "PAGER", "GIT_SSH_COMMAND", "GIT_EDITOR", "EDITOR"]);
 
+/**
+ * Programs whose option or positional names a program file: a file the gate
+ * can see but not read as one of its own commands.
+ */
+const PROGRAM_FILE_FLAGS: Record<string, Set<string>> = {
+  at: new Set(["-f"]),
+  awk: new Set(["-f", "--file"]),
+  gawk: new Set(["-f", "--file"]),
+  mawk: new Set(["-f", "--file"]),
+  nawk: new Set(["-f", "--file"]),
+  sed: new Set(["-f", "--file"]),
+  vim: new Set(["-S"]),
+  nvim: new Set(["-S"]),
+};
+
+/** The program file a command names, if it names one. */
+export function programFile(program: string, argv: string[], positionals: string[]): string | undefined {
+  const name = normalizeProgram(program).toLowerCase();
+  const flags = PROGRAM_FILE_FLAGS[name];
+  for (let index = 1; flags !== undefined && index + 1 < argv.length; index += 1) {
+    if (flags.has(argv[index] as string)) return argv[index + 1] as string;
+  }
+  if (name === "crontab") {
+    const operand = positionals[0];
+    if (operand !== undefined && operand !== "-") return operand;
+  }
+  return undefined;
+}
+
 /** The command hidden in an option value or a variable, if there is one. */
 export function commandInOption(program: string, argv: string[]): string | undefined {
   const name = normalizeProgram(program).toLowerCase();
