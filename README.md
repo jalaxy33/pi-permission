@@ -63,7 +63,7 @@ Without a UI, a call that would ask is blocked unless another session answers it
 }
 ```
 
-The shipped defaults, when no file overrides them: `defaultPermission` allows commands and paths, and `outsideCwd` asks for writes and deletes outside the workspace, allowing `/tmp/**`, `/dev/**`, `~/.pi/agent/**`, `~/.cache/**`, `~/.bun/**`, `~/.npm/**` and `~/.local/share/**`. With no `outsideCwd` in any file the outside gate allows. Reads outside the workspace are not gated.
+The shipped defaults, when no file overrides them: `defaultPermission` allows commands and paths, and `outsideCwd` allows writes and deletes outside the workspace. The shipped allow list (`/tmp/**`, `/dev/**`, `~/.pi/agent/**`, `~/.cache/**`, `~/.bun/**`, `~/.npm/**`, `~/.local/share/**`) applies when a config sets `outsideCwd` to `ask` or `block`. Reads outside the workspace are not gated.
 
 Full reference: [`docs/configuration.md`](docs/configuration.md).
 
@@ -120,7 +120,7 @@ What it does not cover, by design:
 - A path built from a variable with no literal part is recorded and passes unless a fact rule asks; one with a literal basename is matched by that basename (`cat "$HOME/.ssh/id_rsa"`).
 - Reads outside the workspace pass; only a path rule stops them.
 - A line of assignments is allowed, inside a chain too, and leaves no trace entry.
-- An empty config still asks for writes outside the workspace: `outsideCwd` is its own setting, and an empty list also needs `"outsideCwd": { "mode": "allow" }`.
+- Writes outside the workspace pass: `outsideCwd` is its own setting and ships as `allow`. A config that wants them checked sets `ask` or `block`.
 - A config file that exists but cannot be read blocks every tool rather than opening the gate.
 - A script on a pipe (`curl … | bash`) asks, and so does a redirect or a here-string; `python job.py` asks each time.
 - Every `ask` asks on every call: nothing is remembered between calls.

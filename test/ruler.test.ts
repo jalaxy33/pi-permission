@@ -78,6 +78,19 @@ describe("empty rules and a permissive default allow everything", () => {
     });
   }
 
+  test("an outside write is allowed without saying so", () => {
+    // No `outsideCwd` in any file: the shipped default is allow.
+    const ws = workspace("pi-permission-ruler-yolo-");
+    ws.global({
+      preset: { id: "paranoid", remove: rulesetIds },
+      defaultPermission: { commands: "allow", paths: "allow" },
+    });
+    const config = ws.load();
+    expect(evaluate(config, "write", { path: "/pi-permission-yolo-outside.txt" }, ws.project).kind).toBe("allow");
+    expect(evaluate(config, "bash", { command: "rm -rf /etc/x" }, ws.project).kind).toBe("allow");
+    cleanup(ws);
+  });
+
   test("an unterminated quote is not asked about", () => {
     expect(evaluate(empty, "bash", { command: `echo "abc` }, emptyWs.project).kind).toBe("allow");
   });

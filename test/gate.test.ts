@@ -14,7 +14,7 @@ writeFileSync(join(item.project, "notes.txt"), "notes\n");
 const outside = "/pi-permission-gate-outside.txt";
 const outsideDir = dirname(outside);
 
-item.config({ preset: "cautious" });
+item.config({ preset: "cautious", outsideCwd: { mode: "ask" } });
 const config = item.load();
 
 const run = (toolName: string, input: Record<string, unknown>) =>

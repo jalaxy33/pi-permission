@@ -15,7 +15,7 @@ async function setup(options: { hasUI: boolean; keys?: string[]; mode?: string }
   const home = join(root, `home-${counter}`);
   mkdirSync(join(project, ".pi"), { recursive: true });
   mkdirSync(join(home, ".pi", "agent"), { recursive: true });
-  writeFileSync(join(project, ".pi", "permission.json"), JSON.stringify({ preset: "cautious" }));
+  writeFileSync(join(project, ".pi", "permission.json"), JSON.stringify({ preset: "cautious", outsideCwd: { mode: "ask" } }));
   process.env.PI_PERMISSION_HOME = home;
 
   const handlers: Record<string, Function> = {};

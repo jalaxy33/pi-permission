@@ -75,7 +75,7 @@ describe("checkOutside", () => {
 });
 
 test("the code default is allow: a config that never sets outsideCwd does not gate it", () => {
-  // The shipped rules/index.json sets `ask` as data. If no config names it, the
+  // The shipped rules/index.json also says allow. If no config names it, the
   // gate has no opinion of its own.
   expect(compileOutside(undefined).mode).toBe("allow");
 });

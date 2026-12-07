@@ -98,6 +98,7 @@ const kind = (decision: { kind: string }) => decision.kind;
 {
   const p = project("cd", {
     preset: "cautious",
+    outsideCwd: { mode: "ask" },
     paths: [{ id: "relative", patterns: ["sub/deep.txt"], action: "ask" }],
   });
   check("c1 relative rule resolves through cd", kind(p.bash("cd sub && cat deep.txt")) === "prompt");

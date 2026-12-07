@@ -78,7 +78,7 @@
     "paths": "allow"
   },
   "outsideCwd": {
-    "mode": "ask",
+    "mode": "allow",
     "allowPaths": [
       "/tmp/**",
       "/dev/**",

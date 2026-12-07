@@ -255,11 +255,11 @@ What happens when no rule matches:
 | `mode` | what writes and deletes outside the workspace do: `ask`, `block`, `allow` |
 | `allowPaths` | globs allowed outside the workspace; relative patterns compare against the project. A list here replaces the shipped one; it does not add to it |
 
-With no `outsideCwd` in any config the guard has no opinion: it allows. The shipped `rules/index.json` is what says `ask`, and its list is what keeps the caches and `/tmp` quiet: `/tmp/**`, `/dev/**`, `~/.pi/agent/**`, `~/.cache/**`, `~/.bun/**`, `~/.npm/**`, `~/.local/share/**`.
+With no `outsideCwd` in any config the guard has no opinion: it allows, and the shipped `rules/index.json` also says `allow`. Set `ask` or `block` to gate these writes; the shipped allow list is what keeps the caches and `/tmp` quiet when you do: `/tmp/**`, `/dev/**`, `~/.pi/agent/**`, `~/.cache/**`, `~/.bun/**`, `~/.npm/**`, `~/.local/share/**`.
 
 Only writes and deletes are checked. Reads outside the workspace are not gated, and `mode: block` does not stop them either; use a path rule for files that must never be read.
 
-Paths are resolved to their real location first, so a symlink inside the workspace that points outside is outside, and the allow list is matched against where the write lands rather than the link itself. A symlinked workspace stays inside. Every outside write asks; a directory you want quiet belongs in `outsideCwd.allowPaths`, where it is written down and visible.
+Paths are resolved to their real location first, so a symlink inside the workspace that points outside is outside, and the allow list is matched against where the write lands rather than the link itself. A symlinked workspace stays inside. With `ask` or `block`, a directory you want quiet belongs in `outsideCwd.allowPaths`, where it is written down and visible.
 
 ## `enabled`
 
