@@ -1,6 +1,6 @@
 {
   "$schema": "../../schema.json",
-  "description": "Workflow, not safety: refuse inline interpreters and in-place rewrites so multi-step work goes through codemode and the edit tool. Nothing here is unsafe by itself. Not part of any preset; include it explicitly. It does not cover filters whose normal interface is the command string (awk, jq, sqlite3) or runners such as npx, make and docker run: a runner's operand is recorded but falls to the default permission.",
+  "description": "Workflow, not safety: refuse inline interpreters and in-place rewrites so multi-step work goes through codemode or the edit tool. Not in any preset; include it by name.",
   "facts": {
     "deny": [
       {

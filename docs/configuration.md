@@ -81,6 +81,8 @@ A file path resolves from the file that names it. Redefining a shipped ruleset i
 
 `remove` lists **rule ids of that ruleset**. It cannot reach another ruleset, so equal ids in unrelated packs cannot cause a cross-pack deletion. Removing an id the ruleset does not define is a warning.
 
+`remove` does not mean allow: another ruleset may still ask the same command, and the decision falls to that rule or to `defaultPermission`. Command rules and fact rules are separate namespaces, so a rule under `commands` with the same id does not override one under `facts`.
+
 The same ruleset id cannot appear twice in one `include` list. To turn one rule of a preset member off, list that member in `include` with `remove`; the include entry replaces the preset's copy of that ruleset.
 
 ## Shipped rulesets and presets
