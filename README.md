@@ -112,20 +112,31 @@ An ask can be answered from any session on the machine, so a headless or unatten
 
 A guard, not a sandbox: it reads the command text, and a program's own behaviour is out of reach.
 
-- Run but not read: `npx`, `uvx`, `make`, `npm run`, `docker run`, a program named by path (`./deploy`). Each is recorded as an unread item and passes unless a fact rule asks. `at`, `crontab` and `rm` without `-r` are not named by any command rule; their file operands still go through the path rules.
-- `ssh host cmd` and `docker exec …` ask, together with `cmd.exe` and `pwsh`; a bare `ssh host`, `ssh -p 2222 host` and `ssh -L … host` do not. `ssh -o`, `-F`, `-S` and `-J` ask, because they reach outside the command text: a command, a config file, another host or a control socket. `ssh host < file` and `ssh host <<< …` are judged by the text they read, like `bash < file`; `docker container exec` and `kubectl exec` ask, and `docker compose run` does not.
-- `git -c alias.<name>='<command>' <name>`, `git config alias.<name> …` and the shell's `alias` pass: the alias is not expanded. The definition is recorded as an unread item, so a fact rule can ask.
-- A path built from an environment variable, one not assigned in the same command text, cannot be resolved: only a literal basename is matched. `X=~/.ssh/id_rsa; cat "$X"` is resolved, `cat "$HOME/.ssh/id_rsa"` is not.
-- A target that a program names with an option is read only for the programs in the parameter table (`dd`, `curl`, `openssl`, `unzip`, `git clone`); elsewhere the option value stays an ordinary operand, as with `tar -C dir`.
-- Inline code in another language asks as a command (`python3 -c …`), but the paths inside it are invisible to the path rules.
-- A line of assignments (`FOO=1`) is allowed, inside a chain too, and leaves no trace entry.
-- A fact with no fact rule in the config is recorded in the trace and allowed; adding a fact rule makes that kind ask.
-- An empty config still asks for writes outside the workspace, because the shipped data sets `outsideCwd` to ask; an empty list also needs `outsideCwd: { "mode": "allow" }`.
-- A config file that exists but cannot be read blocks every tool rather than opening the gate.
-- A script on a pipe (`curl … | bash`) asks; so does a redirect or a here-string, because the gate reads what it can see. `python job.py` asks each time; a changed file asks again as a different decision.
-- Every `ask` asks on every call: nothing is remembered between calls.
+What it does not cover, by design:
+
+- Code the gate cannot read is recorded and passes unless a fact rule asks: `npx`, `uvx`, `make`, `npm run`, `docker run`, a program named by path (`./deploy`), an alias defined in the command.
+- `at`, `crontab` and `rm` without `-r` are not named by any command rule.
+- Inline code in another language asks as a command, but its paths are invisible to the path rules (`python3 -c …`).
 - Reads outside the workspace pass; only a path rule stops them.
+- A line of assignments is allowed, inside a chain too, and leaves no trace entry.
+- An empty config still asks for writes outside the workspace: `outsideCwd` is its own setting, and an empty list also needs `"outsideCwd": { "mode": "allow" }`.
+- A config file that exists but cannot be read blocks every tool rather than opening the gate.
+- A script on a pipe (`curl … | bash`) asks, and so does a redirect or a here-string; `python job.py` asks each time.
+- Every `ask` asks on every call: nothing is remembered between calls.
 - Only `bash`, `powershell` and the file tools are inspected.
+- A fact with no fact rule in the config is recorded in the trace and allowed; adding a fact rule makes that kind ask.
+
+Known gaps, as behaviour today:
+
+- `docker compose run` does not ask, and `docker-compose run` is not recognised at all.
+- `docker compose --profile … run …` produces no unread item.
+- `at -f script` and `crontab file` do not read the script they name.
+- A path built from a variable with no literal basename is not recorded: `cat "$KEY"` passes, while `cat "$HOME/.ssh/id_rsa"` is matched by its basename.
+- `tar -C dir` is an ordinary operand; the parameter table covers only `dd`, `curl`, `openssl`, `unzip` and `git clone`.
+- A command in an option value is not recorded: `git -c core.pager=…`, `tar --to-command=…`, `tar --use-compress-program=…`, `rsync -e …`, `GIT_PAGER=… git log`.
+- `awk -f`, `sed -f` and `vim -S` name a program file nobody reads; `sed '1e …'` runs a command from sed's own language.
+- `ssh host < /dev/null` asks, because the input cannot be read.
+- Windows and `pi update` are not verified.
 
 ## Checking one command
 
