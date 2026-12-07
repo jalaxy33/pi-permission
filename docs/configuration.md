@@ -101,11 +101,13 @@ is asked.
 
 No preset contains it; `include` it by name. It refuses code written into the command
 line — `python -c`, `node`/`bun`/`deno` inline code, `perl`/`ruby`/`php`/`lua`
-one-liners, `pwsh -Command` — and a heredoc script. Where it meets a `dynamic-exec` rule
-the deny wins, so that ask stops firing; anything it does not name keeps whatever other
-rulesets and `defaultPermission` give it. In-place edits (`sed -i`, `vim -c`) are not in
-this pack. A workflow choice, not a safety level. `/permission:rules` lists the ids in
-effect.
+one-liners, `pwsh -Command` — and a heredoc script. A script that arrives on stdin — a
+pipe, `bash < file`, `sh -s` — is asked by `unreadable`, not refused: the pack stops at
+code written into the command line. Where it meets a `dynamic-exec` command rule, or an
+`unreadable` fact rule for the same fact, the deny wins and that ask stops firing;
+anything it does not name keeps whatever other rulesets and `defaultPermission` give it.
+In-place edits (`sed -i`, `vim -c`) are not in this pack. A workflow choice, not a safety
+level. `/permission:rules` lists the ids in effect.
 
 ## Command rules
 

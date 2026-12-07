@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "../src/argv";
 import { loadConfig } from "../src/config";
+import { evaluate } from "../src/gate";
 import { matchRule } from "../src/match";
 import type { CompiledRule } from "../src/types";
 import { cleanup, workspace } from "./support";
@@ -167,6 +168,13 @@ test("the opt-in pack loads and every rule matches its probe", () => {
 
 test("the opt-in pack refuses an inline heredoc", () => {
   expect(optInConfig.facts.deny.map((rule) => rule.fact)).toContain("script-heredoc");
+});
+
+test("the opt-in pack stops at code in the command line", () => {
+  const kind = (command: string) => evaluate(optInConfig, "bash", { command }, optIn.project).kind;
+  expect(kind("python3 - <<'PY'\nprint(1)\nPY")).toBe("block");
+  expect(kind("cat x.py | python3")).toBe("prompt");
+  expect(kind("python3 job.py")).toBe("prompt");
 });
 
 test("no preset contains the opt-in pack", () => {
