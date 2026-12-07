@@ -1,6 +1,6 @@
 {
   "$schema": "../../schema.json",
-  "description": "Workflow, not safety: refuse inline interpreters and in-place rewrites so multi-step work goes through codemode or the edit tool. Not in any preset; include it by name.",
+  "description": "Workflow, not safety: refuse code written into the command line — inline interpreters and a heredoc script — so multi-step work goes through codemode. Not in any preset; include it by name.",
   "facts": {
     "deny": [
       {
@@ -68,20 +68,6 @@
         "anyFlag": ["-Command", "-EncodedCommand"],
         "reason": "inline code the gate cannot read",
         "instead": "Put the logic in codemode; its nested tool calls are each checked."
-      },
-      {
-        "id": "no-inplace-sed",
-        "program": "sed",
-        "anyFlag": ["-i"],
-        "reason": "rewrites files in place without showing what changed",
-        "instead": "Use the edit tool, or codemode when the change spans many files."
-      },
-      {
-        "id": "no-inplace-vim",
-        "program": ["vim", "nvim", "vi"],
-        "anyFlag": ["-c", "--cmd"],
-        "reason": "runs editor commands that rewrite files unseen",
-        "instead": "Use the edit tool, or codemode when the change spans many files."
       }
     ]
   }

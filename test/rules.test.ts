@@ -146,12 +146,12 @@ afterAll(() => cleanup(optIn));
 optIn.config({ preset: "standard", include: ["codemode-first"] });
 const optInConfig = optIn.load();
 const packed = [...optInConfig.commands.deny, ...optInConfig.commands.ask, ...optInConfig.commands.allow].filter(
-  (rule) => rule.id.startsWith("no-inline") || rule.id.startsWith("no-inplace"),
+  (rule) => rule.id.startsWith("no-inline"),
 );
 
 test("the opt-in pack loads and every rule matches its probe", () => {
   expect(optInConfig.fatal).toBeUndefined();
-  expect(packed.length).toBe(10);
+  expect(packed.length).toBe(8);
   const misses: string[] = [];
   for (const rule of packed) {
     const argv = probe(rule);

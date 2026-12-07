@@ -99,12 +99,13 @@ is asked.
 
 ### codemode-first
 
-No preset contains it; `include` it by name. It refuses inline interpreters —
-`python -c`, `node`/`bun`/`deno` inline code, `perl`/`ruby`/`php`/`lua` one-liners,
-`pwsh -Command` — and a heredoc script, plus in-place rewrites (`sed -i`, `vim -c`).
-Where it meets a `dynamic-exec` rule the deny wins, so that ask stops firing; anything it
-does not name keeps whatever other rulesets and `defaultPermission` give it. A workflow
-choice, not a safety level. `/permission:rules` lists the ids in effect.
+No preset contains it; `include` it by name. It refuses code written into the command
+line — `python -c`, `node`/`bun`/`deno` inline code, `perl`/`ruby`/`php`/`lua`
+one-liners, `pwsh -Command` — and a heredoc script. Where it meets a `dynamic-exec` rule
+the deny wins, so that ask stops firing; anything it does not name keeps whatever other
+rulesets and `defaultPermission` give it. In-place edits (`sed -i`, `vim -c`) are not in
+this pack. A workflow choice, not a safety level. `/permission:rules` lists the ids in
+effect.
 
 ## Command rules
 
