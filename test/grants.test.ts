@@ -22,7 +22,7 @@ describe("an ask is asked every time", () => {
     "rm -r build",
     "sudo ls /root",
     "git commit -m one",
-    "git add -A",
+    "git merge topic",
     "python3 job.py",
   ])("%s asks again", (command) => {
     expect(decide(command).kind).toBe("prompt");
