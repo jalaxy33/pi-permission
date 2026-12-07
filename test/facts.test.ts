@@ -7,7 +7,9 @@ afterAll(() => {
   for (const item of created) cleanup(item);
 });
 
-const shippedIds = Object.keys(readJson(defaultConfigPath(), [])!.rulesets ?? {});
+// The preset's own members, not every shipped ruleset: an opt-in pack such as
+// codemode-first is not in any preset, and removing it would warn.
+const shippedIds = readJson(defaultConfigPath(), [])!.presets!.paranoid!.include;
 
 /** A project with no shipped ruleset: only the facts this test declares are loaded. */
 function project(extra: Record<string, unknown>) {

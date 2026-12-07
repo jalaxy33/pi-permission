@@ -13,7 +13,8 @@
     "infra": "./packs/infra.json",
     "checkpoint": "./packs/checkpoint.json",
     "unreadable": "./packs/unreadable.json",
-    "dynamic-exec": "./packs/dynamic-exec.json"
+    "dynamic-exec": "./packs/dynamic-exec.json",
+    "codemode-first": "./packs/codemode-first.json"
   },
   "presets": {
     "minimal": {
