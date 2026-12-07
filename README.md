@@ -112,19 +112,8 @@ Full reference: [`docs/configuration.md`](docs/configuration.md).
 | `infra` | terraform, kubectl delete/drain, helm uninstall, docker prune |
 | `unreadable` | commands the gate can see but not read: a program name built at runtime, a script file, an inline heredoc, a script on stdin, `-c` code the shell builds, an unparsed shell. A program named by path, a runner's operand and an alias defined in the command are recorded the same way but are not asked by default |
 | `checkpoint` | moments that package a change, so it can still be reviewed: `git add`, `rebase`/`revert`/`cherry-pick`, annotated tags, `gh pr create`/`merge`, `gh release create`, database migrations, `kubectl apply`, `helm upgrade` |
-| `dynamic-exec` | commands whose real program cannot be read: `env -S`, `xargs`, `find -exec`, `eval`, `source`, `python -c`, `node -e`, `pwsh`, `cmd`, `busybox`, `ssh host cmd`, `docker exec`, `docker container exec`, `docker compose run`/`exec`, `docker-compose run`/`exec`, `kubectl exec` |
-| `codemode-first` | inline interpreters and in-place rewrites are refused; a workflow choice, not a safety level (see below) |
-
-`codemode-first` is the only ruleset that is not a safety level, so no preset
-contains it: include it by name. It refuses inline interpreters — `python -c`,
-`node`/`bun`/`deno` inline code, `perl`/`ruby`/`php`/`lua` one-liners, `pwsh
--Command`, a heredoc script — and in-place rewrites (`sed -i`, `vim -c`), and the
-message names codemode or the edit tool instead. For the interpreters it covers,
-`dynamic-exec` already asks the same commands; a deny wins, so those asks stop
-firing while the pack is included. It leaves alone filters whose normal interface
-is the command string (`awk`, `jq`, `sqlite3`) and runners (`npx`, `make`, `docker
-run`): a runner's operand is recorded and falls to the default permission. Remove or
-override a single rule by id when one does not fit the work.
+| `dynamic-exec` | runs another command, or code the gate cannot read — asked, in every preset |
+| `codemode-first` | inline code and in-place rewrites refused — opt-in, no preset |
 
 ## Asks addressed to another session
 

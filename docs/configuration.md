@@ -89,6 +89,23 @@ The same ruleset id cannot appear twice in one `include` list. To turn one rule 
 
 See [README](../README.md#rulesets) for what each pack gates and [README](../README.md#presets) for the four levels. The shipped default is `preset: "standard"`.
 
+### dynamic-exec
+
+Asks when the program cannot be read. A wrapper with a closed option table is peeled
+first, so `env FOO=1 ls`, `time make` and `command ls` are judged by the command inside;
+`env` and `command -v` on their own are allowed. A runner's operand (`npx`, `make`,
+`docker run`) is recorded and falls to `defaultPermission`; `bun x` is the exception and
+is asked.
+
+### codemode-first
+
+No preset contains it; `include` it by name. It refuses inline interpreters —
+`python -c`, `node`/`bun`/`deno` inline code, `perl`/`ruby`/`php`/`lua` one-liners,
+`pwsh -Command` — and a heredoc script, plus in-place rewrites (`sed -i`, `vim -c`).
+Where it meets a `dynamic-exec` rule the deny wins, so that ask stops firing; anything it
+does not name keeps whatever other rulesets and `defaultPermission` give it. A workflow
+choice, not a safety level. `/permission:rules` lists the ids in effect.
+
 ## Command rules
 
 ```json
