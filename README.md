@@ -133,7 +133,7 @@ Known gaps, as behaviour today:
 - `sed '1e …'` runs a command from sed's own language; the file itself is not read.
 - `git config core.pager …` writes the setting; the command it names runs later and is never read.
 - `ssh host < /dev/null` asks, because the input cannot be read.
-- Windows and `pi update` are not verified.
+- Windows is not verified: path separators and the board's file polling have not been exercised there.
 
 ## Checking one command
 
