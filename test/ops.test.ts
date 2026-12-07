@@ -129,6 +129,14 @@ describe("gap fixes", () => {
     expect(collectTargets("X=.env; cat '$X'", project)).toEqual([{ path: "$X", op: "read", unresolved: true }]);
   });
 
+  test("follows tar's -C and the archive's direction", () => {
+    expect(collectTargets("tar -C protected -cf /tmp/x.tar secret.txt", project)).toEqual([
+      { path: "/tmp/x.tar", op: "write" },
+      { path: join(project, "protected", "secret.txt"), op: "read" },
+    ]);
+    expect(collectTargets("tar -xf a.tar", project)).toEqual([{ path: join(project, "a.tar"), op: "read" }]);
+  });
+
   test("expands visible globs", () => {
     expect(collectTargets("cat *.pem", project)).toEqual([{ path: "server.pem", op: "read" }]);
   });

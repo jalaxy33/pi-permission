@@ -143,11 +143,20 @@ describe("an unreadable fact is decided by a config rule", () => {
       const recorded = trace.some((entry) => entry.source.kind === "fact" && entry.source.fact === "option-command");
       expect([command, recorded]).toEqual([command, true]);
     }
-    for (const command of ["git -c user.name=x commit -m y", "tar -C dir -xf a.tar"]) {
+    for (const command of ["git -c user.name=x commit -m y", "tar -C dir -cf out.tar x"]) {
       const { trace, sink } = collect();
       decide(command, empty, "allow", 0, { trace: sink });
       expect([command, trace.some((entry) => entry.source.kind === "fact")]).toEqual([command, false]);
     }
+  });
+
+  test("an archive extraction is recorded as unread", () => {
+    const { trace, sink } = collect();
+    decide("tar -xf a.tar", empty, "allow", 0, { trace: sink });
+    expect(trace.some((entry) => entry.source.kind === "fact" && entry.source.fact === "archive-extract")).toBe(true);
+    const create = collect();
+    decide("tar -cf out.tar x", empty, "allow", 0, { trace: create.sink });
+    expect(create.trace.some((entry) => entry.source.kind === "fact")).toBe(false);
   });
 
   test("an alias defined in the command text is recorded as unread", () => {

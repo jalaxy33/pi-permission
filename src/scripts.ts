@@ -120,11 +120,15 @@ const COMMAND_FLAGS: Record<string, Set<string>> = {
   rsync: new Set(["-e", "--rsh", "--rsync-path"]),
 };
 
-const COMMAND_CONFIG_KEYS = new Set([
+export const COMMAND_CONFIG_KEYS = new Set([
   "core.pager",
   "core.editor",
   "core.sshCommand",
+  "core.fsmonitor",
+  "core.askPass",
+  "credential.helper",
   "diff.external",
+  "interactive.diffFilter",
   "sequence.editor",
 ]);
 
@@ -157,6 +161,36 @@ export function programFile(program: string, argv: string[], positionals: string
     if (operand !== undefined && operand !== "-") return operand;
   }
   return undefined;
+}
+
+/** tar's mode letter, which decides whether the archive is read or written. */
+export type TarMode = "create" | "extract" | "list" | "append";
+export function tarMode(argv: string[]): TarMode | undefined {
+  for (let index = 1; index < argv.length; index += 1) {
+    const token = argv[index] as string;
+    if (token === "--") break;
+    if (token.startsWith("--")) {
+      if (token === "--create") return "create";
+      if (token === "--extract" || token === "--get") return "extract";
+      if (token === "--list") return "list";
+      if (token === "--append" || token === "--update") return "append";
+      continue;
+    }
+    if (!token.startsWith("-") || token === "-") continue;
+    for (const letter of token.slice(1)) {
+      if (letter === "c") return "create";
+      if (letter === "x") return "extract";
+      if (letter === "t") return "list";
+      if (letter === "r" || letter === "u") return "append";
+      if (letter === "f" || letter === "C") break;
+    }
+  }
+  return undefined;
+}
+
+/** Whether a config key names a command the tool will run. */
+export function commandConfigKey(key: string): boolean {
+  return COMMAND_CONFIG_KEYS.has(key) || key.startsWith("pager.") || key.endsWith(".command");
 }
 
 /** The command hidden in an option value or a variable, if there is one. */

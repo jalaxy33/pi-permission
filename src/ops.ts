@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import { basename, isAbsolute, resolve } from "node:path";
 import { parseArgs, programWordIndex, type Args } from "./argv";
 import { expandTilde } from "./paths";
-import { firstOperandIndex, scriptHash, SHELLS, scriptOperand } from "./scripts";
+import { firstOperandIndex, scriptHash, SHELLS, scriptOperand, tarMode } from "./scripts";
 
 export { SHELLS };
 import { type SimpleCommand, tokenize } from "./tokenize";
@@ -89,6 +89,11 @@ const PARAMS: Record<string, ParamSpec[]> = {
     { op: "write", flags: ["-out"] },
   ],
   unzip: [{ op: "write", flags: ["-d"] }],
+};
+
+/** Subcommands whose words are not paths at all. */
+const NO_PATH_OPERANDS: Record<string, Set<string>> = {
+  git: new Set(["config"]),
 };
 
 /** Programs whose target is a positional word at a fixed place. */
@@ -228,6 +233,59 @@ function parameterTargets(program: string, argv: string[], cwd: string): PathTar
   return targets;
 }
 
+/** tar's own grammar: the mode decides the archive, `-C` rebases later words. */
+function tarTargets(argv: string[], cwd: string): PathTarget[] {
+  const targets: PathTarget[] = [];
+  const mode = tarMode(argv);
+  const archiveOp: PathOp = mode === "create" || mode === "append" ? "write" : "read";
+  const absolute = (value: string, base: string): string => {
+    const expanded = expandTilde(value);
+    return isAbsolute(expanded) ? expanded : resolve(base, expanded);
+  };
+  let base = cwd;
+  const members: string[] = [];
+  for (let index = 1; index < argv.length; index += 1) {
+    const token = argv[index] as string;
+    if (token === "--") {
+      members.push(...argv.slice(index + 1));
+      break;
+    }
+    if (token.startsWith("--")) {
+      const equals = token.indexOf("=");
+      const name = equals < 0 ? token : token.slice(0, equals);
+      const value = equals < 0 ? argv[++index] : token.slice(equals + 1);
+      if (name === "--directory" && value !== undefined) base = absolute(value, base);
+      else if (name === "--file" && value !== undefined) {
+        for (const target of resolveTarget(absolute(value, base), archiveOp, cwd, true)) targets.push(target);
+      }
+      continue;
+    }
+    if (token.startsWith("-") && token !== "-") {
+      const letters = token.slice(1);
+      for (let position = 0; position < letters.length; position += 1) {
+        const letter = letters[position] as string;
+        if (letter !== "f" && letter !== "C") continue;
+        const rest = letters.slice(position + 1);
+        const value = rest !== "" ? rest : argv[++index];
+        if (value === undefined) break;
+        if (letter === "C") base = absolute(value, base);
+        else for (const target of resolveTarget(absolute(value, base), archiveOp, cwd, true)) targets.push(target);
+        break;
+      }
+      continue;
+    }
+    members.push(token);
+  }
+  // When creating an archive the words are files to read; on extraction they
+  // name members, and the paths they write are only known from the archive.
+  if (mode !== "extract" && mode !== "list") {
+    for (const member of members) {
+      for (const target of resolveTarget(absolute(member, base), "read", cwd, true)) targets.push(target);
+    }
+  }
+  return targets;
+}
+
 function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[] {
   const targets: PathTarget[] = [];
   const add = (value: string | undefined, op: PathOp, alwaysPath = false) => {
@@ -237,6 +295,13 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
 
   // Redirections: `> file` writes, `>> file` writes, `< file` reads.
   targets.push(...redirectTargets(simple, cwd));
+
+  if (NO_PATH_OPERANDS[args.program]?.has(args.positional[0] ?? "")) return targets;
+
+  if (args.program === "tar") {
+    for (const target of tarTargets(simple.argv, cwd)) targets.push(target);
+    return targets;
+  }
 
   // A target can live in a parameter: `dd of=`, `curl -o`, `openssl -out`.
   targets.push(...parameterTargets(args.program, simple.argv, cwd));

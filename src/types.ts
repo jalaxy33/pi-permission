@@ -94,6 +94,7 @@ export interface CommandsSection {
  */
 export type FactKind =
   | "alias-definition"
+  | "archive-extract"
   | "option-command"
   | "path-variable"
   | "program-name"
@@ -107,6 +108,7 @@ export type FactKind =
 
 export const FACT_KINDS: FactKind[] = [
   "alias-definition",
+  "archive-extract",
   "option-command",
   "path-variable",
   "program-name",

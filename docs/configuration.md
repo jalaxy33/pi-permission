@@ -164,7 +164,8 @@ Some commands cannot be read: the program name is built at runtime, or the scrip
 | `program-path` | the program word names a file (`./deploy`, `/usr/local/bin/x`) |
 | `runner-operand` | the program runs what its arguments name (`npx`, `make`, `npm run`, `docker run`) |
 | `alias-definition` | an alias is defined in the command text (`git -c alias.x=…`, `git config alias.x …`, `alias x=…`) |
-| `option-command` | a command is carried in an option or a variable (`tar --to-command=…`, `rsync -e …`, `git -c core.pager=…`, `GIT_PAGER=… cmd`) |
+| `option-command` | a command is carried in an option, a variable or a git config write (`tar --to-command=…`, `rsync -e …`, `git -c core.pager=…`, `git config core.pager …`, `GIT_PAGER=… cmd`) |
+| `archive-extract` | `tar` extracts paths named by the archive (`tar -xf a.tar`); what it writes is not known until it runs |
 | `path-variable` | a path is built from a variable and nothing of it is literal (`cat "$KEY"`, `> "$OUT"`) |
 | `script-file` | a script file is not shell code, or cannot be read (`python job.py`, `bash missing.sh`); also a program file named by an option (`at -f`, `awk -f`, `sed -f`, `vim -S`), and a `crontab` file |
 | `script-heredoc` | inline code in another language (`python3 - <<'PY'`) |

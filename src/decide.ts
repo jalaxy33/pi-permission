@@ -3,6 +3,7 @@ import { parseArgs, programWordIndex, type Args } from "./argv";
 import { matchRule } from "./match";
 import { cwdAfter, isSyntaxCheck, scriptAfterC, scriptOptionIndex, SHELLS } from "./ops";
 import {
+  commandConfigKey,
   commandInOption,
   isCodeRunner,
   programFile,
@@ -10,6 +11,7 @@ import {
   scriptHash,
   scriptOperand,
   STDIN_EXECUTORS,
+  tarMode,
 } from "./scripts";
 import { tokenizeDetailed, type SimpleCommand, type WordMeta } from "./tokenize";
 import { unlayer } from "./unlayer";
@@ -72,6 +74,29 @@ function hasRuntimeExpansion(script: string): boolean {
 /** A program word that names a file, not a name the shell looks up on PATH. */
 function isPathProgram(word: string): boolean {
   return word.includes("/") || word.startsWith(".");
+}
+
+/** `git config` fields that read instead of writing the setting. */
+const CONFIG_QUERY_FLAGS = new Set([
+  "--get",
+  "--get-all",
+  "--get-regexp",
+  "--list",
+  "-l",
+  "--unset",
+  "--unset-all",
+  "--edit",
+  "-e",
+]);
+
+/** `git config <key> <value>` when the key names a command the tool will run. */
+function configCommand(args: Args): string | undefined {
+  if (args.program !== "git" || args.positional[0] !== "config") return undefined;
+  for (const flag of CONFIG_QUERY_FLAGS) if (args.flags.has(flag)) return undefined;
+  const key = args.positional[1];
+  const value = args.positional[2];
+  if (key === undefined || value === undefined || !commandConfigKey(key)) return undefined;
+  return `${key} ${value}`;
 }
 
 /**
@@ -350,11 +375,17 @@ export function decide(
       );
     }
     if (args) {
-      const optionCommand = commandInOption(args.program, simple.argv);
+      const optionCommand = commandInOption(args.program, simple.argv) ?? configCommand(args);
       if (optionCommand !== undefined) {
         mergeInto(
           merged,
           askFact(facts, "option-command", optionCommand, options.trace, fallback) ?? verdict("allow", false),
+        );
+      }
+      if (args.program === "tar" && tarMode(simple.argv) === "extract") {
+        mergeInto(
+          merged,
+          askFact(facts, "archive-extract", simple.argv.join(" "), options.trace, fallback) ?? verdict("allow", false),
         );
       }
       const file = programFile(args.program, simple.argv, args.positional);
