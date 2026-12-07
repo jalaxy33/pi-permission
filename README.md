@@ -51,6 +51,8 @@ Without a UI, a call that would ask is blocked at once unless the session names 
 | `~/.pi/agent/permission.json` | all projects |
 | `<project>/.pi/permission.json` | one project, after the project is trusted |
 
+An example configuration:
+
 ```json
 {
   "preset": { "id": "cautious", "remove": ["bulk-delete"] },
