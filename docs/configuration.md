@@ -9,7 +9,7 @@ All config is JSON.
 | `~/.pi/agent/permission.json` | all projects |
 | `<project>/.pi/permission.json` | one project, only after the project is trusted |
 
-Files load in that order on top of the shipped `rules/index.json`. `PI_PERMISSION_HOME` replaces the home directory used for the global file (handy for tests and portable setups).
+Files load in that order on top of the shipped `rules/index.json`. `PI_PERMISSION_HOME` replaces the home directory used for the global file (handy for tests and portable setups). Published asks live in `~/.pi/agent/permission/board`; `PI_PERMISSION_BOARD` overrides that directory, and `PI_PERMISSION_HOME` moves it with the global file.
 
 What merges how:
 
