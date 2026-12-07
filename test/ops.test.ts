@@ -122,11 +122,11 @@ describe("gap fixes", () => {
 
   test("does not expand a prefix assignment", () => {
     // The shell expands `$X` before the prefix assignment applies.
-    expect(collectTargets('X=~/.ssh/id_rsa cat "$X"', project)).toEqual([]);
+    expect(collectTargets('X=~/.ssh/id_rsa cat "$X"', project)).toEqual([{ path: "$X", op: "read", unresolved: true }]);
   });
 
   test("leaves a quoted variable literal", () => {
-    expect(collectTargets("X=.env; cat '$X'", project)).toEqual([]);
+    expect(collectTargets("X=.env; cat '$X'", project)).toEqual([{ path: "$X", op: "read", unresolved: true }]);
   });
 
   test("expands visible globs", () => {
@@ -158,8 +158,8 @@ describe("gap fixes", () => {
     expect(found).toEqual([{ path: ".env", op: "read", basenameOnly: true }]);
   });
 
-  test("ignores variables without a file suffix", () => {
-    expect(collectTargets("cat ${UNSET}", project)).toEqual([]);
+  test("records a variable with no literal part instead of dropping it", () => {
+    expect(collectTargets("cat ${UNSET}", project)).toEqual([{ path: "${UNSET}", op: "read", unresolved: true }]);
   });
 });
 

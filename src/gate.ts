@@ -108,6 +108,17 @@ function decidePaths(
   const asks: PathAsk[] = [];
 
   for (const target of targets) {
+    if (target.unresolved) {
+      // A path built from a variable: nothing is known about the file, so it is
+      // recorded and left to the default permission.
+      trace?.({
+        where: "paths",
+        action: config.defaultPermission.paths,
+        source: { kind: "fact", fact: "path-variable" },
+        subject: target.path,
+      });
+      continue;
+    }
     const hits = matchPath(config.paths, target.path, cwd, target.op, {
       basenameOnly: target.basenameOnly,
     });

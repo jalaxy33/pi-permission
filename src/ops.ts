@@ -166,6 +166,8 @@ export interface PathTarget {
   op: PathOp;
   /** Set when only the literal basename is known (e.g. `${HOME}/.env`). */
   basenameOnly?: boolean;
+  /** Set when nothing about the path is known: it is a variable and no literal remains. */
+  unresolved?: boolean;
 }
 
 export function extractTargets(simple: SimpleCommand, cwd: string): PathTarget[] {
@@ -181,7 +183,10 @@ function resolveTarget(value: string, op: PathOp, cwd: string, alwaysPath: boole
 
   if (value.includes("$")) {
     const basename = unresolvedBasename(value);
-    return basename ? [{ path: basename, op, basenameOnly: true }] : [];
+    if (basename) return [{ path: basename, op, basenameOnly: true }];
+    // Nothing of the path is literal: record it in a path position so it is not
+    // passed over in silence, and leave the decision to the default permission.
+    return alwaysPath ? [{ path: value, op, unresolved: true }] : [];
   }
 
   if (!alwaysPath && !looksLikePath(value, cwd)) return [];
