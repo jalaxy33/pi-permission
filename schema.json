@@ -61,6 +61,11 @@
     },
     "outsideCwd": {
       "$ref": "#/$defs/outsideCwd"
+    },
+    "askTimeoutMs": {
+      "description": "How long a confirmation waits, in milliseconds. Positive integer; default 90000.",
+      "type": "integer",
+      "minimum": 1
     }
   },
   "$defs": {

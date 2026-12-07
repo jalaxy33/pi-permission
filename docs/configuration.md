@@ -270,6 +270,19 @@ Paths are resolved to their real location first, so a symlink inside the workspa
 
 Both default to `true`. Turning `paths` off skips path rules and the path fallback but leaves `outsideCwd` active. Turning `commands` off skips command rules, fact rules and the command fallback.
 
+## `askTimeoutMs`
+
+```json
+{ "askTimeoutMs": 90000 }
+```
+
+How long a confirmation waits, in milliseconds. The default is 90000; the last config that sets it wins. It bounds two things:
+
+- A local prompt: after this long without input it closes and the call is blocked with `confirmation failed`; the call is not run, and the agent is told to ask the user. Any input restarts the clock. Only the TUI custom prompt is bounded; an RPC `select` prompt is not.
+- A delivered ask: the asking session waits this long for the named session, and the answering session stops offering the question after this long.
+
+It must be a positive integer. A bad value is reported as a warning and the previous value stays.
+
 ## Diagnostics
 
 Problems are reported as notifications at load time and listed by `/permission`.

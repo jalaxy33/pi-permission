@@ -45,6 +45,7 @@ describe("schema", () => {
       commands: { ask: [{ id: "git-push", program: "git", args: ["push"], reason: "x", terminate: false }] },
       paths: [{ id: "env", patterns: [".env"], except: [".env.example"], action: "allow", ops: ["read"] }],
       outsideCwd: { mode: "ask", allowPaths: ["~/work/**"] },
+      askTimeoutMs: 120_000,
     };
     expect([validate(doc), validate.errors]).toEqual([true, null]);
   });
@@ -71,6 +72,8 @@ describe("schema", () => {
     expect(validate({ paths: [{ id: "x", patterns: [".env"], protection: "deny" }] })).toBe(false);
     expect(validate({ paths: [{ id: "x", patterns: [".env"], action: "block" }] })).toBe(false);
     expect(validate({ outsideCwd: { mode: "maybe" } })).toBe(false);
+    expect(validate({ askTimeoutMs: 0 })).toBe(false);
+    expect(validate({ askTimeoutMs: "90" })).toBe(false);
     expect(validate({ defaultPermission: { commands: "maybe" } })).toBe(false);
     expect(validate({ commands: { ask: [{ id: "x", program: "git", enabled: false }] } })).toBe(false);
     expect(validate({ unknownKey: true })).toBe(false);

@@ -60,6 +60,24 @@ describe("config", () => {
     ]);
   });
 
+  test("askTimeoutMs defaults to the shipped 90 seconds and the last file wins", () => {
+    const item = project();
+    expect(item.load().askTimeoutMs).toBe(90_000);
+    item.global({ askTimeoutMs: 120_000 });
+    expect(item.load().askTimeoutMs).toBe(120_000);
+    item.config({ askTimeoutMs: 60_000 });
+    expect(item.load().askTimeoutMs).toBe(60_000);
+  });
+
+  test("a bad askTimeoutMs warns and keeps the previous value", () => {
+    const item = project();
+    item.global({ askTimeoutMs: 120_000 });
+    item.config({ askTimeoutMs: 0 });
+    const config = item.load();
+    expect(config.askTimeoutMs).toBe(120_000);
+    expect(config.warnings).toContain(`${item.projectPath}: askTimeoutMs must be a positive integer`);
+  });
+
   test("a bad defaultPermission value warns and keeps the default", () => {
     const item = project();
     item.config({ defaultPermission: { commands: "maybe", paths: "ask" } });

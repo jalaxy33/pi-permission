@@ -476,3 +476,59 @@ describe("a local ask follows the turn's abort", () => {
     expect(outcome.block && outcome.reason).toContain("aborted");
   });
 });
+
+describe("a local prompt expires without input", () => {
+  test("no input: fails closed with a confirmation failure", async () => {
+    const outcome = await ask({
+      command: "rm -r build",
+      reason: "recursive delete",
+      hasUI: true,
+      localTimeoutMs: 300,
+      abort: () => {},
+      custom: async (factory: any) =>
+        await new Promise((resolve) => {
+          factory({}, {}, {}, resolve);
+        }),
+    });
+    expect(outcome.block).toBe(true);
+    expect(outcome.block && outcome.reason).toContain("confirmation failed");
+    expect(outcome.block && outcome.reason).toContain("rm -r build");
+    expect(outcome.block && outcome.reason).toContain("was not performed");
+    expect(outcome.block && outcome.reason).toContain("instead of retrying");
+  });
+
+  test("any input restarts the clock", async () => {
+    let component: any;
+    const pending = ask({
+      command: "rm -r build",
+      reason: "recursive delete",
+      hasUI: true,
+      localTimeoutMs: 300,
+      abort: () => {},
+      custom: async (factory: any) =>
+        await new Promise((resolve) => {
+          component = factory({}, {}, {}, resolve);
+        }),
+    });
+    await Bun.sleep(150);
+    component.handleInput("o");
+    await Bun.sleep(250);
+    component.handleInput("y");
+    expect(await pending).toEqual({ block: false });
+  });
+
+  test("a prompt that never completes is a confirmation failure, not a denial", async () => {
+    const outcome = await ask({
+      command: "rm -r build",
+      reason: "recursive delete",
+      hasUI: true,
+      abort: () => {},
+      custom: async () => {
+        throw new Error("no tty");
+      },
+    });
+    expect(outcome.block).toBe(true);
+    expect(outcome.block && outcome.reason).toContain("the prompt did not complete");
+    expect(outcome.block && outcome.reason).not.toContain("denied");
+  });
+});

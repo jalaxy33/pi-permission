@@ -14,6 +14,7 @@ export const FIELDS = {
     "include",
     "defaultPermission",
     "outsideCwd",
+    "askTimeoutMs",
     "enabled",
     "commands",
     "paths",

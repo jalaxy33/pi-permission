@@ -2,7 +2,8 @@
 
 import { DynamicBorder } from "@earendil-works/pi-coding-agent";
 import { Container, Key, matchesKey, Spacer, Text, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { BOARD_TTL_MS, publish, waitForAnswer } from "./board";
+import { publish, waitForAnswer } from "./board";
+import { DEFAULT_ASK_TIMEOUT_MS } from "./config";
 
 export type Choice = "allow" | "deny" | "stop";
 
@@ -95,15 +96,15 @@ function rule(width: number, label: string, dim: (text: string) => string): stri
 }
 
 function createPromptComponent(
-  command: string,
-  reason: string,
-  title: string,
-  rules: string[],
-  source: PromptRequest["source"],
+  request: ShowRequest,
   theme: unknown,
   tui: unknown,
   done: Done,
 ): PromptComponent {
+  const { command, reason } = request;
+  const title = request.title ?? "Dangerous command";
+  const rules = request.rules ?? [];
+  const source = request.source;
   const { fg, bold } = paint(theme);
   const dim = (text: string) => fg("dim", text);
 
@@ -131,6 +132,7 @@ function createPromptComponent(
   container.addChild(bottomBorder);
   container.addChild(new Spacer(1));
   container.addChild(new Text(" Allow execution?", 0, 0));
+  if (request.expiry) container.addChild(new Text(fg("dim", ` ${request.expiry.notice}`), 0, 0));
   container.addChild(new Spacer(1));
   container.addChild(hint);
   container.addChild(new DynamicBorder((text: string) => fg("error", text)));
@@ -175,6 +177,7 @@ function createPromptComponent(
     },
 
     handleInput(data: string): void {
+      request.expiry?.keepOpen?.();
       if (TOGGLE_KEYS.has(data)) {
         expanded = !expanded;
         scroll = 0;
@@ -227,6 +230,8 @@ export interface ShowRequest {
   rules?: string[];
   /** Set when this session is answering a question that named it. */
   source?: { session: string; cwd: string; mode: string };
+  /** Set for a local prompt that expires; the answering session's prompt has none. */
+  expiry?: { notice: string; onMount: () => void; keepOpen: () => void };
   custom?: CustomPrompt;
   select?: SelectPrompt;
 }
@@ -237,8 +242,12 @@ export interface PromptRequest extends ShowRequest {
   from?: { session: string; cwd: string; mode: string };
   /** The session that may answer this ask; undefined when it stays here. */
   to?: string;
-  /** Overrides BOARD_TTL_MS; tests use short values. */
+  /** The configured confirmation window. */
+  askTimeoutMs?: number;
+  /** Overrides the configured window for a delivered ask; tests use short values. */
   boardTimeoutMs?: number;
+  /** Overrides the configured window for a local prompt; tests use short values. */
+  localTimeoutMs?: number;
   /** Cancels the wait (the turn was aborted). */
   signal?: AbortSignal;
   abort: () => void;
@@ -282,15 +291,22 @@ export function showLocal(request: ShowRequest): LocalPrompt | undefined {
 
   if (request.custom) {
     let close: ((choice: Choice) => void) | undefined;
+    let settled = false;
     let settle: ((choice: Choice | undefined) => void) | undefined;
     const choice = new Promise<Choice | undefined>((resolve) => {
-      settle = resolve;
+      settle = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
     });
     void (
       request.custom(
         (tui, theme, _keybindings, done) => {
           close = done;
-          return createPromptComponent(command, reason, title, rules, request.source, theme, tui, done);
+          request.expiry?.onMount?.();
+          if (settled) done("deny");
+          return createPromptComponent(request, theme, tui, done);
         },
         { blocked: { kind: "permission", message: `pi-permission: ${reason}` } },
       ) as Promise<Choice | undefined>
@@ -330,11 +346,24 @@ export function showLocal(request: ShowRequest): LocalPrompt | undefined {
   return undefined;
 }
 
+function timeoutText(ms: number): string {
+  if (ms < 1000) return `${ms} milliseconds`;
+  return ms % 60_000 === 0 ? `${ms / 60_000} minutes` : `${Math.round(ms / 1000)} seconds`;
+}
+
+function confirmationFailure(command: string, reason: string, detail: string): Outcome {
+  return {
+    block: true,
+    reason: `pi-permission: confirmation failed: ${detail} for \`${command}\` (${reason}). The operation was not performed. Ask the user instead of retrying.`,
+  };
+}
+
 export async function ask(request: PromptRequest): Promise<Outcome> {
   const { command, reason, title } = request;
   const rules = request.rules ?? [];
   const aborted = () => request.signal?.aborted === true;
   const route = routeAsk({ to: request.to, ownSession: request.from?.session });
+  const configured = request.askTimeoutMs ?? DEFAULT_ASK_TIMEOUT_MS;
 
   if (route.kind === "deliver") {
     const from = request.from ?? { session: "", cwd: "", mode: "" };
@@ -347,10 +376,13 @@ export async function ask(request: PromptRequest): Promise<Outcome> {
       rules,
     });
     if (!question) {
-      return { block: true, reason: `pi-permission: could not write the ask board (${reason}).` };
+      return {
+        block: true,
+        reason: `pi-permission: could not write the ask board (${reason}). The operation was not performed. Ask the user instead of retrying.`,
+      };
     }
     const choice = await waitForAnswer(question.id, {
-      timeoutMs: request.boardTimeoutMs ?? BOARD_TTL_MS,
+      timeoutMs: request.boardTimeoutMs ?? configured,
       to: route.to,
       signal: request.signal,
     });
@@ -369,16 +401,57 @@ export async function ask(request: PromptRequest): Promise<Outcome> {
   if (aborted()) {
     return { block: true, reason: `pi-permission: aborted (${reason}).` };
   }
-  const local = request.hasUI ? showLocal(request) : undefined;
+
+  const timeoutMs = request.localTimeoutMs ?? configured;
+  const timed = request.hasUI && request.custom !== undefined;
+  let finished = false;
+  let settledBy: "timeout" | "abort" | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let local: LocalPrompt | undefined;
+  const keepOpen = () => {
+    if (finished || settledBy !== undefined) return;
+    if (timer !== undefined) clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (finished || settledBy !== undefined) return;
+      settledBy = "timeout";
+      local?.cancel();
+    }, timeoutMs);
+  };
+  const expiry = timed
+    ? {
+        notice: `No input for ${timeoutText(timeoutMs)} fails; any key restarts it.`,
+        onMount: keepOpen,
+        keepOpen,
+      }
+    : undefined;
+  local = request.hasUI ? showLocal({ ...request, expiry }) : undefined;
   if (!local) {
     return { block: true, reason: `pi-permission (no UI to confirm): ${reason}. Ask the user to run it.` };
   }
-  const onAbort = () => local.cancel();
+  const active = local;
+  const onAbort = () => {
+    if (finished) return;
+    if (settledBy === undefined) settledBy = "abort";
+    active.cancel();
+  };
   request.signal?.addEventListener("abort", onAbort, { once: true });
-  const choice = await local.choice;
-  request.signal?.removeEventListener("abort", onAbort);
+  if (aborted()) active.cancel();
+  let choice: Choice | undefined;
+  try {
+    choice = await active.choice;
+  } finally {
+    finished = true;
+    if (timer !== undefined) clearTimeout(timer);
+    request.signal?.removeEventListener("abort", onAbort);
+  }
   if (aborted()) {
     return { block: true, reason: `pi-permission: aborted (${reason}).` };
+  }
+  if (settledBy === "timeout") {
+    return confirmationFailure(command, reason, `no answer within ${timeoutText(timeoutMs)}`);
+  }
+  if (choice === undefined) {
+    return confirmationFailure(command, reason, "the prompt did not complete");
   }
   return resolveChoice(choice, request);
 }

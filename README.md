@@ -31,13 +31,15 @@ Then run `/reload`.
 
 A prompt in a session that was named to answer someone else's ask offers allow or deny only.
 
+A local prompt with no input for `askTimeoutMs` (90 seconds by default) closes and blocks with `confirmation failed`; any key restarts the clock. The call is not run.
+
 Without a UI, a call that would ask is blocked at once unless the session names another session to answer it.
 
 ## Commands
 
 | Command | Action |
 |---|---|
-| `/permission` | active preset, rulesets, defaults, sources, session id, ask route, warnings |
+| `/permission` | active preset, rulesets, defaults, sources, session id, ask route, ask timeout, warnings |
 | `/permission:check <command>` | explain one decision: the rules that matched and the trace behind it |
 | `/permission:rules [deny\|ask\|allow]` | list the rule ids of one section |
 | `/permission:reload` | re-read the config without restarting pi |
@@ -55,6 +57,7 @@ Without a UI, a call that would ask is blocked at once unless the session names 
   "include": ["git-local", { "id": "publish", "remove": ["gh-delete"] }],
   "defaultPermission": { "commands": "allow", "paths": "allow" },
   "outsideCwd": { "mode": "ask", "allowPaths": ["~/work/shared/**"] },
+  "askTimeoutMs": 90000,
   "rulesets": { "local": "./rules/local.json" },
   "commands": {
     "allow": [{ "id": "git-push", "program": "git", "args": ["push"] }]
@@ -65,7 +68,7 @@ Without a UI, a call that would ask is blocked at once unless the session names 
 }
 ```
 
-The shipped defaults, when no file overrides them: `defaultPermission` allows commands and paths, and `outsideCwd` allows writes and deletes outside the workspace. The shipped allow list (`/tmp/**`, `/dev/**`, `~/.pi/agent/**`, `~/.cache/**`, `~/.bun/**`, `~/.npm/**`, `~/.local/share/**`) applies when a config sets `outsideCwd` to `ask` or `block`. Reads outside the workspace are not gated.
+The shipped defaults, when no file overrides them: `defaultPermission` allows commands and paths, `outsideCwd` allows writes and deletes outside the workspace, and `askTimeoutMs` is 90 seconds. The shipped allow list (`/tmp/**`, `/dev/**`, `~/.pi/agent/**`, `~/.cache/**`, `~/.bun/**`, `~/.npm/**`, `~/.local/share/**`) applies when a config sets `outsideCwd` to `ask` or `block`. Reads outside the workspace are not gated.
 
 Full reference: [`docs/configuration.md`](docs/configuration.md).
 
@@ -103,7 +106,7 @@ An ask is answered where it is raised: in this session's prompt, or blocked at o
 
 - `PI_PERMISSION_ASK_TO=<session id>` names the session that answers this session's asks. Unset or empty keeps the ask here. The question goes to `~/.pi/agent/permission/board` (`PI_PERMISSION_BOARD` points that elsewhere), and only the named session is offered it.
 - The value is the answering session's id: a launcher that starts a pi process sets its own; a shell command run by pi can copy `PI_SESSION_ID`.
-- The named session must be running this extension. If it is not there, or does not answer within 90 seconds, the ask is withdrawn and blocked, never allowed by timeout.
+- The named session must be running this extension. If it is not there, or does not answer within `askTimeoutMs` (90 seconds by default), the ask is withdrawn and blocked, never allowed by timeout.
 - The prompt names where it came from: the asking session's id, cwd and mode.
 - The prompt in the named session offers allow or deny. Deny and stop is offered only in the session that raised the ask.
 - Only an answer carrying the named session's id counts. Any other answer is ignored, and the first answer ends the question.
@@ -126,6 +129,7 @@ A guard, not a sandbox: it reads the command text, and a program's own behaviour
 - A config file that exists but cannot be read blocks every tool rather than opening the gate.
 - A script on a pipe (`curl … | bash`) asks, and so does a redirect or a here-string; `python job.py` asks each time.
 - Every `ask` asks on every call: nothing is remembered between calls.
+- The local prompt timeout applies to the TUI dialog only. An RPC `select` prompt has no timeout of its own; it ends when the turn is aborted.
 - Only `bash`, `powershell` and the file tools are inspected.
 - A fact with no fact rule in the config is recorded in the trace and allowed; adding a fact rule makes that kind ask.
 - An input that cannot be read asks: `ssh host < /dev/null` asks because `/dev/null` is not a readable file, while `ssh host < empty.txt` passes.

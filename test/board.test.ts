@@ -91,8 +91,8 @@ test("an answer from another session is ignored", async () => {
 });
 
 test("a question is answerable only inside the window", () => {
-  expect(answerable({ createdAt: new Date().toISOString() })).toBe(true);
-  expect(answerable({ createdAt: new Date(Date.now() - 91_000).toISOString() })).toBe(false);
+  expect(answerable({ createdAt: new Date().toISOString() }, 90_000)).toBe(true);
+  expect(answerable({ createdAt: new Date(Date.now() - 91_000).toISOString() }, 90_000)).toBe(false);
 });
 
 test("stale questions are swept", async () => {

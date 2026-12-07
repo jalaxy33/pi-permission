@@ -47,6 +47,7 @@ export default async function permission(pi: ExtensionAPI) {
     if (!ctx.hasUI || session === "") return;
     stopWatch = startWatch({
       sessionId: session,
+      ttlMs: () => config.askTimeoutMs,
       notify: (message) => ctx.ui.notify(message, "warning"),
       show: (question) =>
         showLocal({
@@ -75,6 +76,7 @@ export default async function permission(pi: ExtensionAPI) {
       hasUI: ctx.hasUI,
       from: { session, cwd: ctx.cwd ?? "", mode: ctx.mode },
       to: process.env.PI_PERMISSION_ASK_TO,
+      askTimeoutMs: config.askTimeoutMs,
       signal: ctx.signal,
       ...dialogs(ctx),
       abort: () => ctx.abort(),
@@ -125,6 +127,7 @@ export default async function permission(pi: ExtensionAPI) {
           ...(removed.length > 0 ? [`removed: ${removed.join(", ")}`] : []),
           `sources: ${config.sources.length > 0 ? config.sources.join(", ") : "defaults only"}`,
           `session: ${session || "none"} · asks: ${asks}`,
+          `ask timeout: ${Math.round(config.askTimeoutMs / 1000)}s`,
           ...(config.warnings.length > 0 ? [`warnings:\n  ${config.warnings.join("\n  ")}`] : []),
           ...(config.fatal ? [config.fatal] : []),
         ].join("\n"),

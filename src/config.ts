@@ -42,6 +42,9 @@ export interface LoadConfigOptions {
 
 const ACTIONS: Action[] = ["allow", "ask", "deny"];
 
+/** Fallback when no config sets `askTimeoutMs`, including when the shipped config cannot be read. */
+export const DEFAULT_ASK_TIMEOUT_MS = 90_000;
+
 function isAction(value: unknown): value is Action {
   return typeof value === "string" && (ACTIONS as string[]).includes(value);
 }
@@ -78,6 +81,7 @@ function emptyConfig(fatal: string, warnings: string[]): ResolvedConfig {
     facts: { ask: [] },
     outside: compileOutside(undefined),
     defaultPermission: { commands: "allow", paths: "allow" },
+    askTimeoutMs: DEFAULT_ASK_TIMEOUT_MS,
     rulesets: [],
     sources: [],
     fatal,
@@ -184,6 +188,14 @@ export function loadConfig(
     if (scope.file.enabled?.paths !== undefined) enabled.paths = scope.file.enabled.paths;
   }
 
+  let askTimeoutMs = DEFAULT_ASK_TIMEOUT_MS;
+  for (const scope of scopes) {
+    const value = scope.file.askTimeoutMs;
+    if (value === undefined) continue;
+    if (typeof value === "number" && Number.isInteger(value) && value > 0) askTimeoutMs = value;
+    else warnings.push(`${scope.path}: askTimeoutMs must be a positive integer`);
+  }
+
   fatal ??= selection.fatal ?? selected.fatal ?? own.fatal;
 
   return {
@@ -197,6 +209,7 @@ export function loadConfig(
     facts: { ask: merged.facts },
     outside: compileOutside(pickOutside(scopes.map((scope) => scope.file))),
     defaultPermission: defaults,
+    askTimeoutMs,
     preset: selection.preset,
     rulesets: selected.active,
     sources,

@@ -185,6 +185,8 @@ export interface ConfigFile extends RuleSet {
   include?: IncludeRef[];
   defaultPermission?: DefaultPermission;
   outsideCwd?: OutsideCwdConfig;
+  /** How long a confirmation waits, in milliseconds. */
+  askTimeoutMs?: number;
   enabled?: { commands?: boolean; paths?: boolean };
 }
 
@@ -231,6 +233,8 @@ export interface ResolvedConfig {
   facts: { ask: FactRule[] };
   outside: OutsideRule;
   defaultPermission: { commands: Action; paths: Action };
+  /** How long a confirmation waits, in milliseconds. */
+  askTimeoutMs: number;
   /** Active preset, when one is selected. */
   preset?: { name: string; level: number };
   /** Selected rulesets in composition order. */

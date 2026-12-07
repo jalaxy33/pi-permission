@@ -9,6 +9,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { answer, answerable, boardDir, questions, sweep, type BoardQuestion } from "./board";
+import { DEFAULT_ASK_TIMEOUT_MS } from "./config";
 import type { Choice } from "./prompt";
 
 export interface WatchHandle {
@@ -23,6 +24,8 @@ export interface WatchOptions {
   show: (question: BoardQuestion) => WatchHandle | undefined;
   /** Reports an answer that could not be written. */
   notify?: (message: string) => void;
+  /** The answer window, read per question so a config reload takes effect. */
+  ttlMs?: () => number;
   pollMs?: number;
   /** Removes questions older than this; resource guard only. */
   sweepAfterMs?: number;
@@ -71,7 +74,7 @@ export function startWatch(options: WatchOptions): () => void {
       for (const pending of questions()) {
         if (stopped) return;
         if (pending.question.to !== options.sessionId) continue;
-        if (!answerable(pending.question)) continue;
+        if (!answerable(pending.question, options.ttlMs?.() ?? DEFAULT_ASK_TIMEOUT_MS)) continue;
         if (showing.has(pending.id)) continue;
 
         const handle = options.show(pending.question);

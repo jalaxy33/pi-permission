@@ -17,9 +17,6 @@ import { join } from "node:path";
 /** What the named session can answer. */
 export type BoardChoice = "allow" | "deny";
 
-/** How long a published question can still be answered. */
-export const BOARD_TTL_MS = 90_000;
-
 export interface BoardQuestion {
   v: 1;
   id: string;
@@ -137,9 +134,9 @@ export function answer(id: string, choice: BoardChoice, by: string): "written" |
 }
 
 /** True while a question is still inside the answer window. */
-export function answerable(question: Pick<BoardQuestion, "createdAt">, now = Date.now()): boolean {
+export function answerable(question: Pick<BoardQuestion, "createdAt">, ttlMs: number, now = Date.now()): boolean {
   const created = Date.parse(question.createdAt);
-  return Number.isFinite(created) && created + BOARD_TTL_MS > now;
+  return Number.isFinite(created) && created + ttlMs > now;
 }
 
 /** Removes every trace of one question. Safe to call more than once. */
