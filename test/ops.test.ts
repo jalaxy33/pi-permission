@@ -120,6 +120,11 @@ describe("gap fixes", () => {
     expect(collectTargets('X=~/.ssh/id_rsa; cat "$X"', project)).toEqual([{ path: "~/.ssh/id_rsa", op: "read" }]);
   });
 
+  test("does not expand a prefix assignment", () => {
+    // The shell expands `$X` before the prefix assignment applies.
+    expect(collectTargets('X=~/.ssh/id_rsa cat "$X"', project)).toEqual([]);
+  });
+
   test("leaves a quoted variable literal", () => {
     expect(collectTargets("X=.env; cat '$X'", project)).toEqual([]);
   });

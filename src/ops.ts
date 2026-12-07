@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 import * as fs from "node:fs";
 import { basename, isAbsolute, resolve } from "node:path";
-import { parseArgs, type Args } from "./argv";
+import { parseArgs, programWordIndex, type Args } from "./argv";
 import { expandTilde } from "./paths";
 import { firstOperandIndex, scriptHash, SHELLS, scriptOperand } from "./scripts";
 
@@ -360,6 +360,9 @@ function substitute(value: string, vars: Map<string, string>): string {
   });
 }
 
+/** Builtins that keep an assignment for the rest of the command text. */
+const ASSIGNMENT_BUILTINS = new Set(["export", "declare", "typeset", "readonly", "local"]);
+
 /** `X=value` words, which stay valid for the rest of the command string. */
 function assignments(argv: string[]): Array<[string, string]> {
   const found: Array<[string, string]> = [];
@@ -377,7 +380,11 @@ export function collectTargets(command: string, cwd: string, options: TargetOpti
   let current = cwd;
 
   for (const simple of tokenize(command)) {
-    for (const [name, value] of assignments(simple.argv)) vars.set(name, value);
+    // `X=v` on its own, or through `export`, is visible to later segments. A
+    // prefix assignment is not: the shell expands `$X` before it applies.
+    const program = programWordIndex(simple.argv);
+    const keeps = program === -1 || ASSIGNMENT_BUILTINS.has((simple.argv[program] as string).toLowerCase());
+    if (keeps) for (const [name, value] of assignments(simple.argv)) vars.set(name, value);
     // A word the shell expands carries the value assigned above; a quoted literal
     // stays literal, which is what the word metadata records.
     const expand = (word: string, index: number) =>
