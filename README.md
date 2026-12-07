@@ -142,10 +142,6 @@ A guard, not a sandbox: it reads the command text, and a program's own behaviour
 
 Windows is not verified: path separators and the board's file polling have not been exercised there.
 
-## Checking one command
-
-`/permission:check <command>` in a session, or `bun src/explain.ts -- '<command>'` outside it, prints the decision and the trace behind it: the rules that matched, the facts, and which rulesets are active. `--json`, `--cwd DIR`, `--home DIR` and `--trusted` are available.
-
 ## Development
 
 ```bash
@@ -154,6 +150,8 @@ bun run typecheck
 ```
 
 `bun run typecheck` checks `index.ts` and `src/`; the tests run under bun and are not part of it.
+
+From a source checkout, `bun run src/explain.ts -- '<command>'` prints the same decision and trace outside a session; `--json`, `--cwd DIR`, `--home DIR` and `--trusted` are available.
 
 `pi-tui`, `pi-coding-agent` and `ajv` are symlinks in `node_modules/`; the first two are peer dependencies that pi provides at runtime.
 
