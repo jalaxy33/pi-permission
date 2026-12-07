@@ -108,13 +108,19 @@ See [README](../README.md#rulesets) for what each pack gates and [README](../REA
 | `anyFlag` | no | matches when any of these flags is present |
 | `allFlags` | no | matches only when all of these flags are present |
 | `unlessFlag` | no | never matches when any of these flags is present |
+| `positionalCount` | no | bounds the number of positional arguments (`{ "min": 2 }`), after global options that take a value |
 | `argvRegex` | no | regex over the joined argv of one simple command |
 | `reason` | no | shown in the prompt and in block messages |
 | `terminate` | no | `deny` only: end the turn instead of letting the agent retry |
 
 Matching notes:
 
-- `-rf` is expanded to `-r` and `-f`; `--hard` is also available as `hard`.
+- `-rf` is expanded to `-r` and `-f`; `--hard` is also available as `hard`; `--force-with-lease=origin/main` also answers to `--force-with-lease`.
+- `docker container exec` is judged as `docker exec`: object words (`container`, `image`, `volume`, `system`, `network`) are skipped by rules and by the unread test in the same way, for docker, podman and nerdctl.
+- Redirects, and the operands of read/write/delete programs, are paths by grammar: a bare name in a directory reached by `cd` is still a path. `grep` and `awk` take a pattern first, so their first operand is not one.
+- A target can live in a parameter: `dd if=`/`of=`, `curl -o`, `openssl -in`/`-out`, `unzip -d`, and the destination of `git clone`. Other programs keep their option values as ordinary operands.
+- A program that runs what it reads on stdin is judged by that text: `ssh host < f`, `ssh host <<< '…'`, `mosh`, `at`, `batch`. When the text cannot be read, it is a `script-stdin` fact.
+- An assignment in the same command text is followed: `X=~/.ssh/id_rsa; cat "$X"` resolves, while a value from the environment does not. A quoted literal (`'$X'`) is not expanded.
 - `subcommand` is the safer choice for command families: a commit message or a flag value cannot pass for the subcommand. Options that take a value are skipped with their value, so `git -C dir push`, `docker --context prod exec`, `gh -R o/r pr create` and `npm -w pkg publish` still match their subcommand. The table covers git, docker/podman/nerdctl, gh, npm, pnpm, yarn, kubectl, helm, terraform and cargo; a program missing from it keeps the old behaviour, where an option value can take the subcommand's place.
 - `args` matches any positional, so for programs without a value-flag table it also matches flag values. Use it for operands, not for subcommands.
 - One string can hold several commands (`&&`, `;`, `|`, substitutions); the strictest verdict wins.
@@ -155,15 +161,18 @@ Some commands cannot be read: the program name is built at runtime, or the scrip
 | `fact` | Reported when |
 |---|---|
 | `program-name` | the program word is a substitution, escape or glob (`"$CMD"`, `\rm`, `r[m]`) |
+| `program-path` | the program word names a file (`./deploy`, `/usr/local/bin/x`) |
+| `runner-operand` | the program runs what its arguments name (`npx`, `make`, `npm run`, `docker run`) |
+| `alias-definition` | an alias is defined in the command text (`git -c alias.x=…`, `git config alias.x …`, `alias x=…`) |
 | `script-file` | a script file is not shell code, or cannot be read (`python job.py`, `bash missing.sh`) |
 | `script-heredoc` | inline code in another language (`python3 - <<'PY'`) |
 | `script-stdin` | the script arrives on stdin: a pipe, `-s`, `-`, `<(…)`, or inline code that also reads stdin |
 | `script-expansion` | `-c` code the shell builds at runtime (`bash -c "$(cat p.sh)"`, `bash -c 'cat $X'`) |
 | `unparsed-tool` | a tool whose text is not this grammar (the `powershell` tool) |
 
-- With no fact rule the command is judged by the command rules alone, so an empty config with `commands: "allow"` asks nothing.
+- With no fact rule the fact is still recorded in the trace, and the command is judged by the command rules alone: an empty config with `commands: "allow"` asks nothing.
 - Facts are part of command gating: `enabled.commands: false` turns them off with the command rules.
-- The shipped `unreadable` ruleset carries one rule per fact; it is in every preset. Remove a rule by id, or the whole ruleset from the preset.
+- `unreadable` carries a rule for each fact that asks. `program-path`, `runner-operand` and `alias-definition` are recorded but not bound, so they fall to the default permission until a rule names them; remove a rule by id, or the whole ruleset from the preset.
 - An unknown `fact` value is fatal: the loader reports it and every gated tool is blocked, because a rule nobody can honor would otherwise loosen the gate silently.
 
 ## Path rules
