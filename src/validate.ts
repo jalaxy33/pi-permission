@@ -38,10 +38,11 @@ export const FIELDS = {
     "positionalCount",
     "argvRegex",
     "reason",
+    "instead",
     "terminate",
   ],
-  facts: ["ask"],
-  factRule: ["id", "fact", "reason"],
+  facts: ["deny", "ask"],
+  factRule: ["id", "fact", "reason", "instead"],
   pathRule: ["id", "patterns", "except", "action", "ops", "onlyIfExists", "message"],
 } as const;
 
@@ -89,7 +90,9 @@ function checkCommands(value: unknown, path: string, label: string, warnings: st
 function checkFacts(value: unknown, path: string, label: string, warnings: string[]): void {
   if (!isObject(value)) return;
   reportUnknown(value, FIELDS.facts, path, label, warnings);
-  checkList(value.ask, FIELDS.factRule, path, `${label}.ask`, warnings);
+  for (const section of FIELDS.facts) {
+    checkList(value[section], FIELDS.factRule, path, `${label}.${section}`, warnings);
+  }
 }
 
 function checkRuleSet(value: unknown, path: string, label: string, warnings: string[]): void {

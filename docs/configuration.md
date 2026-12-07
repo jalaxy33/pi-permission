@@ -111,6 +111,7 @@ See [README](../README.md#rulesets) for what each pack gates and [README](../REA
 | `positionalCount` | no | bounds the number of positional arguments (`{ "min": 2 }`), after global options that take a value |
 | `argvRegex` | no | regex over the joined argv of one simple command |
 | `reason` | no | shown in the prompt and in block messages |
+| `instead` | no | `deny` only: what the model should do instead of retrying, appended to the block message. Empty text suppresses the default sentence |
 | `terminate` | no | `deny` only: end the turn instead of letting the agent retry |
 
 Matching notes:
@@ -142,12 +143,20 @@ Matching notes:
 
 ## Facts
 
-Some commands cannot be read: the program name is built at runtime, or the script is in a language the gate does not parse. The gate reports that as a **fact**, and a rule here decides whether it asks. Facts only ask — there is no `allow` or `deny` list — and a fact no rule names is not asked about.
+Some commands cannot be read: the program name is built at runtime, or the script is in a language the gate does not parse. The gate reports that as a **fact**, and a rule here decides whether it asks or is refused. A fact no rule names is not acted on. A fact both lists name is refused: the stricter answer wins, so a config edit cannot loosen it by accident.
 
 ```json
 {
   "facts": {
-    "ask": [{ "id": "unreadable-script-file", "fact": "script-file", "reason": "this script is not shell code" }]
+    "ask": [{ "id": "unreadable-script-file", "fact": "script-file", "reason": "this script is not shell code" }],
+    "deny": [
+      {
+        "id": "no-inline-code",
+        "fact": "script-heredoc",
+        "reason": "inline code the gate cannot read",
+        "instead": "Put the logic in codemode; its nested calls are each checked."
+      }
+    ]
   }
 }
 ```
@@ -156,7 +165,8 @@ Some commands cannot be read: the program name is built at runtime, or the scrip
 |---|---|---|
 | `id` | yes | identity for overrides, removals and diagnostics |
 | `fact` | yes | which fact the rule gates |
-| `reason` | no | shown in the prompt |
+| `reason` | no | shown in the prompt, and in the block message for a deny |
+| `instead` | no | `deny` only: what the model should do instead, appended to the block message. Empty text suppresses the default sentence |
 
 | `fact` | Reported when |
 |---|---|

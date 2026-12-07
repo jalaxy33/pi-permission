@@ -5,12 +5,12 @@
 
 import { readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { askFact, decide } from "./decide";
+import { decideFact, decide } from "./decide";
 import { collectTargets, type PathTarget } from "./ops";
 import { checkOutside } from "./outside";
 import { expandTilde, matchPath, resolveCandidate, type PathHit } from "./paths";
 import { scriptHash } from "./scripts";
-import type { PathOp, ResolvedConfig, Trace } from "./types";
+import type { PathOp, ResolvedConfig, Trace, Verdict } from "./types";
 
 export const GATED_TOOLS = new Set(["bash", "powershell"]);
 
@@ -67,6 +67,19 @@ export type GateDecision =
   | { kind: "allow" }
   | { kind: "block"; reason: string; terminate?: boolean }
   | { kind: "prompt"; title: string; reason: string; label: string };
+
+/**
+ * What a deny tells the model to do next, when its rule says nothing. Rules
+ * that are about workflow rather than authorization set their own text.
+ */
+const DEFAULT_DENY_INSTEAD = "Ask the user instead of retrying.";
+
+/** A rule's own next step wins; empty text means "say nothing more". */
+function denyHint(verdict: Verdict): string {
+  if (verdict.terminate) return "";
+  const text = verdict.insteadds.length > 0 ? verdict.insteadds.join(" ") : DEFAULT_DENY_INSTEAD;
+  return text === "" ? "" : ` ${text}`;
+}
 
 type Reader = (path: string) => string | undefined;
 
@@ -205,8 +218,8 @@ export function evaluate(
     // Facts belong to command gating, so `enabled.commands: false` turns this
     // off together with the command rules.
     if (!config.enabled.commands) return { kind: "allow" };
-    const verdict = askFact(
-      config.facts.ask,
+    const verdict = decideFact(
+      config.facts,
       "unparsed-tool",
       scriptHash(command),
       trace,
@@ -265,7 +278,7 @@ export function evaluate(
   const verdict = decide(text, config.commands, config.defaultPermission.commands, 0, {
     readScript: read,
     isFile,
-    facts: config.facts.ask,
+    facts: config.facts,
     cwd,
     trace,
   });
@@ -273,7 +286,7 @@ export function evaluate(
 
   const reason = verdict.reasons.join("; ") || "matched a permission rule";
   if (verdict.action === "deny") {
-    const hint = verdict.terminate ? "" : " Ask the user instead of retrying.";
+    const hint = denyHint(verdict);
     return { kind: "block", reason: `pi-permission: ${reason}.${hint}`, terminate: verdict.terminate };
   }
   return {

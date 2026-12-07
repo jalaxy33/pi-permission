@@ -15,7 +15,7 @@ import {
 } from "./scripts";
 import { tokenizeDetailed, type SimpleCommand, type WordMeta } from "./tokenize";
 import { unlayer } from "./unlayer";
-import type { Action, CompiledRule, FactKind, FactRule, GateRules, Section, Trace, Verdict } from "./types";
+import type { Action, CompiledRule, FactKind, FactsSection, GateRules, Section, Trace, Verdict } from "./types";
 
 const RANK: Record<Action, number> = { allow: 0, ask: 1, deny: 2 };
 
@@ -28,32 +28,39 @@ function ruleTrace(trace: Trace | undefined, section: Section, id: string, subje
  * The config's rules for one fact, or undefined when no rule names it. The
  * fact carries its own subject, so an approval covers one file, one text or
  * one command, never every command the gate could not read.
+ *
+ * A fact both lists name is refused: refusing is the stricter answer, and a
+ * gate that let the ask win would silently loosen on a config edit.
  */
-export function askFact(
-  facts: FactRule[],
+export function decideFact(
+  facts: FactsSection,
   kind: FactKind,
   subject: string,
   trace?: Trace,
   fallback: Action = "allow",
 ): Verdict | undefined {
-  const matched = facts.filter((rule) => rule.fact === kind);
-  if (matched.length === 0) {
+  const deny = (facts.deny ?? []).filter((rule) => rule.fact === kind);
+  const ask = deny.length > 0 ? [] : (facts.ask ?? []).filter((rule) => rule.fact === kind);
+  if (deny.length === 0 && ask.length === 0) {
     // The item exists whether or not a rule acts on it, so it is recorded. That
     // is what tells "unread" apart from "no rule names this command".
     trace?.({ where: "command", action: fallback, source: { kind: "fact", fact: kind }, subject });
     return undefined;
   }
-  const result = verdict("ask", true);
-  for (const rule of matched) {
-    trace?.({ where: "command", action: "ask", source: { kind: "rule", section: "ask", id: rule.id }, subject });
+  const action: Action = deny.length > 0 ? "deny" : "ask";
+  const rules = deny.length > 0 ? deny : ask;
+  const result = verdict(action, true);
+  for (const rule of rules) {
+    ruleTrace(trace, action, rule.id, subject);
     const reason = rule.reason ?? rule.id;
     if (!result.reasons.includes(reason)) result.reasons.push(reason);
+    if (rule.instead !== undefined) result.insteadds.push(rule.instead);
   }
   return result;
 }
 
 function verdict(action: Action, matched: boolean): Verdict {
-  return { action, reasons: [], terminate: false, matched };
+  return { action, reasons: [], insteadds: [], terminate: false, matched };
 }
 
 /**
@@ -176,7 +183,7 @@ export function decideInput(
   if (scriptAfterC(argv) !== undefined) {
     // The inline code is judged by the caller. Its stdin is not.
     if (heredocs.length > 0 || stdinFed) {
-      return askFact(options.facts ?? [], "script-stdin", stdinSubject(simple, options), options.trace, fallback);
+      return decideFact(options.facts ?? {}, "script-stdin", stdinSubject(simple, options), options.trace, fallback);
     }
     return undefined;
   }
@@ -191,7 +198,7 @@ export function decideInput(
       (redirect ? options.readScript?.(pinned(redirect.target, options.cwd)) : undefined) ??
       (heredocs.length > 0 ? heredocs.join("\n") : undefined);
     if (text === undefined) {
-      return askFact(options.facts ?? [], "script-stdin", stdinSubject(simple, options), options.trace, fallback);
+      return decideFact(options.facts ?? {}, "script-stdin", stdinSubject(simple, options), options.trace, fallback);
     }
     const key = scriptHash(text);
     if (seen.has(key)) return undefined;
@@ -225,7 +232,7 @@ export function decideInput(
       seen.add(fileKey);
       const text = options.readScript?.(file);
       if (text === undefined) {
-        collect(askFact(options.facts ?? [], "script-file", file, options.trace, fallback));
+        collect(decideFact(options.facts ?? {}, "script-file", file, options.trace, fallback));
       } else if (shell) {
         const key = scriptHash(text);
         if (!seen.has(key)) {
@@ -233,7 +240,7 @@ export function decideInput(
           collect(decide(text, rules, fallback, depth + 1, { ...options, seen }));
         }
       } else {
-        collect(askFact(options.facts ?? [], "script-file", scriptHash(text), options.trace, fallback));
+        collect(decideFact(options.facts ?? {}, "script-file", scriptHash(text), options.trace, fallback));
       }
     }
   }
@@ -243,11 +250,11 @@ export function decideInput(
   // A heredoc is source code written into the command, so it can be approved:
   // the text was on screen. A pipe or a redirect is not, so it cannot.
   if (heredocs.length > 0) {
-    return askFact(options.facts ?? [], "script-heredoc", scriptHash(heredocs.join("\n")), options.trace, fallback);
+    return decideFact(options.facts ?? {}, "script-heredoc", scriptHash(heredocs.join("\n")), options.trace, fallback);
   }
 
   if (stdinFed) {
-    return askFact(options.facts ?? [], "script-stdin", stdinSubject(simple, options), options.trace, fallback);
+    return decideFact(options.facts ?? {}, "script-stdin", stdinSubject(simple, options), options.trace, fallback);
   }
   return undefined;
 }
@@ -262,6 +269,7 @@ function decideOne(argv: string[], rules: GateRules, fallback: Action, trace?: T
     for (const rule of deny) ruleTrace(trace, "deny", rule.id, args.program);
     const result = verdict("deny", true);
     result.reasons = deny.map((rule) => rule.reason ?? rule.id);
+    result.insteadds = deny.flatMap((rule) => (rule.instead === undefined ? [] : [rule.instead]));
     result.terminate = deny.some((rule) => rule.terminate === true);
     return result;
   }
@@ -289,7 +297,7 @@ function decideOne(argv: string[], rules: GateRules, fallback: Action, trace?: T
 }
 
 export function mergeVerdicts(left: Verdict, right: Verdict): Verdict {
-  const merged: Verdict = { ...left, reasons: [...left.reasons] };
+  const merged: Verdict = { ...left, reasons: [...left.reasons], insteadds: [...left.insteadds] };
   mergeInto(merged, right);
   return merged;
 }
@@ -297,6 +305,9 @@ export function mergeVerdicts(left: Verdict, right: Verdict): Verdict {
 function mergeInto(target: Verdict, source: Verdict): void {
   for (const reason of source.reasons) {
     if (!target.reasons.includes(reason)) target.reasons.push(reason);
+  }
+  for (const instead of source.insteadds) {
+    if (!target.insteadds.includes(instead)) target.insteadds.push(instead);
   }
   if (RANK[source.action] > RANK[target.action]) target.action = source.action;
   if (source.terminate) target.terminate = true;
@@ -313,7 +324,7 @@ export interface DecideOptions {
   /** Whether a bare operand names a file, so `bash build` reads `build`. */
   isFile?: (path: string) => boolean;
   /** The config's fact rules: what an unreadable fact does. */
-  facts?: FactRule[];
+  facts?: FactsSection;
   /** Directory the command runs in, so `cd sub && bash deploy.sh` reads sub's file. */
   cwd?: string;
   /** Script texts already judged in this call, so a cycle stops instead of repeating. */
@@ -329,13 +340,13 @@ export function decide(
   depth = 0,
   options: DecideOptions = {},
 ): Verdict {
-  const merged: Verdict = { action: "allow", reasons: [], terminate: false, matched: false };
+  const merged: Verdict = { action: "allow", reasons: [], insteadds: [], terminate: false, matched: false };
 
   // A fresh set per top-level call, shared down the recursion: a script that
   // names itself stops instead of repeating, and a repeated verdict adds
   // nothing.
   const seen = options.seen ?? new Set<string>();
-  const facts = options.facts ?? [];
+  const facts = options.facts ?? {};
   const split = tokenizeDetailed(command);
   let current = options.cwd ?? "";
 
@@ -351,27 +362,27 @@ export function decide(
     if (rawProgram !== undefined && isPathProgram(rawProgram)) {
       mergeInto(
         merged,
-        askFact(facts, "program-path", rawProgram, options.trace, fallback) ?? verdict("allow", false),
+        decideFact(facts, "program-path", rawProgram, options.trace, fallback) ?? verdict("allow", false),
       );
     }
     if (!isLiteralProgram(meta)) {
       mergeInto(
         merged,
-        askFact(facts, "program-name", argv.slice(0, 2).join(" "), options.trace, fallback) ?? verdict("allow", false),
+        decideFact(facts, "program-name", argv.slice(0, 2).join(" "), options.trace, fallback) ?? verdict("allow", false),
       );
     }
     const args = parseArgs(argv);
     if (args && runsItsOperands(args.program, args.positional)) {
       mergeInto(
         merged,
-        askFact(facts, "runner-operand", argv.join(" "), options.trace, fallback) ?? verdict("allow", false),
+        decideFact(facts, "runner-operand", argv.join(" "), options.trace, fallback) ?? verdict("allow", false),
       );
     }
     const alias = aliasDefinition(simple, args);
     if (alias !== undefined) {
       mergeInto(
         merged,
-        askFact(facts, "alias-definition", alias, options.trace, fallback) ?? verdict("allow", false),
+        decideFact(facts, "alias-definition", alias, options.trace, fallback) ?? verdict("allow", false),
       );
     }
     if (args) {
@@ -379,20 +390,20 @@ export function decide(
       if (optionCommand !== undefined) {
         mergeInto(
           merged,
-          askFact(facts, "option-command", optionCommand, options.trace, fallback) ?? verdict("allow", false),
+          decideFact(facts, "option-command", optionCommand, options.trace, fallback) ?? verdict("allow", false),
         );
       }
       if (args.program === "tar" && tarMode(simple.argv) === "extract") {
         mergeInto(
           merged,
-          askFact(facts, "archive-extract", simple.argv.join(" "), options.trace, fallback) ?? verdict("allow", false),
+          decideFact(facts, "archive-extract", simple.argv.join(" "), options.trace, fallback) ?? verdict("allow", false),
         );
       }
       const file = programFile(args.program, simple.argv, args.positional);
       if (file !== undefined) {
         mergeInto(
           merged,
-          askFact(facts, "script-file", pinned(file, options.cwd), options.trace, fallback) ?? verdict("allow", false),
+          decideFact(facts, "script-file", pinned(file, options.cwd), options.trace, fallback) ?? verdict("allow", false),
         );
       }
     }
@@ -416,7 +427,7 @@ export function decide(
     if (built || hasRuntimeExpansion(script)) {
       mergeInto(
         merged,
-        askFact(facts, "script-expansion", scriptHash(text), options.trace, fallback) ?? verdict("allow", false),
+        decideFact(facts, "script-expansion", scriptHash(text), options.trace, fallback) ?? verdict("allow", false),
       );
     }
   }

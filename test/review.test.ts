@@ -17,7 +17,7 @@ item.file("safe.sh", "set -e\necho safe\n");
 item.file("job.py", "print(1)\n");
 
 const gate = (command: string) => evaluate(config, "bash", { command }, item.project).kind;
-const action = (command: string) => decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts.ask }).action;
+const action = (command: string) => decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts }).action;
 
 describe("bash syntax that used to hide the command", () => {
   test("a subshell is the command inside it", () => {
@@ -104,7 +104,7 @@ describe("one command is gated by one rule", () => {
     // They used to be claimed by bulk-delete and dynamic-exec at once, so
     // removing either rule changed nothing.
     const reasons = (command: string) =>
-      decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts.ask }).reasons;
+      decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts }).reasons;
     expect(reasons("find . -delete")).toHaveLength(1);
     expect(reasons("xargs rm -rf")).toHaveLength(1);
   });

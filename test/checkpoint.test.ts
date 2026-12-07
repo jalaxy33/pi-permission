@@ -63,7 +63,7 @@ describe("the checkpoint pack belongs to the strictest level", () => {
       standard.config({ preset: "standard" });
       const config = standard.load();
       const verdict = decide("gh pr create --fill", config.commands, config.defaultPermission.commands, 0, {
-        facts: config.facts.ask,
+        facts: config.facts,
       });
       expect(verdict.action).toBe("allow");
       expect(config.rulesets.map((entry) => entry.id)).not.toContain("checkpoint");

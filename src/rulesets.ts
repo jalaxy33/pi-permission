@@ -7,10 +7,12 @@ import { expandTilde } from "./paths";
 import { checkFields, isObject } from "./validate";
 import {
   FACT_KINDS,
+  FACT_SECTIONS,
   SECTIONS,
   type ActiveRuleSet,
   type ConfigFile,
   type FactRule,
+  type FactSection,
   type IncludeRef,
   type PathRule,
   type Preset,
@@ -265,6 +267,7 @@ export interface PathContribution {
 
 export interface FactContribution {
   ruleset: string;
+  section: FactSection;
   rule: FactRule;
   source?: string;
 }
@@ -288,9 +291,14 @@ function ruleList(ruleset: RuleSet): Array<{ section: Section; rule: Rule }> {
   return out;
 }
 
-function factList(ruleset: RuleSet): FactRule[] {
-  const list = ruleset.facts?.ask;
-  return Array.isArray(list) ? (list as FactRule[]) : [];
+function factList(ruleset: RuleSet): Array<{ section: FactSection; rule: FactRule }> {
+  const out: Array<{ section: FactSection; rule: FactRule }> = [];
+  for (const section of FACT_SECTIONS) {
+    const list = ruleset.facts?.[section];
+    if (!Array.isArray(list)) continue;
+    for (const rule of list) out.push({ section, rule });
+  }
+  return out;
 }
 
 /** A fact rule the loader cannot use. Silently dropping one would loosen the gate. */
@@ -362,7 +370,7 @@ export function collectSelected(
       contributed.push({ ruleset: entry.id, section, rule, source: loaded.source });
     }
 
-    for (const rule of factList(loaded.ruleset)) {
+    for (const { section, rule } of factList(loaded.ruleset)) {
       const problem = factProblem(rule);
       if (problem) {
         fatal ??= `pi-permission: ruleset "${entry.id}": ${problem}`;
@@ -383,7 +391,7 @@ export function collectSelected(
         continue;
       }
       factOwner.set(rule.id, entry.id);
-      contributedFacts.push({ ruleset: entry.id, rule, source: loaded.source });
+      contributedFacts.push({ ruleset: entry.id, section, rule, source: loaded.source });
     }
 
     const pathList = Array.isArray(loaded.ruleset.paths) ? loaded.ruleset.paths : [];
@@ -460,7 +468,7 @@ export function collectOwn(scopes: Array<{ path: string; file: ConfigFile }>): O
       local.add(`rule:${rule.id}`);
       commands.set(rule.id, { ruleset: scope.path, section, rule, source: scope.path });
     }
-    for (const rule of factList(scope.file)) {
+    for (const { section, rule } of factList(scope.file)) {
       const problem = factProblem(rule);
       if (problem) {
         fatal ??= `pi-permission: ${scope.path}: ${problem}`;
@@ -471,7 +479,7 @@ export function collectOwn(scopes: Array<{ path: string; file: ConfigFile }>): O
         continue;
       }
       local.add(`rule:${rule.id}`);
-      facts.set(rule.id, { ruleset: scope.path, rule, source: scope.path });
+      facts.set(rule.id, { ruleset: scope.path, section, rule, source: scope.path });
     }
 
     const pathList = Array.isArray(scope.file.paths) ? scope.file.paths : [];
@@ -495,7 +503,7 @@ export function collectOwn(scopes: Array<{ path: string; file: ConfigFile }>): O
 export interface MergedRules {
   commands: { deny: Rule[]; ask: Rule[]; allow: Rule[] };
   paths: PathRule[];
-  facts: FactRule[];
+  facts: { deny: FactRule[]; ask: FactRule[] };
   warnings: string[];
 }
 
@@ -526,9 +534,18 @@ export function mergeRules(selected: SelectedRules, own: OwnRules): MergedRules 
   const paths = selected.paths.map((contribution) => own.paths.get(contribution.rule.id)?.rule ?? contribution.rule);
   for (const [id, entry] of own.paths) if (!pathIds.has(id)) paths.push(entry.rule);
 
-  const factIds = new Set(selected.facts.map((contribution) => contribution.rule.id));
-  const facts = selected.facts.map((contribution) => own.facts.get(contribution.rule.id)?.rule ?? contribution.rule);
-  for (const [id, entry] of own.facts) if (!factIds.has(id)) facts.push(entry.rule);
+  const facts: MergedRules["facts"] = { deny: [], ask: [] };
+  const bundledFacts = new Map(selected.facts.map((contribution) => [contribution.rule.id, contribution]));
+  for (const contribution of selected.facts) {
+    const own_ = own.facts.get(contribution.rule.id);
+    const rule = own_?.rule ?? contribution.rule;
+    const section = own_?.section ?? contribution.section;
+    if (own_ && contribution.section === "deny" && section !== "deny") {
+      warnings.push(`fact rule "${rule.id}" dropped from deny by ${own_.source ?? own_.ruleset}`);
+    }
+    facts[section].push(rule);
+  }
+  for (const [id, entry] of own.facts) if (!bundledFacts.has(id)) facts[entry.section].push(entry.rule);
 
   return { commands, paths, facts, warnings };
 }

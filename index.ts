@@ -121,7 +121,7 @@ export default async function permission(pi: ExtensionAPI) {
         .join(", ");
       ctx.ui.notify(
         [
-          `pi-permission: preset ${preset} · ${deny.length} deny / ${askRules.length} ask / ${allow.length} allow rules, ${config.paths.length} path rules, ${config.facts.ask.length} fact rules`,
+          `pi-permission: preset ${preset} · ${deny.length} deny / ${askRules.length} ask / ${allow.length} allow rules, ${config.paths.length} path rules, ${config.facts.deny.length + config.facts.ask.length} fact rules`,
           `defaults: commands=${config.defaultPermission.commands}, paths=${config.defaultPermission.paths}`,
           `rulesets: ${rulesets || "none"}`,
           ...(removed.length > 0 ? [`removed: ${removed.join(", ")}`] : []),
@@ -169,7 +169,7 @@ export default async function permission(pi: ExtensionAPI) {
     handler: async (_args, ctx) => {
       reload(ctx.cwd, ctx.isProjectTrusted(), (message) => ctx.ui.notify(message, "warning"));
       ctx.ui.notify(
-        `pi-permission: ${config.commands.deny.length + config.commands.ask.length} rules loaded, ${config.facts.ask.length} fact rules`,
+        `pi-permission: ${config.commands.deny.length + config.commands.ask.length} rules loaded, ${config.facts.deny.length + config.facts.ask.length} fact rules`,
         "info",
       );
     },

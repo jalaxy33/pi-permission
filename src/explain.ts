@@ -68,7 +68,7 @@ export function explain(
         allow: config.commands.allow.length,
       },
       paths: config.paths.length,
-      facts: config.facts.ask.length,
+      facts: config.facts.deny.length + config.facts.ask.length,
       rulesets: config.rulesets.map((entry) => ({ id: entry.id, rules: entry.rules, paths: entry.paths, facts: entry.facts })),
       sources: config.sources,
       ...(config.fatal === undefined ? {} : { fatal: config.fatal }),

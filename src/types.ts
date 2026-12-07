@@ -28,6 +28,8 @@ export interface Rule {
   /** Last resort: regex over the joined argv of one simple command. */
   argvRegex?: string;
   reason?: string;
+  /** What to do instead, shown in the block message. Empty text suppresses the hint. */
+  instead?: string;
   terminate?: boolean;
 }
 
@@ -50,6 +52,8 @@ export interface GateRules {
 export interface Verdict {
   action: Action;
   reasons: string[];
+  /** `instead` texts of the deny rules that matched. Empty when no rule set one. */
+  insteadds: string[];
   terminate: boolean;
   /** False when the verdict comes from `defaultPermission.commands` instead of a rule. */
   matched: boolean;
@@ -126,10 +130,18 @@ export interface FactRule {
   id: string;
   fact: FactKind;
   reason?: string;
+  /** What to do instead, shown in the block message. Empty text suppresses the hint. */
+  instead?: string;
 }
 
-/** Fact rules can only ask. Loosening stays a matter of removing the rule. */
+/** The two actions a fact can have. A fact the gate cannot read is asked about or refused. */
+export type FactSection = "deny" | "ask";
+
+/** Deny first: a fact both lists name is refused, not asked. */
+export const FACT_SECTIONS: FactSection[] = ["deny", "ask"];
+
 export interface FactsSection {
+  deny?: FactRule[];
   ask?: FactRule[];
 }
 
@@ -230,7 +242,7 @@ export interface ResolvedConfig {
   enabled: { commands: boolean; paths: boolean };
   commands: GateRules;
   paths: CompiledPathRule[];
-  facts: { ask: FactRule[] };
+  facts: { deny: FactRule[]; ask: FactRule[] };
   outside: OutsideRule;
   defaultPermission: { commands: Action; paths: Action };
   /** How long a confirmation waits, in milliseconds. */

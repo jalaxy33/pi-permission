@@ -78,7 +78,7 @@ describe("an unreadable fact is decided by a config rule", () => {
     ["bash -c 'cat $X'", "unreadable-script-expansion"],
   ])("%s is gated by %s", (command, ruleId) => {
     const { trace, sink } = collect();
-    const action = decide(command, empty, "allow", 0, { trace: sink, facts: factRules, readScript: () => "print(1)\n" }).action;
+    const action = decide(command, empty, "allow", 0, { trace: sink, facts: { ask: factRules }, readScript: () => "print(1)\n" }).action;
     expect(action as Action).toBe("ask");
     expect(trace.map((entry) => (entry.source.kind === "rule" ? entry.source.id : entry.source.kind))).toContain(ruleId);
     expect(trace.filter((entry) => entry.source.kind === "code")).toEqual([]);
@@ -122,7 +122,7 @@ describe("an unreadable fact is decided by a config rule", () => {
 
   test("a fact rule turns the same item into an ask", () => {
     const facts: FactRule[] = [{ id: "runners", fact: "runner-operand" }];
-    expect(decide("npx cowsay hi", empty, "allow", 0, { facts }).action as Action).toBe("ask");
+    expect(decide("npx cowsay hi", empty, "allow", 0, { facts: { ask: facts } }).action as Action).toBe("ask");
   });
 
   test("an object word does not hide a runner's operands", () => {

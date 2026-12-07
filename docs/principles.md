@@ -34,7 +34,7 @@ whether a sentence qualifies as a rule.
 **Rule.** A decision rests only on the rules in effect. Rules that do not exist
 take no part in it.
 
-**Reading.** A rule in effect cannot be got around by wrapping the command, by
+**Comment.** A rule in effect cannot be got around by wrapping the command, by
 writing it another way, or by another spelling, and the match has to be exact:
 one command is not another. When rules disagree, they are read in this order:
 deny, then allow, then ask, then the default permission.
@@ -55,14 +55,14 @@ publishing rule as "the word publish appears among the arguments" makes
 is never passed over in silence. When the plugin cannot tell, the default
 permission decides.
 
-**Reading.** A default of allow means no check at all. An unread item has to be
+**Comment.** A default of allow means no check at all. An unread item has to be
 distinguishable from "no rule names this"; both end in the same answer, so
 mixing them hides a missed decision.
 
 **Good examples.** `bash -c "$DEPLOY"` produces an unread item saying the program
 name and the script are built at runtime. `curl … | bash` produces an unread item
 saying the script arrives on standard input. A rule then decides whether that
-item asks or passes.
+item asks, is refused, or passes.
 
 **Bad examples.** `npx cowsay`, `docker run nginx` and `./deploy` are treated as
 ordinary programs and pass, with no unread item recorded.
@@ -71,7 +71,7 @@ ordinary programs and pass, with no unread item recorded.
 
 **Rule.** Code carries no rules. Rules are set in the config.
 
-**Reading.** A rule that cannot be expressed in the config means the mechanism is
+**Comment.** A rule that cannot be expressed in the config means the mechanism is
 not general enough, and the mechanism is what should change. Code does not change
 its answer for one program, one repository or one spelling.
 
@@ -87,7 +87,7 @@ branch written for that program alone.
 **Rule.** An operation marked as an ask is asked every time; no answer is
 remembered.
 
-**Reading.** Operations are not all idempotent: the same operation in another
+**Comment.** Operations are not all idempotent: the same operation in another
 directory, at another time or in another situation can have a different result.
 Allow and deny are stable answers; an ask is not.
 
@@ -102,7 +102,7 @@ answer for the session, keyed by command text or by rule field.
 **Rule.** Deciding and asking are implemented inside this plugin, and neither
 depend on another plugin nor block one.
 
-**Reading.** There is no way to know which plugins a user has installed.
+**Comment.** There is no way to know which plugins a user has installed.
 Depending on one fails wherever it is absent; blocking one hangs, for example
 when a side that waits for confirmation waits forever.
 
@@ -122,7 +122,7 @@ collaboration plugin before any check happens.
 questions about every part of it: what problem does it solve; does that problem
 really exist; does it fit the design rules.
 
-**Reading.** The questions cover motive, fact and fit. A part that fails one of
+**Comment.** The questions cover motive, fact and fit. A part that fails one of
 them is dropped, not reworded. Asking before proposing keeps an unfinished plan
 from leaving the room; asking again before settling keeps a later edit from
 moving the conclusion.
@@ -139,7 +139,7 @@ at the second, and skipping the third.
 
 **Rule.** A conclusion or a plan comes with the evidence behind it.
 
-**Reading.** The evidence is a repeatable command with its output, or a place in
+**Comment.** The evidence is a repeatable command with its output, or a place in
 the code. What has not been checked is marked as unchecked. Evidence stays out of
 the rule text, because the rule has to stand on its own and the evidence changes
 with the code.

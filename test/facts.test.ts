@@ -100,3 +100,39 @@ describe("a fact rule the loader cannot honor is fatal", () => {
     expect(item.load().fatal).toContain('"facts" must be an object');
   });
 });
+
+describe("a fact can be refused", () => {
+  test("a deny rule loads beside the ask list", () => {
+    const item = project({
+      rulesets: { mine: { facts: { deny: [{ ...fact("mine-heredoc", "script-heredoc"), instead: "use codemode" }] } } },
+      include: ["mine"],
+    });
+    const config = item.load();
+    expect(config.fatal).toBeUndefined();
+    expect(config.facts.deny).toEqual([{ id: "mine-heredoc", fact: "script-heredoc", instead: "use codemode" }]);
+    expect(config.facts.ask).toEqual([]);
+  });
+
+  test("a config deny wins over a bundled ask with the same id", () => {
+    const item = project({
+      rulesets: { mine: { facts: { ask: [fact("u", "script-heredoc")] } } },
+      include: ["mine"],
+      facts: { deny: [fact("u", "script-heredoc")] },
+    });
+    const config = item.load();
+    expect(config.fatal).toBeUndefined();
+    expect(config.facts.deny.map((rule) => rule.id)).toEqual(["u"]);
+    expect(config.facts.ask).toEqual([]);
+  });
+
+  test("a config that turns a deny fact into an ask is reported", () => {
+    const item = project({
+      rulesets: { mine: { facts: { deny: [fact("u", "script-heredoc")] } } },
+      include: ["mine"],
+      facts: { ask: [fact("u", "script-heredoc")] },
+    });
+    const config = item.load();
+    expect(config.warnings.some((warning) => warning.includes('fact rule "u" dropped from deny'))).toBe(true);
+    expect(config.facts.ask.map((rule) => rule.id)).toEqual(["u"]);
+  });
+});

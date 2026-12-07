@@ -269,3 +269,38 @@ describe("order", () => {
     expect(decision.kind).toBe("block");
   });
 });
+
+describe("a deny message says what to do next", () => {
+  const heredoc = "python3 - <<'PY'\nprint(1)\nPY";
+  const refusing = (rule: { instead?: string }) =>
+    withConfig({
+      facts: { deny: [{ id: "no-inline", fact: "script-heredoc", reason: "inline code", ...rule }], ask: [] },
+    });
+
+  test("the rule's own text replaces the default hint", () => {
+    const decision = evaluate(refusing({ instead: "Put the logic in codemode." }), "bash", { command: heredoc }, item.project);
+    expect(decision).toEqual({ kind: "block", reason: "pi-permission: inline code. Put the logic in codemode.", terminate: false });
+  });
+
+  test("without one it keeps the default hint", () => {
+    const decision = evaluate(refusing({}), "bash", { command: heredoc }, item.project);
+    expect(decision).toEqual({ kind: "block", reason: "pi-permission: inline code. Ask the user instead of retrying.", terminate: false });
+  });
+
+  test("empty text says nothing more", () => {
+    const decision = evaluate(refusing({ instead: "" }), "bash", { command: heredoc }, item.project);
+    expect(decision).toEqual({ kind: "block", reason: "pi-permission: inline code.", terminate: false });
+  });
+
+  test("a deny fact wins over an ask fact for the same item", () => {
+    const both = withConfig({
+      facts: {
+        deny: [{ id: "no-inline", fact: "script-heredoc", reason: "inline code" }],
+        ask: [{ id: "ask-inline", fact: "script-heredoc" }],
+      },
+    });
+    const decision = evaluate(both, "bash", { command: heredoc }, item.project);
+    expect(decision.kind).toBe("block");
+    expect(decision.kind === "block" && decision.reason).not.toContain("ask-inline");
+  });
+});

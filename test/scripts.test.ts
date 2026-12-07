@@ -105,7 +105,7 @@ describe("a script is found even when its name says nothing", () => {
   test("a script that names itself stops instead of repeating", () => {
     let reads = 0;
     const verdict = decide("bash self.sh", config.commands, "allow", 0, {
-      facts: config.facts.ask,
+      facts: config.facts,
       readScript: (path) => {
         reads += 1;
         return `bash ${path}\n`;
@@ -147,7 +147,7 @@ describe("a command runs in the directory it reached", () => {
     const seen: string[] = [];
     decide("bash ~/deploy.sh", config.commands, "allow", 0, {
       cwd: "/tmp/elsewhere",
-      facts: config.facts.ask,
+      facts: config.facts,
       readScript: (path) => {
         seen.push(path);
         return "echo hi\n";
