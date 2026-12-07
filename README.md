@@ -131,9 +131,8 @@ Known gaps, as behaviour today:
 
 - `docker compose run` does not ask, and `docker-compose run` is not recognised at all.
 - `docker compose --profile … run …` produces no unread item.
-- `at -f script` and `crontab file` do not read the script they name.
 - `tar -C dir` is an ordinary operand; the parameter table covers only `dd`, `curl`, `openssl`, `unzip` and `git clone`.
-- `awk -f`, `sed -f` and `vim -S` name a program file nobody reads; `sed '1e …'` runs a command from sed's own language.
+- `sed '1e …'` runs a command from sed's own language; the file itself is not read.
 - `git config core.pager …` writes the setting; the command it names runs later and is never read.
 - `ssh host < /dev/null` asks, because the input cannot be read.
 - Windows and `pi update` are not verified.
