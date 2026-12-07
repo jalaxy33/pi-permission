@@ -1,15 +1,23 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { answer, questions } from "../src/board";
 import permit from "../index";
 
 const root = mkdtempSync(join(tmpdir(), "pi-permission-ext-"));
+const opened: Array<() => void> = [];
+
+afterEach(() => {
+  for (const stop of opened.splice(0)) stop();
+  delete process.env.PI_PERMISSION_ASK_TO;
+});
+
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 let counter = 0;
 
-async function setup(options: { hasUI: boolean; keys?: string[]; mode?: string }) {
+async function setup(options: { hasUI: boolean; keys?: string[]; mode?: string; sessionId?: string; askTo?: string }) {
   counter += 1;
   const project = join(root, `project-${counter}`);
   const home = join(root, `home-${counter}`);
@@ -17,10 +25,15 @@ async function setup(options: { hasUI: boolean; keys?: string[]; mode?: string }
   mkdirSync(join(home, ".pi", "agent"), { recursive: true });
   writeFileSync(join(project, ".pi", "permission.json"), JSON.stringify({ preset: "cautious", outsideCwd: { mode: "ask" } }));
   process.env.PI_PERMISSION_HOME = home;
+  if (options.askTo === undefined) delete process.env.PI_PERMISSION_ASK_TO;
+  else process.env.PI_PERMISSION_ASK_TO = options.askTo;
 
+  const sessionId = options.sessionId ?? `s-ext-${counter}`;
   const handlers: Record<string, Function> = {};
   const commands: string[] = [];
+  const commandHandlers: Record<string, Function> = {};
   const asked: string[] = [];
+  const notes: string[] = [];
   let aborted = 0;
 
   const stub: any = new Proxy(
@@ -28,8 +41,9 @@ async function setup(options: { hasUI: boolean; keys?: string[]; mode?: string }
       on(event: string, fn: Function) {
         handlers[event] = fn;
       },
-      registerCommand(name: string) {
+      registerCommand(name: string, options?: { handler?: Function }) {
         commands.push(name);
+        if (options?.handler) commandHandlers[name] = options.handler;
       },
       events: { on: () => {}, emit: () => {} },
     },
@@ -40,12 +54,14 @@ async function setup(options: { hasUI: boolean; keys?: string[]; mode?: string }
     cwd: project,
     mode: options.mode ?? "tui",
     hasUI: options.hasUI,
+    signal: undefined,
+    sessionManager: { getSessionId: () => sessionId },
     isProjectTrusted: () => true,
     abort: () => {
       aborted += 1;
     },
     ui: {
-      notify: () => {},
+      notify: (message: string) => notes.push(message),
       select: async (title: string) => {
         asked.push(title);
         return undefined;
@@ -64,6 +80,7 @@ async function setup(options: { hasUI: boolean; keys?: string[]; mode?: string }
 
   await permit(stub);
   await handlers.session_start!({}, ctx);
+  opened.push(() => handlers.session_shutdown?.());
 
   const callTool = async (toolName: string, input: Record<string, unknown>) => {
     const result: any = await handlers.tool_call!({ type: "tool_call", toolName, input }, ctx);
@@ -72,7 +89,16 @@ async function setup(options: { hasUI: boolean; keys?: string[]; mode?: string }
 
   const call = (command: string) => callTool("bash", { command });
 
-  return { project, call, callTool, commands, asked, aborted: () => aborted };
+  return {
+    project,
+    call,
+    callTool,
+    commands,
+    asked,
+    notes,
+    aborted: () => aborted,
+    showPermission: () => commandHandlers["permission"]?.("", ctx),
+  };
 }
 
 describe("extension", () => {
@@ -244,5 +270,44 @@ describe("outside workspace gate", () => {
   test("blocks without a UI", async () => {
     const env = await setup({ hasUI: false });
     expect((await env.callTool("write", { path: outside }))?.block).toBe(true);
+  });
+});
+
+describe("asks addressed to another session", () => {
+  async function questionId(timeoutMs = 2000): Promise<string> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const pending = questions();
+      if (pending[0]) return pending[0].id;
+      await Bun.sleep(20);
+    }
+    return "";
+  }
+
+  test("the named session answers and the call proceeds", async () => {
+    const env = await setup({ hasUI: false, askTo: "s-responder" });
+    const pending = env.call("npm publish");
+    const id = await questionId();
+    expect(id).not.toBe("");
+    expect(questions()[0]!.question.to).toBe("s-responder");
+    expect(answer(id, "allow", "s-responder")).toBe("written");
+    expect(await pending).toBeUndefined();
+  });
+
+  test("a declared ask does not open a local prompt", async () => {
+    const env = await setup({ hasUI: true, askTo: "s-responder", keys: ["y"] });
+    const pending = env.call("npm publish");
+    const id = await questionId();
+    expect(answer(id, "deny", "s-responder")).toBe("written");
+    const result = await pending;
+    expect(result?.block).toBe(true);
+    expect(env.asked).toEqual([]);
+  });
+
+  test("the summary names the session and the route", async () => {
+    const env = await setup({ hasUI: false, sessionId: "s-me" });
+    await env.showPermission();
+    expect(env.notes.join("\n")).toContain("s-me");
+    expect(env.notes.join("\n")).toContain("asks: local");
   });
 });

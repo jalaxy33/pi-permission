@@ -26,16 +26,18 @@ Then run `/reload`.
 |---|---|
 | `y` / `Enter` | allow once |
 | `n` / `Esc` / `Ctrl+C` | deny; the turn continues |
-| `s` | deny and stop the turn |
+| `s` | deny and stop the turn (the prompt that raised the ask only) |
 | `j` / `k` / `↑` / `↓` · `o` | scroll · expand the command |
 
-Without a UI, a call that would ask is blocked unless another session answers it.
+A prompt in a session that was named to answer someone else's ask offers allow or deny only.
+
+Without a UI, a call that would ask is blocked at once unless the session names another session to answer it.
 
 ## Commands
 
 | Command | Action |
 |---|---|
-| `/permission` | active preset, rulesets, defaults, sources, warnings |
+| `/permission` | active preset, rulesets, defaults, sources, session id, ask route, warnings |
 | `/permission:check <command>` | explain one decision: the rules that matched and the trace behind it |
 | `/permission:rules [deny\|ask\|allow]` | list the rule ids of one section |
 | `/permission:reload` | re-read the config without restarting pi |
@@ -95,17 +97,19 @@ The default is `standard`.
 | `checkpoint` | moments that package a change, so it can still be reviewed: `git add`, `rebase`/`revert`/`cherry-pick`, annotated tags, `gh pr create`/`merge`, `gh release create`, database migrations, `kubectl apply`, `helm upgrade` |
 | `dynamic-exec` | commands whose real program cannot be read: `env -S`, `xargs`, `find -exec`, `eval`, `source`, `python -c`, `node -e`, `pwsh`, `cmd`, `busybox`, `ssh host cmd`, `docker exec`, `docker container exec`, `docker compose run`/`exec`, `docker-compose run`/`exec`, `kubectl exec` |
 
-## Asks from another session
+## Asks addressed to another session
 
-An ask can be answered from any session on the machine, so a headless or unattended session does not hang on a prompt nobody can see.
+An ask is answered where it is raised: in this session's prompt, or blocked at once when no dialog is available and the agent asks you.
 
-- Every ask from a session with an id is published to `~/.pi/agent/permission/board`; `PI_PERMISSION_BOARD` points that elsewhere. Any session that shows prompts offers pending questions, and the first answer ends the question everywhere.
-- The prompt names where it came from: session id, cwd and mode. `PI_PERMISSION_LABEL` adds a launcher-provided name.
-- A session never offers its own question, so one window shows it once.
-- `deny` is never published. An ask nobody answers in 90 seconds is withdrawn and blocked, never allowed by timeout.
+- `PI_PERMISSION_ASK_TO=<session id>` names the session that answers this session's asks. Unset or empty keeps the ask here. The question goes to `~/.pi/agent/permission/board` (`PI_PERMISSION_BOARD` points that elsewhere), and only the named session is offered it.
+- The value is the answering session's id: a launcher that starts a pi process sets its own; a shell command run by pi can copy `PI_SESSION_ID`.
+- The named session must be running this extension. If it is not there, or does not answer within 90 seconds, the ask is withdrawn and blocked, never allowed by timeout.
+- The prompt names where it came from: the asking session's id, cwd and mode.
+- The prompt in the named session offers allow or deny. Deny and stop is offered only in the session that raised the ask.
+- Only an answer carrying the named session's id counts. Any other answer is ignored, and the first answer ends the question.
 - Nothing is remembered: each ask is a new question.
-- Two attended sessions may both show the same question; answering one closes the other.
-- The board is a convenience, not a boundary: the directory is private to the user (`0700`), but any process of the same user can write to it.
+- No address is inferred and no ask is broadcast. Not setting the variable is how a launcher leaves its asks local.
+- The board is a convenience, not a boundary: the directory is private to the user (`0700`), but any process of the same user can write to it. The answering session's id is recorded to discard a mixed-up answer, not to authenticate it.
 - A session takes part only if this extension is loaded. A launcher that starts pi with `--no-extensions` has no gate at all.
 
 ## Limits

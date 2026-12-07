@@ -1,29 +1,28 @@
 /**
- * A session that can show a prompt offers questions other sessions published.
+ * A session that can show a prompt answers the questions addressed to it.
  *
- * Every watcher offers each pending question, so a session nobody is looking at
- * cannot take a question away from one that has a person in front of it. First
- * answer wins; the asker withdraws the question, and every watcher closes the
- * prompt it still has open. The watcher decides nothing: the choice it reports
- * is the human's.
+ * Every watcher offers only questions whose `to` names its own session, so a
+ * question never reaches a session that was not named. The watcher decides
+ * nothing: the choice it reports is the human's.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { answer, boardDir, questions, sweep, type BoardChoice, type BoardQuestion } from "./board";
+import { answer, answerable, boardDir, questions, sweep, type BoardQuestion } from "./board";
+import type { Choice } from "./prompt";
 
 export interface WatchHandle {
-  choice: Promise<BoardChoice | undefined>;
+  choice: Promise<Choice | undefined>;
   cancel: () => void;
 }
 
 export interface WatchOptions {
-  /** This session; its own questions are never offered. */
+  /** This session; only questions that name it are offered. */
   sessionId: string;
-  /** Shows a question from another session. Undefined means it cannot right now. */
+  /** Shows a question addressed to this session. Undefined means it cannot right now. */
   show: (question: BoardQuestion) => WatchHandle | undefined;
-  /** False while the session is busy and should not open a dialog. */
-  canShow?: () => boolean;
+  /** Reports an answer that could not be written. */
+  notify?: (message: string) => void;
   pollMs?: number;
   /** Removes questions older than this; resource guard only. */
   sweepAfterMs?: number;
@@ -37,11 +36,23 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Resolves when the question is answered or withdrawn by someone else. */
-async function settled(id: string, pollMs: number): Promise<void> {
+/** True once the named session has answered. */
+function answeredBy(id: string, sessionId: string): boolean {
+  try {
+    const stored = JSON.parse(readFileSync(join(boardDir(), `a-${id}.json`), "utf8")) as { by?: string };
+    return stored.by === sessionId;
+  } catch {
+    return false;
+  }
+}
+
+/** Resolves when the question is answered by this session or withdrawn. */
+async function settled(id: string, sessionId: string, pollMs: number): Promise<void> {
   const question = join(boardDir(), `q-${id}.json`);
-  const answered = join(boardDir(), `a-${id}.json`);
-  while (existsSync(question) && !existsSync(answered)) await sleep(pollMs);
+  while (existsSync(question)) {
+    if (answeredBy(id, sessionId)) return;
+    await sleep(pollMs);
+  }
 }
 
 export function startWatch(options: WatchOptions): () => void {
@@ -57,25 +68,32 @@ export function startWatch(options: WatchOptions): () => void {
         nextSweep = Date.now() + SWEEP_EVERY_MS;
       }
 
-      if (options.canShow?.() !== false) {
-        for (const pending of questions()) {
-          if (stopped) return;
-          if (pending.question.from.session === options.sessionId) continue;
-          if (showing.has(pending.id)) continue;
+      for (const pending of questions()) {
+        if (stopped) return;
+        if (pending.question.to !== options.sessionId) continue;
+        if (!answerable(pending.question)) continue;
+        if (showing.has(pending.id)) continue;
 
-          const handle = options.show(pending.question);
-          if (!handle) continue;
+        const handle = options.show(pending.question);
+        if (!handle) continue;
 
-          showing.add(pending.id);
-          const choice = await Promise.race([handle.choice, settled(pending.id, poll).then(() => undefined)]);
-          showing.delete(pending.id);
+        showing.add(pending.id);
+        const choice = await Promise.race([handle.choice, settled(pending.id, options.sessionId, poll).then(() => undefined)]);
+        showing.delete(pending.id);
 
-          if (choice === undefined) {
-            handle.cancel();
-            continue;
+        if (choice === undefined) {
+          handle.cancel();
+          continue;
+        }
+        if (choice !== "allow" && choice !== "deny") {
+          handle.cancel();
+          continue;
+        }
+        // The asker may have withdrawn while this prompt was open.
+        if (existsSync(join(boardDir(), `q-${pending.id}.json`))) {
+          if (answer(pending.id, choice, options.sessionId) === "failed") {
+            options.notify?.("pi-permission: could not deliver the answer");
           }
-          // The asker may have answered locally while this prompt was open.
-          if (existsSync(join(boardDir(), `q-${pending.id}.json`))) answer(pending.id, choice);
         }
       }
 

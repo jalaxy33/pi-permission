@@ -1,13 +1,13 @@
 /**
- * A watcher offers questions from other sessions, never its own, and closes a
+ * A watcher offers only the questions that name its session, and closes a
  * prompt that someone else settled.
  */
 
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { boardDir, publish, withdraw, type BoardQuestion } from "../src/board";
+import { answer, boardDir, publish, withdraw, type BoardQuestion } from "../src/board";
 import { startWatch, type WatchHandle } from "../src/watch";
 
 function freshBoard(): string {
@@ -16,13 +16,14 @@ function freshBoard(): string {
   return dir;
 }
 
-function publishFrom(session: string, command = "kubectl delete pod x") {
+function publishFrom(asker: string, command = "kubectl delete pod x", to = "s-watcher") {
   return publish({
+    to,
     command,
     title: "Dangerous command",
     reason: "deletes cluster resources",
     rules: ["ask:kubectl-destructive"],
-    from: { session, cwd: "/repo", mode: "json" },
+    from: { session: asker, cwd: "/repo", mode: "json" },
   })!;
 }
 
@@ -35,11 +36,11 @@ async function until(check: () => boolean, timeoutMs = 2000): Promise<boolean> {
   return false;
 }
 
-test("a watcher answers another session's question", async () => {
+test("a watcher answers a question that names it", async () => {
   freshBoard();
-  const { id } = publishFrom("child");
+  const { id } = publishFrom("s-asker");
   const stop = startWatch({
-    sessionId: "parent",
+    sessionId: "s-watcher",
     show: () => ({ choice: Promise.resolve("allow"), cancel: () => {} }),
   });
   try {
@@ -50,15 +51,20 @@ test("a watcher answers another session's question", async () => {
   }
 });
 
-test("a watcher never offers its own question", async () => {
+test("a watcher does not offer a question that names another session", async () => {
   freshBoard();
-  const { id } = publishFrom("parent");
+  const { id } = publishFrom("s-asker", "kubectl delete pod x", "s-other");
+  let shown = false;
   const stop = startWatch({
-    sessionId: "parent",
-    show: () => ({ choice: Promise.resolve("allow"), cancel: () => {} }),
+    sessionId: "s-watcher",
+    show: () => {
+      shown = true;
+      return { choice: Promise.resolve("allow"), cancel: () => {} };
+    },
   });
   try {
     await Bun.sleep(300);
+    expect(shown).toBe(false);
     expect(existsSync(join(boardDir(), `q-${id}.json`))).toBe(true);
     expect(existsSync(join(boardDir(), `a-${id}.json`))).toBe(false);
   } finally {
@@ -69,8 +75,8 @@ test("a watcher never offers its own question", async () => {
 
 test("a session that cannot show leaves the question for another", async () => {
   freshBoard();
-  const { id } = publishFrom("child");
-  const stop = startWatch({ sessionId: "parent", show: () => undefined });
+  const { id } = publishFrom("s-asker");
+  const stop = startWatch({ sessionId: "s-watcher", show: () => undefined });
   try {
     await Bun.sleep(300);
     expect(existsSync(join(boardDir(), `q-${id}.json`))).toBe(true);
@@ -83,7 +89,7 @@ test("a session that cannot show leaves the question for another", async () => {
 
 test("a prompt is cancelled when the asker withdraws", async () => {
   freshBoard();
-  const { id } = publishFrom("child");
+  const { id } = publishFrom("s-asker");
   let shown = false;
   let cancelled = false;
   const handle: WatchHandle = {
@@ -93,7 +99,7 @@ test("a prompt is cancelled when the asker withdraws", async () => {
     },
   };
   const stop = startWatch({
-    sessionId: "parent",
+    sessionId: "s-watcher",
     show: () => {
       shown = true;
       return handle;
@@ -113,23 +119,47 @@ test("a prompt is cancelled when the asker withdraws", async () => {
 test("a stopped watcher leaves the question for someone else", async () => {
   freshBoard();
   const stop = startWatch({
-    sessionId: "parent",
+    sessionId: "s-watcher",
     show: () => ({ choice: Promise.resolve("allow"), cancel: () => {} }),
   });
   stop();
-  const { id } = publishFrom("child");
+  const { id } = publishFrom("s-asker");
   await Bun.sleep(300);
   expect(existsSync(join(boardDir(), `a-${id}.json`))).toBe(false);
   expect(existsSync(join(boardDir(), `q-${id}.json`))).toBe(true);
   rmSync(boardDir(), { recursive: true, force: true });
 });
 
-test("a question from another session carries where it came from", async () => {
+test("an answer from another session does not settle this prompt", async () => {
   freshBoard();
-  publishFrom("child", "kubectl delete pod y");
+  const { id } = publishFrom("s-asker");
+  let shown = false;
+  let cancelled = false;
+  const stop = startWatch({
+    sessionId: "s-watcher",
+    show: () => {
+      shown = true;
+      return { choice: new Promise(() => {}), cancel: () => { cancelled = true; } };
+    },
+  });
+  try {
+    expect(await until(() => shown)).toBe(true);
+    answer(id, "allow", "s-other");
+    await Bun.sleep(300);
+    expect(cancelled).toBe(false);
+  } finally {
+    stop();
+    withdraw(id);
+    rmSync(boardDir(), { recursive: true, force: true });
+  }
+});
+
+test("a question that named this session carries where it came from", async () => {
+  freshBoard();
+  publishFrom("s-asker", "kubectl delete pod y");
   let shown: BoardQuestion | undefined;
   const stop = startWatch({
-    sessionId: "parent",
+    sessionId: "s-watcher",
     show: (question) => {
       shown = question;
       return { choice: Promise.resolve("deny"), cancel: () => {} };
@@ -137,9 +167,34 @@ test("a question from another session carries where it came from", async () => {
   });
   try {
     expect(await until(() => shown !== undefined)).toBe(true);
-    expect(shown!.from.session).toBe("child");
+    expect(shown!.to).toBe("s-watcher");
+    expect(shown!.from.session).toBe("s-asker");
     expect(shown!.command).toBe("kubectl delete pod y");
     expect(shown!.rules).toEqual(["ask:kubectl-destructive"]);
+  } finally {
+    stop();
+    rmSync(boardDir(), { recursive: true, force: true });
+  }
+});
+
+test("a question outside the answer window is not offered", async () => {
+  freshBoard();
+  const { id } = publishFrom("s-asker");
+  const path = join(boardDir(), `q-${id}.json`);
+  const stored = JSON.parse(readFileSync(path, "utf8"));
+  stored.createdAt = new Date(Date.now() - 120_000).toISOString();
+  writeFileSync(path, JSON.stringify(stored));
+  let shown = false;
+  const stop = startWatch({
+    sessionId: "s-watcher",
+    show: () => {
+      shown = true;
+      return { choice: Promise.resolve("allow"), cancel: () => {} };
+    },
+  });
+  try {
+    await Bun.sleep(300);
+    expect(shown).toBe(false);
   } finally {
     stop();
     rmSync(boardDir(), { recursive: true, force: true });

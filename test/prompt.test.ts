@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { answer, questions } from "../src/board";
-import { ask, chooseFromKey } from "../src/prompt";
+import { ask, chooseFromKey, routeAsk } from "../src/prompt";
 
 describe("chooseFromKey", () => {
   test("maps single keys to choices", () => {
@@ -329,10 +329,23 @@ describe("the prompt names the rule that asked", () => {
   });
 });
 
-describe("an ask nobody can answer goes to the board", () => {
+describe("routeAsk", () => {
+  test("an unset, empty or own address stays local", () => {
+    expect(routeAsk({})).toEqual({ kind: "local" });
+    expect(routeAsk({ to: "   " })).toEqual({ kind: "local" });
+    expect(routeAsk({ to: "s-a", ownSession: "s-a" })).toEqual({ kind: "local" });
+  });
+
+  test("another address is delivered, trimmed", () => {
+    expect(routeAsk({ to: " s-b ", ownSession: "s-a" })).toEqual({ kind: "deliver", to: "s-b" });
+  });
+});
+
+describe("an ask addressed to another session", () => {
   const root = mkdtempSync(join(tmpdir(), "pi-permission-prompt-board-"));
   process.env.PI_PERMISSION_BOARD = root;
-  const from = { session: "s-child", cwd: "/repo", mode: "json" };
+  const from = { session: "s-asker", cwd: "/repo", mode: "json" };
+  const to = "s-responder";
 
   afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -346,71 +359,120 @@ describe("an ask nobody can answer goes to the board", () => {
     return "";
   }
 
-  test("another session answers and the ask proceeds", async () => {
+  test("the named session answers and the ask proceeds", async () => {
     const pending = ask({
       command: "kubectl delete pod x",
       reason: "deletes cluster resources",
       rules: ["ask:kubectl-destructive"],
       hasUI: false,
       from,
+      to,
       boardTimeoutMs: 3000,
     });
     const id = await questionId();
     expect(id).not.toBe("");
-    expect(questions()[0]!.question.from.session).toBe("s-child");
-    answer(id, "allow");
+    expect(questions()[0]!.question.to).toBe(to);
+    expect(answer(id, "allow", to)).toBe("written");
     expect(await pending).toEqual({ block: false });
   });
 
-  test("nobody answers: block, and the reason says where it came from", async () => {
+  test("nobody answers: block, and the reason names the session", async () => {
     const outcome = await ask({
       command: "kubectl delete pod y",
       reason: "deletes cluster resources",
       hasUI: false,
       from,
+      to,
       boardTimeoutMs: 150,
     });
     expect(outcome.block).toBe(true);
     expect(outcome.block && outcome.reason).toContain("nobody answered");
-    expect(outcome.block && outcome.reason).toContain("s-child");
+    expect(outcome.block && outcome.reason).toContain(to);
   });
 
-  test("a local answer wins and the question is withdrawn", async () => {
-    const outcome = await ask({
-      command: "kubectl delete pod z",
-      reason: "deletes cluster resources",
-      hasUI: true,
-      from,
-      boardTimeoutMs: 3000,
-      custom: async (factory: any) =>
-        await new Promise<void>((resolve) => {
-          const component = factory({}, {}, {}, resolve);
-          component.render(80);
-          component.handleInput("y");
-        }),
-    });
-    expect(outcome).toEqual({ block: false });
-    expect(questions()).toEqual([]);
-  });
-
-  test("a board answer ends a question that is also on screen", async () => {
-    let rendered = "";
+  test("an addressed ask does not open a local prompt", async () => {
+    let opened = 0;
     const pending = ask({
       command: "kubectl delete pod w",
       reason: "deletes cluster resources",
       hasUI: true,
       from,
+      to,
       boardTimeoutMs: 3000,
-      custom: async (factory: any) =>
-        await new Promise<void>((resolve) => {
-          const component = factory({}, {}, {}, resolve);
-          rendered = component.render(80).join("\n");
-          // The human never presses anything; another session answers.
-        }),
+      custom: async () => {
+        opened += 1;
+        return undefined;
+      },
     });
     const id = await questionId();
-    answer(id, "allow");
-    expect(await pending).toEqual({ block: false });
-    expect(rendered).toContain("kubectl delete pod w");
+    expect(answer(id, "deny", to)).toBe("written");
+    expect(await pending).toMatchObject({ block: true });
+    expect(opened).toBe(0);
+  });
+
+  test("a board write failure blocks instead of asking locally", async () => {
+    const original = process.env.PI_PERMISSION_BOARD;
+    const file = join(root, "not-a-directory");
+    writeFileSync(file, "x");
+    process.env.PI_PERMISSION_BOARD = file;
+    try {
+      const outcome = await ask({
+        command: "kubectl delete pod z",
+        reason: "deletes cluster resources",
+        hasUI: true,
+        from,
+        to,
+        boardTimeoutMs: 150,
+      });
+      expect(outcome.block).toBe(true);
+      expect(outcome.block && outcome.reason).toContain("could not write");
+    } finally {
+      process.env.PI_PERMISSION_BOARD = original;
+    }
+  });
+});
+
+describe("a local ask follows the turn's abort", () => {
+  test("an already aborted turn does not open a prompt", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    let opened = 0;
+    const outcome = await ask({
+      command: "rm -r build",
+      reason: "recursive delete",
+      hasUI: true,
+      signal: controller.signal,
+      abort: () => {},
+      custom: async () => {
+        opened += 1;
+        return undefined;
+      },
+    });
+    expect(outcome.block).toBe(true);
+    expect(outcome.block && outcome.reason).toContain("aborted");
+    expect(opened).toBe(0);
+  });
+
+  test("aborting while the prompt is open closes it and blocks", async () => {
+    const controller = new AbortController();
+    let opened = 0;
+    const pending = ask({
+      command: "rm -r build",
+      reason: "recursive delete",
+      hasUI: true,
+      signal: controller.signal,
+      abort: () => {},
+      custom: async (factory: any) => {
+        opened += 1;
+        return await new Promise((resolve) => {
+          factory({}, {}, {}, resolve);
+        });
+      },
+    });
+    setTimeout(() => controller.abort(), 20);
+    const outcome = await pending;
+    expect(opened).toBe(1);
+    expect(outcome.block).toBe(true);
+    expect(outcome.block && outcome.reason).toContain("aborted");
   });
 });

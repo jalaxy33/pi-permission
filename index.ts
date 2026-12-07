@@ -2,7 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { loadConfig } from "./src/config";
 import { explain, formatExplanation } from "./src/explain";
 import { evaluate } from "./src/gate";
-import { ask, showLocal } from "./src/prompt";
+import { ask, routeAsk, showLocal } from "./src/prompt";
 import { startWatch } from "./src/watch";
 import type { ResolvedConfig, TraceEntry } from "./src/types";
 
@@ -40,32 +40,23 @@ export default async function permission(pi: ExtensionAPI) {
   pi.on("session_start", (_event, ctx) => {
     reload(ctx.cwd, ctx.isProjectTrusted(), (message) => ctx.ui.notify(message, "warning"));
 
-    // A session that can show a prompt answers questions other sessions
-    // published, so an ask in a headless or unattended session can still reach
-    // a person. Its own questions are never claimed.
+    // A session that can show a prompt answers the questions that name it.
     stopWatch?.();
     stopWatch = undefined;
     const session = ctx.sessionManager?.getSessionId?.() ?? "";
     if (!ctx.hasUI || session === "") return;
     stopWatch = startWatch({
       sessionId: session,
-      // No busy guard: the case this exists for is a parent waiting on the
-      // subagent that is asking, and that parent is busy by definition.
+      notify: (message) => ctx.ui.notify(message, "warning"),
       show: (question) =>
-        showLocal(
-          {
-            command: question.command,
-            reason: question.reason,
-            title: question.title,
-            rules: question.rules,
-            hasUI: true,
-            source: question.from,
-            publish: false,
-            abort: () => {},
-            ...dialogs(ctx),
-          },
-          question.rules,
-        ),
+        showLocal({
+          command: question.command,
+          reason: question.reason,
+          title: question.title,
+          rules: question.rules,
+          source: question.from,
+          ...dialogs(ctx),
+        }),
     });
   });
 
@@ -82,10 +73,8 @@ export default async function permission(pi: ExtensionAPI) {
     return ask({
       ...request,
       hasUI: ctx.hasUI,
-      from:
-        session === ""
-          ? undefined
-          : { session, cwd: ctx.cwd ?? "", mode: ctx.mode, label: process.env.PI_PERMISSION_LABEL },
+      from: { session, cwd: ctx.cwd ?? "", mode: ctx.mode },
+      to: process.env.PI_PERMISSION_ASK_TO,
       signal: ctx.signal,
       ...dialogs(ctx),
       abort: () => ctx.abort(),
@@ -119,6 +108,9 @@ export default async function permission(pi: ExtensionAPI) {
     handler: async (_args, ctx) => {
       const { deny, ask: askRules, allow } = config.commands;
       const preset = config.preset ? `${config.preset.name} (level ${config.preset.level})` : "none";
+      const session = ctx.sessionManager?.getSessionId?.() ?? "";
+      const route = routeAsk({ to: process.env.PI_PERMISSION_ASK_TO, ownSession: session });
+      const asks = route.kind === "local" ? "local" : `delivered to ${route.to}`;
       const removed = config.rulesets.flatMap((entry) =>
         entry.removed.map((id) => `${entry.id}:${id}`),
       );
@@ -132,6 +124,7 @@ export default async function permission(pi: ExtensionAPI) {
           `rulesets: ${rulesets || "none"}`,
           ...(removed.length > 0 ? [`removed: ${removed.join(", ")}`] : []),
           `sources: ${config.sources.length > 0 ? config.sources.join(", ") : "defaults only"}`,
+          `session: ${session || "none"} · asks: ${asks}`,
           ...(config.warnings.length > 0 ? [`warnings:\n  ${config.warnings.join("\n  ")}`] : []),
           ...(config.fatal ? [config.fatal] : []),
         ].join("\n"),

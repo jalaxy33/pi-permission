@@ -2,7 +2,7 @@
 
 import { DynamicBorder } from "@earendil-works/pi-coding-agent";
 import { Container, Key, matchesKey, Spacer, Text, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { publish, waitForAnswer, withdraw } from "./board";
+import { BOARD_TTL_MS, publish, waitForAnswer } from "./board";
 
 export type Choice = "allow" | "deny" | "stop";
 
@@ -121,7 +121,7 @@ function createPromptComponent(
   container.addChild(new Spacer(1));
   container.addChild(new Text(fg("warning", `Reason: ${reason}`), 1, 0));
   if (source !== undefined) {
-    const where = [source.session, source.cwd, source.mode, source.label].filter((part) => part && part !== "").join(" · ");
+    const where = [source.session, source.cwd, source.mode].filter((part) => part && part !== "").join(" · ");
     container.addChild(new Text(fg("dim", `From: ${where}`), 1, 0));
   }
   if (rules.length > 0) container.addChild(new Text(fg("dim", `Rules: ${rules.join(", ")}`), 1, 0));
@@ -155,10 +155,14 @@ function createPromptComponent(
       const below = rows.length - scroll - visible.length;
 
       const toggle = expanded ? "o collapse" : "o expand";
+      const keys = source === undefined
+        ? "y/Enter allow · n deny · s stop · esc"
+        : "y/Enter allow · n deny · esc";
+      const compact = source === undefined ? "y/Enter · n · s" : "y/Enter · n";
       const variants = [
-        `y/Enter allow · n deny · s stop · esc cancel${maxScroll > 0 ? " · j/k scroll" : ""} · ${toggle}`,
-        `y/Enter allow · n deny · s stop · esc${maxScroll > 0 ? " · j/k" : ""} · ${toggle}`,
-        `y/Enter · n · s${maxScroll > 0 ? " · j/k" : ""} · esc · ${toggle}`,
+        `${keys} cancel${maxScroll > 0 ? " · j/k scroll" : ""} · ${toggle}`,
+        `${keys}${maxScroll > 0 ? " · j/k" : ""} · ${toggle}`,
+        `${compact}${maxScroll > 0 ? " · j/k" : ""} · esc · ${toggle}`,
       ];
       const keyHint = variants.find((candidate) => candidate.length <= w - 2) ?? variants[variants.length - 1];
       hint.setText(dim(` ${keyHint}`));
@@ -198,6 +202,7 @@ function createPromptComponent(
         return;
       }
       const choice = chooseFromKey(data);
+      if (choice === "stop" && source !== undefined) return;
       if (choice) done(choice);
     },
 
@@ -209,38 +214,47 @@ function createPromptComponent(
 
 const OPTIONS = ["Allow once", "Deny", "Deny and stop"];
 const CHOICES: Choice[] = ["allow", "deny", "stop"];
+const FORWARDED_OPTIONS = ["Allow once", "Deny"];
+const FORWARDED_CHOICES: Choice[] = ["allow", "deny"];
 
-/**
- * How long an ask waits for another session to answer it. This bounds the
- * waiting, it does not decide anything: expiry is a block, never an allow.
- */
-const BOARD_TTL_MS = 90_000;
-
-export interface PromptRequest {
+/** What a prompt needs. A question that named another session carries a source. */
+export interface ShowRequest {
   command: string;
   reason: string;
   /** Heading line; defaults to "Dangerous command". */
   title?: string;
   /** Rule ids that produced the decision, shown so the config entry is visible. */
   rules?: string[];
+  /** Set when this session is answering a question that named it. */
+  source?: { session: string; cwd: string; mode: string };
+  custom?: CustomPrompt;
+  select?: SelectPrompt;
+}
+
+export interface PromptRequest extends ShowRequest {
   hasUI: boolean;
-  /** Who is asking, so another session can show where the question came from. */
-  from?: { session: string; cwd: string; mode: string; label?: string };
-  /** Shown when this session is answering a question that came from elsewhere. */
-  source?: { session: string; cwd: string; mode: string; label?: string };
-  /** False for a question that came from the board: it is answered, not re-published. */
-  publish?: boolean;
+  /** Who is asking, so the answering session can show where it came from. */
+  from?: { session: string; cwd: string; mode: string };
+  /** The session that may answer this ask; undefined when it stays here. */
+  to?: string;
   /** Overrides BOARD_TTL_MS; tests use short values. */
   boardTimeoutMs?: number;
   /** Cancels the wait (the turn was aborted). */
   signal?: AbortSignal;
-  custom?: CustomPrompt;
-  select?: SelectPrompt;
   abort: () => void;
 }
 
+export type Route = { kind: "local" } | { kind: "deliver"; to: string };
+
+/** Where an ask is answered: here, or in the session it names. */
+export function routeAsk(input: { to?: string; ownSession?: string }): Route {
+  const to = input.to?.trim() ?? "";
+  if (to === "" || to === (input.ownSession ?? "")) return { kind: "local" };
+  return { kind: "deliver", to };
+}
+
 function resolveChoice(choice: Choice | undefined, request: PromptRequest): Outcome {
-  const { command, reason } = request;
+  const { reason } = request;
   if (choice === "allow") return { block: false };
   if (choice === "stop") {
     request.abort();
@@ -252,45 +266,63 @@ function resolveChoice(choice: Choice | undefined, request: PromptRequest): Outc
 type LocalPrompt = { choice: Promise<Choice | undefined>; cancel: () => void };
 
 /** A one-line description of where a question came from. */
-function sourceLine(source: PromptRequest["source"]): string {
+function sourceLine(source: ShowRequest["source"]): string {
   if (source === undefined) return "";
-  const where = [source.session, source.cwd, source.mode, source.label]
+  const where = [source.session, source.cwd, source.mode]
     .filter((part) => part !== undefined && part !== "")
     .join(" · ");
   return where === "" ? "" : `From: ${where}\n`;
 }
 
 /** Shows the question in this session, or returns undefined when it cannot. */
-export function showLocal(request: PromptRequest, rules: string[]): LocalPrompt | undefined {
+export function showLocal(request: ShowRequest): LocalPrompt | undefined {
   const { command, reason } = request;
   const title = request.title ?? "Dangerous command";
+  const rules = request.rules ?? [];
 
   if (request.custom) {
     let close: ((choice: Choice) => void) | undefined;
-    const choice = request.custom(
-      (tui, theme, _keybindings, done) => {
-        close = done;
-        return createPromptComponent(command, reason, title, rules, request.source, theme, tui, done);
+    let settle: ((choice: Choice | undefined) => void) | undefined;
+    const choice = new Promise<Choice | undefined>((resolve) => {
+      settle = resolve;
+    });
+    void (
+      request.custom(
+        (tui, theme, _keybindings, done) => {
+          close = done;
+          return createPromptComponent(command, reason, title, rules, request.source, theme, tui, done);
+        },
+        { blocked: { kind: "permission", message: `pi-permission: ${reason}` } },
+      ) as Promise<Choice | undefined>
+    ).then(
+      (value) => settle?.(value),
+      () => settle?.(undefined),
+    );
+    return {
+      choice,
+      cancel: () => {
+        close?.("deny");
+        settle?.("deny");
       },
-      { blocked: { kind: "permission", message: `pi-permission: ${reason}` } },
-    ) as Promise<Choice | undefined>;
-    return { choice, cancel: () => close?.("deny") };
+    };
   }
 
   if (request.select) {
     const controller = new AbortController();
+    const options = request.source === undefined ? OPTIONS : FORWARDED_OPTIONS;
+    const choices = request.source === undefined ? CHOICES : FORWARDED_CHOICES;
     const body = command.replace(/\n/g, "\n    ");
     const rulesLine = rules.length > 0 ? `\nRules: ${rules.join(", ")}` : "";
     const picked = request
       .select(
         `pi-permission: ${reason}${rulesLine}\n\n    ${sourceLine(request.source).replace(/\n/g, "\n    ")}${body}`,
-        [...OPTIONS],
+        [...options],
         { signal: controller.signal },
       )
       .catch(() => undefined);
     const choice = picked.then((value) => {
-      const index = OPTIONS.indexOf(value ?? "");
-      return index >= 0 ? CHOICES[index] : undefined;
+      const index = options.indexOf(value ?? "");
+      return index >= 0 ? choices[index] : undefined;
     });
     return { choice, cancel: () => controller.abort() };
   }
@@ -299,65 +331,54 @@ export function showLocal(request: PromptRequest, rules: string[]): LocalPrompt 
 }
 
 export async function ask(request: PromptRequest): Promise<Outcome> {
-  const { command, reason } = request;
+  const { command, reason, title } = request;
   const rules = request.rules ?? [];
-  const local = request.hasUI ? showLocal(request, rules) : undefined;
+  const aborted = () => request.signal?.aborted === true;
+  const route = routeAsk({ to: request.to, ownSession: request.from?.session });
 
-  // The question goes on the board whenever the ask has an identity, so any
-  // session that can show a prompt may answer it. A question that arrived from
-  // the board is answered here and not published again.
-  const question =
-    request.publish === false || request.from === undefined
-      ? undefined
-      : publish({
-          command,
-          title: request.title ?? "Dangerous command",
-          reason,
-          rules,
-          from: request.from,
-        });
-
-  const controller = new AbortController();
-  const onAbort = () => controller.abort();
-  request.signal?.addEventListener("abort", onAbort, { once: true });
-  const remote = question
-    ? waitForAnswer(question.id, {
-        timeoutMs: request.boardTimeoutMs ?? BOARD_TTL_MS,
-        signal: controller.signal,
-      })
-    : undefined;
-
-  let winner: { from: "local" | "board"; choice: Choice | undefined } | undefined;
-  if (local && remote) {
-    winner = await Promise.race([
-      local.choice.then((choice) => ({ from: "local" as const, choice })),
-      remote.then((choice) => ({ from: "board" as const, choice })),
-    ]);
-    if (winner.from === "local") {
-      controller.abort();
-      if (question) withdraw(question.id);
-    } else {
-      local.cancel();
+  if (route.kind === "deliver") {
+    const from = request.from ?? { session: "", cwd: "", mode: "" };
+    const question = publish({
+      to: route.to,
+      from,
+      command,
+      title: title ?? "Dangerous command",
+      reason,
+      rules,
+    });
+    if (!question) {
+      return { block: true, reason: `pi-permission: could not write the ask board (${reason}).` };
     }
-  } else if (local) {
-    winner = { from: "local", choice: await local.choice };
-  } else if (remote) {
-    winner = { from: "board", choice: await remote };
+    const choice = await waitForAnswer(question.id, {
+      timeoutMs: request.boardTimeoutMs ?? BOARD_TTL_MS,
+      to: route.to,
+      signal: request.signal,
+    });
+    if (choice === undefined) {
+      if (aborted()) {
+        return { block: true, reason: `pi-permission: aborted (${reason}).` };
+      }
+      return {
+        block: true,
+        reason: `pi-permission: nobody answered this ask. Session ${route.to}. ${reason}. Ask the user instead of retrying.`,
+      };
+    }
+    return resolveChoice(choice, request);
   }
 
-  request.signal?.removeEventListener("abort", onAbort);
-
-  if (!winner) {
+  if (aborted()) {
+    return { block: true, reason: `pi-permission: aborted (${reason}).` };
+  }
+  const local = request.hasUI ? showLocal(request) : undefined;
+  if (!local) {
     return { block: true, reason: `pi-permission (no UI to confirm): ${reason}. Ask the user to run it.` };
   }
-
-  if (winner.choice === undefined) {
-    const where = request.from ? ` Session ${request.from.session} in ${request.from.cwd}.` : "";
-    return {
-      block: true,
-      reason: `pi-permission: nobody answered this ask.${where} ${reason}. Ask the user instead of retrying.`,
-    };
+  const onAbort = () => local.cancel();
+  request.signal?.addEventListener("abort", onAbort, { once: true });
+  const choice = await local.choice;
+  request.signal?.removeEventListener("abort", onAbort);
+  if (aborted()) {
+    return { block: true, reason: `pi-permission: aborted (${reason}).` };
   }
-
-  return resolveChoice(winner.choice, request);
+  return resolveChoice(choice, request);
 }

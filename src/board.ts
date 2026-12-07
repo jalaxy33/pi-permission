@@ -1,11 +1,9 @@
 /**
- * A machine-wide board for asks nobody is watching.
+ * A machine-wide board for asks that name the session answering them.
  *
- * A question is published as a file; every session that can show a prompt
- * offers it, and whoever answers first ends it. Nobody claims a question, so
- * an unattended session cannot take it away from an attended one. The asking
- * session waits for the answer and withdraws the question when it gives up:
- * expiry is a failure, never an allow.
+ * A question is published as a file and only the session it names offers it.
+ * The asking session waits for the first answer and withdraws the question when
+ * it gives up: expiry is a failure, never an allow.
  *
  * The board carries facts only. It does not decide anything, and it keeps no
  * state after a question is answered or withdrawn.
@@ -16,13 +14,18 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-/** What a person can answer. Same three choices as a local prompt. */
-export type BoardChoice = "allow" | "deny" | "stop";
+/** What the named session can answer. */
+export type BoardChoice = "allow" | "deny";
+
+/** How long a published question can still be answered. */
+export const BOARD_TTL_MS = 90_000;
 
 export interface BoardQuestion {
   v: 1;
   id: string;
   createdAt: string;
+  /** The session that may answer this question. */
+  to: string;
   /** The command the ask is about. */
   command: string;
   title: string;
@@ -33,8 +36,6 @@ export interface BoardQuestion {
     session: string;
     cwd: string;
     mode: string;
-    /** A launcher-provided name, when it gives one. */
-    label?: string;
   };
 }
 
@@ -84,7 +85,7 @@ export interface PublishedQuestion {
 
 /**
  * Puts a question on the board. Returns undefined when the board cannot be
- * written; the caller then behaves as it did before (local prompt or block).
+ * written; the caller then blocks instead of asking.
  */
 export function publish(input: Omit<BoardQuestion, "v" | "id" | "createdAt">): PublishedQuestion | undefined {
   const id = randomBytes(12).toString("hex");
@@ -118,11 +119,27 @@ export function questions(): Array<{ id: string; path: string; question: BoardQu
   return out.sort((left, right) => left.question.createdAt.localeCompare(right.question.createdAt));
 }
 
-export function answer(id: string, choice: BoardChoice): void {
+/**
+ * Writes the first answer only: a later answer never replaces it. `by` names
+ * the session that answered, and the asker ignores an answer from any other.
+ */
+export function answer(id: string, choice: BoardChoice, by: string): "written" | "taken" | "failed" {
+  const path = join(boardDir(), `${ANSWER_PREFIX}${id}.json`);
   try {
-    const dir = boardDir();
-    writeAtomic(join(dir, `${ANSWER_PREFIX}${id}.json`), { v: 1, id, choice, at: new Date().toISOString() });
-  } catch {}
+    writeFileSync(path, `${JSON.stringify({ v: 1, id, choice, by, at: new Date().toISOString() })}\n`, {
+      mode: 0o600,
+      flag: "wx",
+    });
+    return "written";
+  } catch (error) {
+    return (error as { code?: string }).code === "EEXIST" ? "taken" : "failed";
+  }
+}
+
+/** True while a question is still inside the answer window. */
+export function answerable(question: Pick<BoardQuestion, "createdAt">, now = Date.now()): boolean {
+  const created = Date.parse(question.createdAt);
+  return Number.isFinite(created) && created + BOARD_TTL_MS > now;
 }
 
 /** Removes every trace of one question. Safe to call more than once. */
@@ -141,13 +158,16 @@ function sleep(ms: number): Promise<void> {
 
 export interface WaitOptions {
   timeoutMs: number;
+  /** The session whose answer counts; any other answer is ignored. */
+  to: string;
   signal?: AbortSignal;
   pollMs?: number;
 }
 
 /**
- * Waits for someone to answer. Undefined means nobody did (or the caller gave
- * up): the ask then fails closed, exactly like a prompt that cannot be shown.
+ * Waits for the named session to answer. Undefined means nobody did (or the
+ * caller gave up): the ask then fails closed, exactly like a prompt that
+ * cannot be shown.
  */
 export async function waitForAnswer(id: string, options: WaitOptions): Promise<BoardChoice | undefined> {
   const deadline = Date.now() + options.timeoutMs;
@@ -156,9 +176,11 @@ export async function waitForAnswer(id: string, options: WaitOptions): Promise<B
   while (Date.now() < deadline) {
     if (options.signal?.aborted === true) break;
     if (existsSync(answerPath)) {
-      const stored = read<{ choice: BoardChoice }>(answerPath);
-      withdraw(id);
-      return stored?.choice;
+      const stored = read<{ choice?: BoardChoice; by?: string }>(answerPath);
+      if (stored?.by === options.to && (stored.choice === "allow" || stored.choice === "deny")) {
+        withdraw(id);
+        return stored.choice;
+      }
     }
     await sleep(poll);
   }

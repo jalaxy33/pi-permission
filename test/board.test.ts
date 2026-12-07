@@ -1,14 +1,13 @@
 /**
  * The board is a file protocol, so the tests use real files and real child
- * processes: publish, answer, expire, sweep, and several sessions answering
- * the same question.
+ * processes: publish, answer, expire, sweep, and answers naming the session.
  */
 
-import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync } from "node:fs";
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { answer, boardDir, publish, questions, sweep, waitForAnswer } from "../src/board";
+import { answer, answerable, boardDir, publish, questions, sweep, waitForAnswer } from "../src/board";
 
 const root = mkdtempSync(join(tmpdir(), "pi-permission-board-"));
 process.env.PI_PERMISSION_BOARD = root;
@@ -20,11 +19,15 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function startResponder(label: string): void {
+afterEach(() => {
+  for (const child of children.splice(0)) child.kill();
+});
+
+function startResponder(session: string, label: string): void {
   children.push(
     Bun.spawn(["bun", "test/fixtures/board-responder.ts"], {
       cwd: new URL("..", import.meta.url).pathname,
-      env: { ...process.env, BOARD_LABEL: label, BOARD_TTL_MS: "10000" },
+      env: { ...process.env, BOARD_LABEL: label, BOARD_SESSION: session, BOARD_TTL_MS: "10000" },
       stdout: "ignore",
       stderr: "inherit",
     }),
@@ -33,11 +36,12 @@ function startResponder(label: string): void {
 
 function publishBash(command: string, rules: string[] = ["ask:kubectl-destructive"]) {
   return publish({
+    to: "s-test",
     command,
     title: "Dangerous command",
     reason: "deletes cluster resources",
     rules,
-    from: { session: "s-test", cwd: "/repo", mode: "tui" },
+    from: { session: "s-asker", cwd: "/repo", mode: "tui" },
   })!;
 }
 
@@ -45,36 +49,50 @@ test("a question is published with its facts and answered once", async () => {
   const { id } = publishBash("kubectl delete pod x");
   const pending = questions().filter((entry) => entry.id === id);
   expect(pending).toHaveLength(1);
-  expect(pending[0]!.question.from.session).toBe("s-test");
+  expect(pending[0]!.question.to).toBe("s-test");
+  expect(pending[0]!.question.from.session).toBe("s-asker");
   expect(pending[0]!.question.rules).toEqual(["ask:kubectl-destructive"]);
 
-  answer(id, "deny");
-  expect(await waitForAnswer(id, { timeoutMs: 2000 })).toBe("deny");
+  expect(answer(id, "deny", "s-test")).toBe("written");
+  expect(await waitForAnswer(id, { timeoutMs: 2000, to: "s-test" })).toBe("deny");
   expect(existsSync(join(boardDir(), `a-${id}.json`))).toBe(false);
   expect(existsSync(join(boardDir(), `q-${id}.json`))).toBe(false);
 });
 
 test("nobody answers: the asker withdraws and gets nothing", async () => {
   const { id } = publishBash("kubectl delete pod y");
-  expect(await waitForAnswer(id, { timeoutMs: 300 })).toBeUndefined();
+  expect(await waitForAnswer(id, { timeoutMs: 300, to: "s-test" })).toBeUndefined();
   expect(readdirSync(boardDir()).filter((name) => name.includes(id))).toEqual([]);
 });
 
 test("another process answers", async () => {
-  startResponder("one");
+  startResponder("s-test", "one");
   const { id } = publishBash("kubectl delete pod z");
-  expect(await waitForAnswer(id, { timeoutMs: 5000 })).toBe("allow");
+  expect(await waitForAnswer(id, { timeoutMs: 5000, to: "s-test" })).toBe("allow");
 });
 
-test("two sessions may offer the same question; the first answer ends it", async () => {
-  for (const label of ["a", "b"]) startResponder(label);
-  const { id } = publishBash("kubectl delete pod race");
-  expect(await waitForAnswer(id, { timeoutMs: 5000 })).toBe("allow");
-  await Bun.sleep(150);
-  const answers = readFileSync(join(boardDir(), "answers.log"), "utf8")
-    .split("\n")
-    .filter((line) => line.endsWith(` ${id}`));
-  expect(answers.length).toBeGreaterThanOrEqual(1);
+test("a responder that is not the named session leaves the question", async () => {
+  startResponder("s-other", "other");
+  const { id } = publishBash("kubectl delete pod other");
+  expect(await waitForAnswer(id, { timeoutMs: 500, to: "s-test" })).toBeUndefined();
+});
+
+test("the first answer wins and a later one is refused", async () => {
+  const { id } = publishBash("kubectl delete pod first");
+  expect(answer(id, "allow", "s-test")).toBe("written");
+  expect(answer(id, "deny", "s-test")).toBe("taken");
+  expect(await waitForAnswer(id, { timeoutMs: 2000, to: "s-test" })).toBe("allow");
+});
+
+test("an answer from another session is ignored", async () => {
+  const { id } = publishBash("kubectl delete pod wrong");
+  expect(answer(id, "deny", "s-other")).toBe("written");
+  expect(await waitForAnswer(id, { timeoutMs: 300, to: "s-test" })).toBeUndefined();
+});
+
+test("a question is answerable only inside the window", () => {
+  expect(answerable({ createdAt: new Date().toISOString() })).toBe(true);
+  expect(answerable({ createdAt: new Date(Date.now() - 91_000).toISOString() })).toBe(false);
 });
 
 test("stale questions are swept", async () => {
