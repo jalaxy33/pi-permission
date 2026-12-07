@@ -123,22 +123,13 @@ By default, an ask is answered where it is raised: in this session's prompt, or 
 
 ## Limits
 
-A guard, not a sandbox: it reads the command text, and a program's own behaviour is out of reach.
+A guard, not a sandbox: it reads the command line, not what the program does.
 
-- Code the gate cannot read is recorded and falls to `defaultPermission.commands` (allow in the shipped config) unless a fact rule asks: `npx`, `uvx`, `make`, `npm run`, `docker run`, a program named by path (`./deploy`), an alias defined in the command, and a command carried in an option, a variable or a git config write (`tar --to-command=…`, `rsync -e …`, `git -c core.pager=…`, `git config core.pager …`, `GIT_PAGER=… git log`), and the paths an archive extraction writes (`tar -xf a.tar`).
-- `at`, `crontab` and `rm` without `-r` are not named by any command rule; an `at`/`crontab` file argument still asks as a script.
-- Inline code in another language asks as a command, but its paths are invisible to the path rules (`python3 -c …`); `sed '1e …'` runs a command from sed's own language, and an inline script is not parsed (`sed -f` asks about its file).
-- A path built from a variable with no literal part is recorded and falls to `defaultPermission.paths` (allow in the shipped config) unless a fact rule asks; one with a literal basename is matched by that basename (`cat "$HOME/.ssh/id_rsa"`).
-- Reads outside the workspace pass; only a path rule stops them.
-- A line of assignments is allowed, inside a chain too, and leaves no trace entry.
-- A config file that exists but cannot be read blocks every tool rather than opening the gate.
-- A script on a pipe (`curl … | bash`) asks, and so does a redirect or a here-string; `python job.py` asks each time.
-- The local prompt timeout applies to the TUI dialog only. An RPC `select` prompt has no timeout of its own; whether a turn abort closes it depends on the RPC host.
-- Only `bash`, `powershell` and the file tools are inspected.
-- A fact with no fact rule in the config is recorded in the trace and falls to the default permission (allow in the shipped config); adding a fact rule makes that kind ask.
-- An input that cannot be read asks: `ssh host < /dev/null` asks because `/dev/null` is not a readable file, while `ssh host < empty.txt` passes.
-
-Windows is not verified: path separators and the board's file polling have not been exercised there.
+- **Unreadable code.** What the gate cannot read is recorded and falls to `defaultPermission.commands` (allow in the shipped config) unless a fact rule asks: `npx`, `uvx`, `make`, `npm run`, `docker run`, a program named by path (`./deploy`), an alias, a command in an option, a variable or a git config write, and the paths an archive extraction writes. `at`/`crontab` are not command-matched; an `-f`/file argument asks as a script. Inline code in another language asks as the interpreter, but its paths and semantics are invisible (`python3 -c`); `sed '1e'` runs a command from sed's own language, and `sed -f` asks about its file. A script file (`python job.py`) asks each time.
+- **Runtime values.** A path or command built from a variable with no literal part is recorded and falls to the default permission; a literal basename is matched by that basename. A line of assignments is allowed and leaves no trace.
+- **Policy, not capability.** Reads outside the workspace pass; only a path rule stops them. `rm` without `-r` is not named (`rm -r` is `bulk-delete` in cautious and above). A fact with no fact rule falls to the default permission. Writes outside follow `outsideCwd` (see the shipped defaults).
+- **Fail closed.** A config file that exists but cannot be read blocks every tool; an input that cannot be read asks; a script on a pipe, a redirect or a here-string asks.
+- **Scope.** Only `bash`, `powershell` and the file tools are inspected. The local prompt timeout covers the TUI dialog only; an RPC `select` prompt has no timeout of its own. Windows is not verified.
 
 ## Development
 
