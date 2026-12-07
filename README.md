@@ -14,6 +14,8 @@ Unmatched calls fall to `defaultPermission`, `allow` by default.
 pi install npm:@jalaxy33/pi-permission
 ```
 
+Or from github:
+
 ```bash
 pi install git:github.com/jalaxy33/pi-permission
 ```
