@@ -125,19 +125,17 @@ By default, an ask is answered where it is raised: in this session's prompt, or 
 
 A guard, not a sandbox: it reads the command text, and a program's own behaviour is out of reach.
 
-- Code the gate cannot read is recorded and passes unless a fact rule asks: `npx`, `uvx`, `make`, `npm run`, `docker run`, a program named by path (`./deploy`), an alias defined in the command, and a command carried in an option, a variable or a git config write (`tar --to-command=…`, `rsync -e …`, `git -c core.pager=…`, `git config core.pager …`, `GIT_PAGER=… git log`), and the paths an archive extraction writes (`tar -xf a.tar`).
-- `at`, `crontab` and `rm` without `-r` are not named by any command rule.
+- Code the gate cannot read is recorded and falls to `defaultPermission.commands` (allow in the shipped config) unless a fact rule asks: `npx`, `uvx`, `make`, `npm run`, `docker run`, a program named by path (`./deploy`), an alias defined in the command, and a command carried in an option, a variable or a git config write (`tar --to-command=…`, `rsync -e …`, `git -c core.pager=…`, `git config core.pager …`, `GIT_PAGER=… git log`), and the paths an archive extraction writes (`tar -xf a.tar`).
+- `at`, `crontab` and `rm` without `-r` are not named by any command rule; an `at`/`crontab` file argument still asks as a script.
 - Inline code in another language asks as a command, but its paths are invisible to the path rules (`python3 -c …`); `sed '1e …'` runs a command from sed's own language, and an inline script is not parsed (`sed -f` asks about its file).
-- A path built from a variable with no literal part is recorded and passes unless a fact rule asks; one with a literal basename is matched by that basename (`cat "$HOME/.ssh/id_rsa"`).
+- A path built from a variable with no literal part is recorded and falls to `defaultPermission.paths` (allow in the shipped config) unless a fact rule asks; one with a literal basename is matched by that basename (`cat "$HOME/.ssh/id_rsa"`).
 - Reads outside the workspace pass; only a path rule stops them.
 - A line of assignments is allowed, inside a chain too, and leaves no trace entry.
-- Writes outside the workspace pass: `outsideCwd` is its own setting and ships as `allow`. A config that wants them checked sets `ask` or `block`.
 - A config file that exists but cannot be read blocks every tool rather than opening the gate.
 - A script on a pipe (`curl … | bash`) asks, and so does a redirect or a here-string; `python job.py` asks each time.
-- Every `ask` asks on every call: nothing is remembered between calls.
 - The local prompt timeout applies to the TUI dialog only. An RPC `select` prompt has no timeout of its own; whether a turn abort closes it depends on the RPC host.
 - Only `bash`, `powershell` and the file tools are inspected.
-- A fact with no fact rule in the config is recorded in the trace and allowed; adding a fact rule makes that kind ask.
+- A fact with no fact rule in the config is recorded in the trace and falls to the default permission (allow in the shipped config); adding a fact rule makes that kind ask.
 - An input that cannot be read asks: `ssh host < /dev/null` asks because `/dev/null` is not a readable file, while `ssh host < empty.txt` passes.
 
 Windows is not verified: path separators and the board's file polling have not been exercised there.
