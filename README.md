@@ -101,19 +101,19 @@ Full reference: [`docs/configuration.md`](docs/configuration.md).
 
 | Ruleset | Guards |
 |---|---|
-| `irreversible` | git history rewrites, `dd of=`, `mkfs*`, `wipefs`, `blkdiscard`, `fdisk`, `shred` |
+| `irreversible` | git history rewrites, `dd of=`, `mkfs`/`mkfs.*`, `wipefs`, `blkdiscard`, `fdisk`, `shred` |
 | `secrets` | `.env` files and private keys |
 | `privilege` | `sudo`, `doas`, `pkexec`, privileged containers, recursive `chmod 777`/`chown` |
-| `bulk-delete` | `rm -r`, `truncate`, `rsync --delete`, `git clean`, stash drop, worktree remove (find/xargs are covered by `dynamic-exec`) |
-| `git-local` | `commit`, `merge`, `reset --hard`, discard, branch and tag delete |
-| `git-remote` | `git push`; `--force-with-lease` stays allowed |
+| `bulk-delete` | `rm -r`, `truncate -s 0`, `rsync --delete`, `git clean -f`, stash drop, worktree remove (find/xargs are covered by `dynamic-exec`) |
+| `git-local` | `commit`, `merge`, `reset --hard`, discard, branch delete (`-D`), tag delete |
+| `git-remote` | `git push`; `--force-with-lease` without `-f`/`--force` stays allowed |
 | `publish` | package publishing, `gh delete` |
 | `database` | `dropdb`, SQL `DROP`/`TRUNCATE`, Redis `FLUSH` |
-| `infra` | terraform, kubectl delete/drain, helm uninstall, docker prune |
+| `infra` | `terraform apply`/`destroy`, kubectl delete/drain, helm uninstall, docker prune |
 | `unreadable` | commands the gate can see but not read: a program name built at runtime, a script file, an inline heredoc, a script on stdin, `-c` code the shell builds, an unparsed shell. A program named by path, a runner's operand and an alias defined in the command are recorded the same way but are not asked by default |
 | `checkpoint` | moments that package a change, so it can still be reviewed: `git add`, `rebase`/`revert`/`cherry-pick`, annotated tags, `gh pr create`/`merge`, `gh release create`, database migrations, `kubectl apply`, `helm upgrade` |
 | `dynamic-exec` | runs another command, or code the gate cannot read — asked, in every preset |
-| `codemode-first` | inline code and in-place rewrites refused — opt-in, no preset |
+| `codemode-first` | code written into the command line refused — opt-in, no preset |
 
 ## Asks addressed to another session
 

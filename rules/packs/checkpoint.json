@@ -1,6 +1,6 @@
 {
   "$schema": "../../schema.json",
-  "description": "Moments that package a change: a commit, a pull request, a migration, an apply. Asking here is about seeing the change while it can still be reviewed, not about damage. Nothing in this pack is unrecoverable; the packs that guard damage stay separate.",
+  "description": "Moments that package a change: staging, a pull request, a migration, an apply. Asking here is about seeing the change while it can still be reviewed, not about damage. Nothing in this pack is unrecoverable; the packs that guard damage stay separate.",
   "commands": {
     "ask": [
       {
