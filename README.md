@@ -68,7 +68,19 @@ Without a UI, a call that would ask is blocked at once unless the session names 
 }
 ```
 
-The shipped defaults, when no file overrides them: `defaultPermission` allows commands and paths, `outsideCwd` allows writes and deletes outside the workspace, and `askTimeoutMs` is 90 seconds. The shipped allow list (`/tmp/**`, `/dev/**`, `~/.pi/agent/**`, `~/.cache/**`, `~/.bun/**`, `~/.npm/**`, `~/.local/share/**`) applies when a config sets `outsideCwd` to `ask` or `block`. Reads outside the workspace are not gated.
+### Shipped defaults
+
+When no config file overrides them:
+
+| Key | Default |
+|---|---|
+| `preset` | `standard` |
+| `defaultPermission` | `allow` for commands and paths |
+| `outsideCwd` | `allow` for writes and deletes outside the workspace |
+| `askTimeoutMs` | 90000 ms (90 seconds) |
+| `enabled` | `true` for commands and paths |
+
+The shipped allow list (`/tmp/**`, `/dev/**`, `~/.pi/agent/**`, `~/.cache/**`, `~/.bun/**`, `~/.npm/**`, `~/.local/share/**`) applies when `outsideCwd` is `ask` or `block`. Reads outside the workspace are not gated.
 
 Full reference: [`docs/configuration.md`](docs/configuration.md).
 
@@ -80,8 +92,6 @@ Full reference: [`docs/configuration.md`](docs/configuration.md).
 | `standard` | `minimal` + `privilege` |
 | `cautious` | `standard` + `bulk-delete`, `database`, `infra`, `git-remote`, `publish` |
 | `paranoid` | `cautious` + `git-local`, `checkpoint` |
-
-The default is `standard`.
 
 ## Rulesets
 
