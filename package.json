@@ -44,13 +44,16 @@
   },
   "scripts": {
     "test": "bun test",
-    "prepublishOnly": "bun test"
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "bun run typecheck && bun test"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*"
   },
   "devDependencies": {
-    "ajv": "^8.17.1"
+    "@types/bun": "^1.4.5",
+    "ajv": "^8.17.1",
+    "typescript": "^7.0.2"
   }
 }

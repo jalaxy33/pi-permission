@@ -143,7 +143,10 @@ Known gaps, as behaviour today:
 
 ```bash
 bun test
+bun run typecheck
 ```
+
+`bun run typecheck` checks `index.ts` and `src/`; the tests run under bun and are not part of it.
 
 `pi-tui`, `pi-coding-agent` and `ajv` are symlinks in `node_modules/`; the first two are peer dependencies that pi provides at runtime.
 

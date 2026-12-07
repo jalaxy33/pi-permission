@@ -1,10 +1,10 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { loadConfig, type ResolvedConfig } from "./src/config";
+import { loadConfig } from "./src/config";
 import { explain, formatExplanation } from "./src/explain";
 import { evaluate } from "./src/gate";
 import { ask, showLocal } from "./src/prompt";
 import { startWatch } from "./src/watch";
-import type { TraceEntry } from "./src/types";
+import type { ResolvedConfig, TraceEntry } from "./src/types";
 
 /** The config entries that produced a decision, as `section:id`. */
 function ruleLabels(entries: TraceEntry[]): string[] {

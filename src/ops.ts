@@ -400,13 +400,13 @@ export function collectTargets(command: string, cwd: string, options: TargetOpti
       redirects: simple.redirects.map((redirect) => ({ ...redirect, target: substitute(redirect.target, vars) })),
     };
     const argv = unlayer(expanded.argv);
-    const args = argv ? parseArgs(argv) : undefined;
-    if (!args) {
+    const args = argv === undefined ? undefined : parseArgs(argv);
+    if (argv === undefined || args === undefined) {
       // A segment with no program word can still write: `> .env`.
       for (const target of redirectTargets(expanded, current)) targets.push(pin(target, current, cwd));
       continue;
     }
-    const peeled = { ...expanded, argv };
+    const peeled: SimpleCommand = { ...expanded, argv };
     for (const target of targetsOf(args, peeled, current)) targets.push(pin(target, current, cwd));
     const script = scriptAfterC(argv);
     const scriptKey = script === undefined ? "" : `${current}\u0000${scriptHash(script)}`;

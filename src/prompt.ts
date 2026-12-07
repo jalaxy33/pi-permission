@@ -28,7 +28,7 @@ export function chooseFromKey(key: string): Choice | undefined {
 }
 
 export interface PromptComponent {
-  render(width: number): string[];
+  render(width: number): readonly string[];
   handleInput(data: string): void;
   invalidate(): void;
 }
@@ -142,7 +142,7 @@ function createPromptComponent(
   };
 
   return {
-    render(width: number): string[] {
+    render(width: number): readonly string[] {
       const w = Math.max(28, width || terminalWidth());
       const inner = Math.max(10, w - 4);
       const rows = numberedRows(command, inner, dim);
