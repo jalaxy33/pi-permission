@@ -112,11 +112,9 @@ An ask can be answered from any session on the machine, so a headless or unatten
 
 A guard, not a sandbox: it reads the command text, and a program's own behaviour is out of reach.
 
-What it does not cover, by design:
-
 - Code the gate cannot read is recorded and passes unless a fact rule asks: `npx`, `uvx`, `make`, `npm run`, `docker run`, a program named by path (`./deploy`), an alias defined in the command, and a command carried in an option, a variable or a git config write (`tar --to-command=…`, `rsync -e …`, `git -c core.pager=…`, `git config core.pager …`, `GIT_PAGER=… git log`), and the paths an archive extraction writes (`tar -xf a.tar`).
 - `at`, `crontab` and `rm` without `-r` are not named by any command rule.
-- Inline code in another language asks as a command, but its paths are invisible to the path rules (`python3 -c …`).
+- Inline code in another language asks as a command, but its paths are invisible to the path rules (`python3 -c …`); `sed '1e …'` runs a command from sed's own language, and an inline script is not parsed (`sed -f` asks about its file).
 - A path built from a variable with no literal part is recorded and passes unless a fact rule asks; one with a literal basename is matched by that basename (`cat "$HOME/.ssh/id_rsa"`).
 - Reads outside the workspace pass; only a path rule stops them.
 - A line of assignments is allowed, inside a chain too, and leaves no trace entry.
@@ -127,10 +125,6 @@ What it does not cover, by design:
 - Only `bash`, `powershell` and the file tools are inspected.
 - A fact with no fact rule in the config is recorded in the trace and allowed; adding a fact rule makes that kind ask.
 - An input that cannot be read asks: `ssh host < /dev/null` asks because `/dev/null` is not a readable file, while `ssh host < empty.txt` passes.
-
-Known gaps, as behaviour today:
-
-- `sed '1e …'` runs a command from sed's own language; `sed -f` asks about its file, an inline script is not parsed.
 
 Windows is not verified: path separators and the board's file polling have not been exercised there.
 
