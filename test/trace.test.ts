@@ -131,6 +131,25 @@ describe("an unreadable fact is decided by a config rule", () => {
     expect(trace.some((entry) => entry.source.kind === "fact" && entry.source.fact === "runner-operand")).toBe(true);
   });
 
+  test("a command carried in an option or a variable is recorded", () => {
+    for (const command of [
+      "tar --to-command='sh -c whoami' -xf a.tar",
+      "rsync -e 'bash -c whoami' a host:b",
+      "git -c core.pager='sh -c whoami' log -1",
+      "GIT_PAGER='sh -c whoami' git log -1",
+    ]) {
+      const { trace, sink } = collect();
+      decide(command, empty, "allow", 0, { trace: sink });
+      const recorded = trace.some((entry) => entry.source.kind === "fact" && entry.source.fact === "option-command");
+      expect([command, recorded]).toEqual([command, true]);
+    }
+    for (const command of ["git -c user.name=x commit -m y", "tar -C dir -xf a.tar"]) {
+      const { trace, sink } = collect();
+      decide(command, empty, "allow", 0, { trace: sink });
+      expect([command, trace.some((entry) => entry.source.kind === "fact")]).toEqual([command, false]);
+    }
+  });
+
   test("an alias defined in the command text is recorded as unread", () => {
     for (const command of [
       "git -c alias.fp='push --force' fp",

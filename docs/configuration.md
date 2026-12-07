@@ -164,6 +164,7 @@ Some commands cannot be read: the program name is built at runtime, or the scrip
 | `program-path` | the program word names a file (`./deploy`, `/usr/local/bin/x`) |
 | `runner-operand` | the program runs what its arguments name (`npx`, `make`, `npm run`, `docker run`) |
 | `alias-definition` | an alias is defined in the command text (`git -c alias.x=…`, `git config alias.x …`, `alias x=…`) |
+| `option-command` | a command is carried in an option or a variable (`tar --to-command=…`, `rsync -e …`, `git -c core.pager=…`, `GIT_PAGER=… cmd`) |
 | `script-file` | a script file is not shell code, or cannot be read (`python job.py`, `bash missing.sh`) |
 | `script-heredoc` | inline code in another language (`python3 - <<'PY'`) |
 | `script-stdin` | the script arrives on stdin: a pipe, `-s`, `-`, `<(…)`, or inline code that also reads stdin |

@@ -2,7 +2,7 @@ import { isAbsolute, resolve } from "node:path";
 import { parseArgs, programWordIndex, type Args } from "./argv";
 import { matchRule } from "./match";
 import { cwdAfter, isSyntaxCheck, scriptAfterC, scriptOptionIndex, SHELLS } from "./ops";
-import { isCodeRunner, runsItsOperands, scriptHash, scriptOperand, STDIN_EXECUTORS } from "./scripts";
+import { commandInOption, isCodeRunner, runsItsOperands, scriptHash, scriptOperand, STDIN_EXECUTORS } from "./scripts";
 import { tokenizeDetailed, type SimpleCommand, type WordMeta } from "./tokenize";
 import { unlayer } from "./unlayer";
 import type { Action, CompiledRule, FactKind, FactRule, GateRules, Section, Trace, Verdict } from "./types";
@@ -340,6 +340,15 @@ export function decide(
         merged,
         askFact(facts, "alias-definition", alias, options.trace, fallback) ?? verdict("allow", false),
       );
+    }
+    if (args) {
+      const optionCommand = commandInOption(args.program, simple.argv);
+      if (optionCommand !== undefined) {
+        mergeInto(
+          merged,
+          askFact(facts, "option-command", optionCommand, options.trace, fallback) ?? verdict("allow", false),
+        );
+      }
     }
     mergeInto(merged, decideOne(argv, rules, fallback, options.trace));
 

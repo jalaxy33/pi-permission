@@ -109,6 +109,48 @@ const OBJECT_WORDS: Record<string, Set<string>> = {
 /** Programs that run the code arriving on stdin: a shell is one of them. */
 export const STDIN_EXECUTORS = new Set(["ssh", "mosh", "at", "batch"]);
 
+/**
+ * Options whose value is a command the program will run, and the variables and
+ * config keys that carry one. This is syntax: it says the text is there, not
+ * whether it runs or what to do about it.
+ */
+const COMMAND_FLAGS: Record<string, Set<string>> = {
+  tar: new Set(["--to-command", "--use-compress-program", "-I"]),
+  rsync: new Set(["-e", "--rsh", "--rsync-path"]),
+};
+
+const COMMAND_CONFIG_KEYS = new Set([
+  "core.pager",
+  "core.editor",
+  "core.sshCommand",
+  "diff.external",
+  "sequence.editor",
+]);
+
+const COMMAND_VARIABLES = new Set(["GIT_PAGER", "PAGER", "GIT_SSH_COMMAND", "GIT_EDITOR", "EDITOR"]);
+
+/** The command hidden in an option value or a variable, if there is one. */
+export function commandInOption(program: string, argv: string[]): string | undefined {
+  const name = normalizeProgram(program).toLowerCase();
+  const flags = COMMAND_FLAGS[name];
+  for (let index = 0; index < argv.length; index += 1) {
+    const token = argv[index] as string;
+    const assignment = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(token);
+    if (assignment && COMMAND_VARIABLES.has(assignment[1] as string)) return token;
+    if (name === "git" && token === "-c") {
+      const value = argv[index + 1] ?? "";
+      const equals = value.indexOf("=");
+      if (COMMAND_CONFIG_KEYS.has(equals < 0 ? value : value.slice(0, equals))) return value;
+    }
+    if (flags === undefined) continue;
+    if (flags.has(token) && index + 1 < argv.length) return `${token} ${argv[index + 1] as string}`;
+    for (const flag of flags) {
+      if (token.startsWith(`${flag}=`)) return token;
+    }
+  }
+  return undefined;
+}
+
 /** Whether this program runs code that came from its own arguments. */
 export function runsItsOperands(program: string, positionals: string[]): boolean {
   const name = normalizeProgram(program).toLowerCase();

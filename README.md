@@ -114,7 +114,7 @@ A guard, not a sandbox: it reads the command text, and a program's own behaviour
 
 What it does not cover, by design:
 
-- Code the gate cannot read is recorded and passes unless a fact rule asks: `npx`, `uvx`, `make`, `npm run`, `docker run`, a program named by path (`./deploy`), an alias defined in the command.
+- Code the gate cannot read is recorded and passes unless a fact rule asks: `npx`, `uvx`, `make`, `npm run`, `docker run`, a program named by path (`./deploy`), an alias defined in the command, and a command carried in an option or a variable (`tar --to-command=…`, `rsync -e …`, `git -c core.pager=…`, `GIT_PAGER=… git log`).
 - `at`, `crontab` and `rm` without `-r` are not named by any command rule.
 - Inline code in another language asks as a command, but its paths are invisible to the path rules (`python3 -c …`).
 - Reads outside the workspace pass; only a path rule stops them.
@@ -133,8 +133,8 @@ Known gaps, as behaviour today:
 - `at -f script` and `crontab file` do not read the script they name.
 - A path built from a variable with no literal basename is not recorded: `cat "$KEY"` passes, while `cat "$HOME/.ssh/id_rsa"` is matched by its basename.
 - `tar -C dir` is an ordinary operand; the parameter table covers only `dd`, `curl`, `openssl`, `unzip` and `git clone`.
-- A command in an option value is not recorded: `git -c core.pager=…`, `tar --to-command=…`, `tar --use-compress-program=…`, `rsync -e …`, `GIT_PAGER=… git log`.
 - `awk -f`, `sed -f` and `vim -S` name a program file nobody reads; `sed '1e …'` runs a command from sed's own language.
+- `git config core.pager …` writes the setting; the command it names runs later and is never read.
 - `ssh host < /dev/null` asks, because the input cannot be read.
 - Windows and `pi update` are not verified.
 

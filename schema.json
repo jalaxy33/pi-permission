@@ -209,6 +209,7 @@
           "description": "One value per code path that produces an unreadable fact.",
           "enum": [
             "alias-definition",
+            "option-command",
             "program-name",
             "program-path",
             "runner-operand",
