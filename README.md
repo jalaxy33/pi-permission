@@ -31,7 +31,7 @@ Then run `/reload`.
 
 A prompt in a session that was named to answer someone else's ask offers allow or deny only.
 
-A local prompt with no input for `askTimeoutMs` (90 seconds by default) closes and blocks with `confirmation failed`; any key restarts the clock. The call is not run.
+A TUI prompt with no input for `askTimeoutMs` (90 seconds by default) closes and blocks with `confirmation failed`; any key restarts the clock. The call is not performed.
 
 Without a UI, a call that would ask is blocked at once unless the session names another session to answer it.
 
@@ -102,11 +102,11 @@ The default is `standard`.
 
 ## Asks addressed to another session
 
-An ask is answered where it is raised: in this session's prompt, or blocked at once when no dialog is available and the agent asks you.
+By default, an ask is answered where it is raised: in this session's prompt, or blocked at once when no dialog is available and the agent asks you.
 
 - `PI_PERMISSION_ASK_TO=<session id>` names the session that answers this session's asks. Unset or empty keeps the ask here. The question goes to `~/.pi/agent/permission/board` (`PI_PERMISSION_BOARD` points that elsewhere), and only the named session is offered it.
 - The value is the answering session's id: a launcher that starts a pi process sets its own; a shell command run by pi can copy `PI_SESSION_ID`.
-- The named session must be running this extension. If it is not there, or does not answer within `askTimeoutMs` (90 seconds by default), the ask is withdrawn and blocked, never allowed by timeout.
+- The named session must be running this extension and be able to show prompts. If it is not there, or does not answer within `askTimeoutMs` (90 seconds by default), the ask is withdrawn and blocked, never allowed by timeout.
 - The prompt names where it came from: the asking session's id, cwd and mode.
 - The prompt in the named session offers allow or deny. Deny and stop is offered only in the session that raised the ask.
 - Only an answer carrying the named session's id counts. Any other answer is ignored, and the first answer ends the question.
@@ -129,7 +129,7 @@ A guard, not a sandbox: it reads the command text, and a program's own behaviour
 - A config file that exists but cannot be read blocks every tool rather than opening the gate.
 - A script on a pipe (`curl … | bash`) asks, and so does a redirect or a here-string; `python job.py` asks each time.
 - Every `ask` asks on every call: nothing is remembered between calls.
-- The local prompt timeout applies to the TUI dialog only. An RPC `select` prompt has no timeout of its own; it ends when the turn is aborted.
+- The local prompt timeout applies to the TUI dialog only. An RPC `select` prompt has no timeout of its own; whether a turn abort closes it depends on the RPC host.
 - Only `bash`, `powershell` and the file tools are inspected.
 - A fact with no fact rule in the config is recorded in the trace and allowed; adding a fact rule makes that kind ask.
 - An input that cannot be read asks: `ssh host < /dev/null` asks because `/dev/null` is not a readable file, while `ssh host < empty.txt` passes.

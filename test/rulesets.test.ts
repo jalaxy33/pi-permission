@@ -228,6 +228,13 @@ describe("ruleset files and definitions", () => {
     expect(config.fatal).toContain("a ruleset must not contain");
   });
 
+  test("a ruleset cannot carry askTimeoutMs", () => {
+    const item = project();
+    item.config({ rulesets: { mine: { askTimeoutMs: 10_000 } as never }, include: ["mine"] });
+    const config = item.load();
+    expect(config.fatal).toContain("a ruleset must not contain");
+  });
+
   test("redefining a shipped ruleset warns and replaces it", () => {
     const item = project();
     item.config({

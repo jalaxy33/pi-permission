@@ -19,7 +19,7 @@ What merges how:
 | `preset` | single value; the last file that declares it wins |
 | `include` | single list; the last file that declares it replaces the whole list |
 | config `commands` / `paths` | by rule id; a later file replaces an earlier rule |
-| `defaultPermission`, `outsideCwd`, `enabled` | by key; a later file wins |
+| `defaultPermission`, `outsideCwd`, `enabled`, `askTimeoutMs` | by key; a later file wins |
 
 A config rule with the same `id` as a bundled rule replaces it. Moving a `deny` rule to `ask` or `allow` is reported.
 
@@ -55,7 +55,7 @@ A leaf bundle of rules:
 }
 ```
 
-A ruleset file may contain only `description`, `commands` and `paths` (plus `$schema`). A config field such as `include` in a ruleset file is an error. A ruleset never references another ruleset.
+A ruleset file may contain only `description`, `commands`, `paths` and `facts` (plus `$schema`). A config field such as `include` in a ruleset file is an error. A ruleset never references another ruleset.
 
 Named rulesets are defined in a config file, either inline or as a path:
 
@@ -278,10 +278,10 @@ Both default to `true`. Turning `paths` off skips path rules and the path fallba
 
 How long a confirmation waits, in milliseconds. The default is 90000; the last config that sets it wins. It bounds two things:
 
-- A local prompt: after this long without input it closes and the call is blocked with `confirmation failed`; the call is not run, and the agent is told to ask the user. Any input restarts the clock. Only the TUI custom prompt is bounded; an RPC `select` prompt is not.
+- A local prompt: after this long without input it closes and the call is blocked with `confirmation failed`; the call is not performed, and the agent is told to ask the user. Any input restarts the clock. Only the TUI custom prompt is bounded; an RPC `select` prompt is not.
 - A delivered ask: the asking session waits this long for the named session, and the answering session stops offering the question after this long.
 
-It must be a positive integer. A bad value is reported as a warning and the previous value stays.
+It must be a positive integer. A bad value is reported as a warning and the previous value stays. Config-level only: a ruleset that carries it is rejected.
 
 ## Diagnostics
 
@@ -302,6 +302,7 @@ Warnings:
 - a shadowed ruleset id;
 - a config rule that moves a bundled `deny` rule to `ask` or `allow`;
 - an unknown field name;
+- an `askTimeoutMs` that is not a positive integer;
 - a bad `argvRegex` (the rule is dropped);
 - `presets` in a user file (ignored; presets are shipped only).
 

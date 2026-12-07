@@ -78,6 +78,7 @@ const CONFIG_ONLY = [
   "defaultPermission",
   "outsideCwd",
   "enabled",
+  "askTimeoutMs",
 ] as const;
 
 function forbiddenField(value: Record<string, unknown>): string | undefined {
