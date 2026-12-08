@@ -117,6 +117,8 @@ Full reference: [`docs/configuration.md`](docs/configuration.md).
 | `dynamic-exec` | runs another command in a shape the gate cannot peel: `eval`, `source`, `xargs`, `find -exec`, `bun x`, a shell the gate does not parse |
 | `remote-exec` | runs a command on another machine or inside a container: `ssh`, `docker exec`, `kubectl exec`, `docker compose run` |
 | `runtime-args` | builds the arguments at runtime: `xargs`, `parallel` |
+| `opaque` | **opt-in**: refuses code written into a command or a stream (`python3 -c'…'`, a heredoc, a script on stdin, shell code the gate builds). A file stays an ask, and `instead` names the three ways out |
+| `no-inplace` | **opt-in**: refuses `sed -i`, `perl -i`, `vim -c`/`+cmd`, `ed`/`ex`, `awk -i`: they rewrite a file without showing what changed |
 
 ## Asks addressed to another session
 

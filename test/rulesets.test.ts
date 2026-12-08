@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { decide } from "../src/decide";
 import { defaultConfigPath, readJson } from "../src/rulesets";
 import { cleanup, workspace } from "./support";
 
@@ -40,6 +41,8 @@ describe("shipped index", () => {
       "migrate",
       "deploy",
       "remote-write",
+      "opaque",
+      "no-inplace",
     ]);
     expect(builtin.preset).toBe("standard");
   });
@@ -366,5 +369,43 @@ describe("config rules", () => {
     expect(ids(config.commands.ask)).toContain("sudo");
     expect(ids(config.commands.allow)).not.toContain("sudo");
     expect(config.warnings).toEqual([]);
+  });
+});
+
+describe("the refusing rulesets are opt-in", () => {
+  test("opaque refuses code written into a command, and leaves a file alone", () => {
+    const bare = project();
+    bare.config({ preset: "paranoid" });
+    const before = bare.load();
+    const verdict = (config: ReturnType<typeof bare.load>, command: string) =>
+      decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts }).action;
+    expect(verdict(before, "python3 -c'print(1)'")).toBe("ask");
+    expect(verdict(before, "python3 job.py")).toBe("ask");
+
+    const strict = project();
+    strict.config({ preset: "paranoid", include: ["opaque"] });
+    const after = strict.load();
+    expect(after.warnings).toEqual([]);
+    expect(verdict(after, "python3 -c'print(1)'")).toBe("deny");
+    expect(verdict(after, "python3 - <<'PY'\nprint(1)\nPY")).toBe("deny");
+    // A file can be shown and reviewed, so it stays an ask.
+    expect(verdict(after, "python3 job.py")).toBe("ask");
+    // Work behind a program has no readable form; it is not refused.
+    expect(verdict(after, "npx cowsay hi")).toBe("allow");
+  });
+
+  test("no-inplace refuses the tools that rewrite a file unseen", () => {
+    const item = project();
+    item.config({ preset: "paranoid", include: ["no-inplace"] });
+    const config = item.load();
+    expect(config.warnings).toEqual([]);
+    for (const command of ["sed -i 's/a/b/' f", "perl -i -pe 's/a/b/' f", "vim -c 'wq' f", "ed f"]) {
+      expect(decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts }).action).toBe(
+        "deny",
+      );
+    }
+    expect(decide("sed -n 'p' f", config.commands, config.defaultPermission.commands, 0, { facts: config.facts }).action).toBe(
+      "allow",
+    );
   });
 });

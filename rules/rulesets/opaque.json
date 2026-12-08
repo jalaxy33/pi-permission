@@ -1,0 +1,14 @@
+{
+  "$schema": "../../schema.json",
+  "description": "Refuses code written into a command or a stream: the gate cannot read it, so it cannot be judged. A file can be shown and reviewed; a shell script is read line by line; codemode runs the same work through calls the gate checks.",
+  "facts": {
+    "deny": [
+      {
+        "id": "no-opaque-inline",
+        "fact": "opaque-inline",
+        "reason": "code the gate cannot read",
+        "instead": "Put the logic in a file the ask can show, rewrite it as a shell script, or use codemode."
+      }
+    ]
+  }
+}

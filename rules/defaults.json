@@ -17,7 +17,9 @@
     "git-state": "./rulesets/git-state.json",
     "migrate": "./rulesets/migrate.json",
     "deploy": "./rulesets/deploy.json",
-    "remote-write": "./rulesets/remote-write.json"
+    "remote-write": "./rulesets/remote-write.json",
+    "opaque": "./rulesets/opaque.json",
+    "no-inplace": "./rulesets/no-inplace.json"
   },
   "presets": {
     "minimal": {
