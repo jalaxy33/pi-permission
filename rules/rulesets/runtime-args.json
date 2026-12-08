@@ -1,0 +1,31 @@
+{
+  "$schema": "../../schema.json",
+  "description": "Builds the command it runs at runtime.",
+  "commands": {
+    "ask": [
+      {
+        "id": "exec-runtime-args",
+        "program": [
+          "xargs",
+          "parallel"
+        ],
+        "reason": "builds the command's arguments at runtime"
+      },
+      {
+        "id": "exec-tree",
+        "program": [
+          "find",
+          "gfind"
+        ],
+        "anyFlag": [
+          "-exec",
+          "-execdir",
+          "-ok",
+          "-okdir",
+          "-delete"
+        ],
+        "reason": "runs commands while walking the tree"
+      }
+    ]
+  }
+}

@@ -13,7 +13,9 @@
     "infra": "./rulesets/infra.json",
     "checkpoint": "./rulesets/checkpoint.json",
     "unreadable": "./rulesets/unreadable.json",
-    "dynamic-exec": "./rulesets/dynamic-exec.json"
+    "dynamic-exec": "./rulesets/dynamic-exec.json",
+    "remote-exec": "./rulesets/remote-exec.json",
+    "runtime-args": "./rulesets/runtime-args.json"
   },
   "presets": {
     "minimal": {
@@ -23,7 +25,9 @@
         "irreversible",
         "secrets",
         "unreadable",
-        "dynamic-exec"
+        "dynamic-exec",
+        "remote-exec",
+        "runtime-args"
       ]
     },
     "standard": {
@@ -34,7 +38,9 @@
         "secrets",
         "privilege",
         "unreadable",
-        "dynamic-exec"
+        "dynamic-exec",
+        "remote-exec",
+        "runtime-args"
       ]
     },
     "cautious": {
@@ -50,7 +56,9 @@
         "git-remote",
         "publish",
         "unreadable",
-        "dynamic-exec"
+        "dynamic-exec",
+        "remote-exec",
+        "runtime-args"
       ]
     },
     "paranoid": {
@@ -68,7 +76,9 @@
         "git-local",
         "checkpoint",
         "unreadable",
-        "dynamic-exec"
+        "dynamic-exec",
+        "remote-exec",
+        "runtime-args"
       ]
     }
   },

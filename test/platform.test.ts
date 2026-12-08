@@ -93,7 +93,7 @@ describe("the powershell tool is not parsed", () => {
     );
     expect(decision.kind).toBe("prompt");
     if (decision.kind === "prompt") {
-      expect(decision.reason).toContain("not parsed");
+      expect(decision.reason).toContain("code the gate cannot read");
     }
   });
 

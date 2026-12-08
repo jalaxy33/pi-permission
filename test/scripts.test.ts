@@ -206,12 +206,16 @@ describe("code the runner wrote into its own command", () => {
   const factsOf = (command: string): string[] => {
     const seen: TraceEntry[] = [];
     evaluate(config, "bash", { command }, item.project, (entry) => seen.push(entry));
-    return seen.filter((entry) => entry.source.kind === "fact").map((entry) => (entry.source as { fact: string }).fact);
+    return seen.map((entry) =>
+      entry.source.kind === "fact" ? entry.source.fact : entry.source.kind === "rule" ? entry.source.id : entry.source.kind,
+    );
   };
 
   test("inline code is recorded, however it is written", () => {
     for (const command of ["python3 -c'print(1)'", "python3 -c 'print(1)'", "node --eval '1'", "perl -E'1'", "deno eval 'x'"]) {
-      expect(factsOf(command)).toContain("script-inline");
+      // The shipped ruleset binds the group, so the trace names the rule that
+      // decided it rather than the bare fact.
+      expect(factsOf(command)).toContain("unreadable-opaque");
     }
   });
 
@@ -221,13 +225,13 @@ describe("code the runner wrote into its own command", () => {
     expect(factsOf("node --require ./p.js app.js")).toContain("script-module");
     // The file the runner also names is still decided on its own.
     const decision = evaluate(config, "bash", { command: "node --require ./p.js app.js" }, item.project);
-    expect(decision).toMatchObject({ kind: "prompt", reason: "this script is not shell code" });
+    expect(decision).toMatchObject({ kind: "prompt", reason: "code the gate cannot read" });
   });
 
   test("one command can carry a module and inline code", () => {
     const facts = factsOf("ruby -rjson -e'puts 1'");
     expect(facts).toContain("script-module");
-    expect(facts).toContain("script-inline");
+    expect(facts).toContain("unreadable-opaque");
   });
 
   test("a group rule covers both new kinds", () => {

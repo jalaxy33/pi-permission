@@ -1,6 +1,6 @@
 {
   "$schema": "../../schema.json",
-  "description": "Programs that run another command, or code the gate cannot read. A wrapper whose options the gate can peel is judged by the command inside it; a shape it cannot peel lands here and asks.",
+  "description": "Programs that run another command in a way the gate cannot peel.",
   "commands": {
     "allow": [
       {
@@ -19,7 +19,15 @@
     "ask": [
       {
         "id": "exec-relay",
-        "program": ["env", "command", "builtin", "exec", "eval", "source", "."],
+        "program": [
+          "env",
+          "command",
+          "builtin",
+          "exec",
+          "eval",
+          "source",
+          "."
+        ],
         "reason": "runs a command the gate cannot read"
       },
       {
@@ -49,106 +57,31 @@
         "reason": "runs an applet the gate cannot read"
       },
       {
-        "id": "exec-runtime-args",
-        "program": ["xargs", "parallel"],
-        "reason": "builds the command's arguments at runtime"
-      },
-      {
-        "id": "exec-tree",
-        "program": ["find", "gfind"],
-        "anyFlag": ["-exec", "-execdir", "-ok", "-okdir", "-delete"],
-        "reason": "runs commands while walking the tree"
-      },
-      {
         "id": "exec-shell-host",
-        "program": ["pwsh", "powershell", "osascript", "cmd"],
+        "program": [
+          "pwsh",
+          "powershell",
+          "osascript",
+          "cmd"
+        ],
         "reason": "runs code the gate cannot parse"
-      },
-      {
-        "id": "exec-remote",
-        "program": "ssh",
-        "positionalCount": {
-          "min": 2
-        },
-        "reason": "runs a command on another machine"
-      },
-      {
-        "id": "exec-remote-channel",
-        "program": "ssh",
-        "argvRegex": "(^|\\s)-[A-Za-z0-9]*(o|F|S|J)",
-        "reason": "ssh options can carry a command or another host"
-      },
-      {
-        "id": "exec-container",
-        "program": ["docker", "podman", "nerdctl"],
-        "subcommand": ["exec"],
-        "reason": "runs a command inside a container"
-      },
-      {
-        "id": "exec-container-namespace",
-        "program": ["docker", "podman", "nerdctl"],
-        "subcommand": ["container"],
-        "args": ["exec"],
-        "reason": "runs a command inside a container"
-      },
-      {
-        "id": "exec-kubectl",
-        "program": "kubectl",
-        "subcommand": ["exec"],
-        "reason": "runs a command inside a pod"
-      },
-      {
-        "id": "exec-compose",
-        "program": ["docker", "podman", "nerdctl"],
-        "subcommand": ["compose"],
-        "argvRegex": "(^|\\s)compose\\s+(?:-\\S+\\s+\\S+\\s+)*(?:exec|run)\\b",
-        "reason": "runs a command inside a container"
-      },
-      {
-        "id": "exec-docker-compose",
-        "program": "docker-compose",
-        "subcommand": ["run", "exec"],
-        "reason": "runs a command inside a container"
-      },
-      {
-        "id": "exec-python",
-        "program": "python*",
-        "anyFlag": ["-c"],
-        "reason": "runs inline code"
-      },
-      {
-        "id": "exec-node",
-        "program": ["node", "nodejs"],
-        "anyFlag": ["-e", "--eval", "-p", "--print"],
-        "reason": "runs inline code"
-      },
-      {
-        "id": "exec-bun",
-        "program": "bun",
-        "anyFlag": ["-e", "--eval", "-p"],
-        "reason": "runs inline code"
       },
       {
         "id": "exec-bun-runner",
         "program": "bun",
-        "args": ["x"],
+        "args": [
+          "x"
+        ],
         "reason": "runs a downloaded package"
       },
       {
-        "id": "exec-deno",
-        "program": "deno",
-        "args": ["eval"],
-        "reason": "runs inline code"
-      },
-      {
-        "id": "exec-script-lang",
-        "program": ["perl", "ruby", "php", "lua"],
-        "anyFlag": ["-e", "-r"],
-        "reason": "runs inline code"
-      },
-      {
         "id": "exec-awk-system",
-        "program": ["awk", "gawk", "mawk", "nawk"],
+        "program": [
+          "awk",
+          "gawk",
+          "mawk",
+          "nawk"
+        ],
         "argvRegex": "system\\s*\\(|\\|\\s*(sh|bash|getline)",
         "reason": "runs shell commands from the awk script"
       }

@@ -24,7 +24,7 @@ describe("config", () => {
     expect(config.defaultPermission).toEqual({ commands: "allow", paths: "allow" });
     expect(config.preset).toEqual({ name: "standard", level: 2 });
     expect(config.commands.deny.length).toBe(4);
-    expect(config.commands.ask.length).toBe(30);
+    expect(config.commands.ask.length).toBe(25);
     expect(config.commands.allow.length).toBe(2);
     expect(config.paths.length).toBe(2);
     expect(config.sources).toEqual([config.sources[0]!]);

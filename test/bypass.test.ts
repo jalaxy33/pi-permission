@@ -67,8 +67,10 @@ describe("inline code the gate cannot read", () => {
     expect(action("perl -e'print 1'")).toBe("ask");
     expect(action("ruby -e'puts 1'")).toBe("ask");
     expect(action("fish -c'git filter-repo --help'")).toBe("deny");
-    // `bash -c'…'` is not a command bash runs, so the gate does not invent one.
+    // `bash -c'…'` is not a command bash runs, and `node -e'…'` is not one node
+    // runs either: the gate does not invent a command the program rejects.
     expect(action("bash -c'git filter-repo --help'")).toBe("allow");
+    expect(action("node -e'1'")).toBe("allow");
   });
 
   test("a project script is an opaque input, a test runner is not", () => {

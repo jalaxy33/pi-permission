@@ -110,9 +110,11 @@ Full reference: [`docs/configuration.md`](docs/configuration.md).
 | `publish` | package publishing, `gh delete` |
 | `database` | `dropdb`, SQL `DROP`/`TRUNCATE`, Redis `FLUSH` |
 | `infra` | `terraform apply`/`destroy`, kubectl delete/drain, helm uninstall, docker prune |
-| `unreadable` | commands the gate can see but not read: a program name built at runtime, a script file, an inline heredoc, a script on stdin, `-c` code the shell builds, an unparsed shell. The facts without a rule are recorded the same way and fall to the default permission |
+| `unreadable` | commands the gate can see but not read: a program name built at runtime, code written into the command (`python3 -c'…'`), a script file, an inline heredoc, a script on stdin, `-c` code the shell builds, an unparsed shell. One rule names the `opaque-code` group; the facts outside it are recorded the same way and fall to the default permission |
 | `checkpoint` | moments that package a change, so it can still be reviewed: `git add -f`, `rebase`/`revert`/`cherry-pick`, annotated tags, `gh pr create`/`merge`, `gh release create`, database migrations, `kubectl apply`, `helm upgrade` |
-| `dynamic-exec` | runs another command, or code the gate cannot read — asked, in every preset |
+| `dynamic-exec` | runs another command in a shape the gate cannot peel: `eval`, `source`, `xargs`, `find -exec`, `bun x`, a shell the gate does not parse |
+| `remote-exec` | runs a command on another machine or inside a container: `ssh`, `docker exec`, `kubectl exec`, `docker compose run` |
+| `runtime-args` | builds the arguments at runtime: `xargs`, `parallel` |
 
 ## Asks addressed to another session
 

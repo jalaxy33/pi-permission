@@ -36,6 +36,8 @@ describe("shipped index", () => {
       "checkpoint",
       "unreadable",
       "dynamic-exec",
+      "remote-exec",
+      "runtime-args",
     ]);
     expect(builtin.preset).toBe("standard");
   });
@@ -75,7 +77,15 @@ describe("shipped index", () => {
     expect(ids(config.commands.ask)).not.toContain("git-push");
     expect(ids(config.commands.ask)).not.toContain("git-commit");
     expect(ids(config.paths)).toEqual(["secrets-env", "private-keys"]);
-    expect(config.rulesets.map((entry) => entry.id)).toEqual(["irreversible", "secrets", "privilege", "unreadable", "dynamic-exec"]);
+    expect(config.rulesets.map((entry) => entry.id)).toEqual([
+      "irreversible",
+      "secrets",
+      "privilege",
+      "unreadable",
+      "dynamic-exec",
+      "remote-exec",
+      "runtime-args",
+    ]);
   });
 });
 
@@ -164,6 +174,8 @@ describe("composition", () => {
       "privilege",
       "unreadable",
       "dynamic-exec",
+      "remote-exec",
+      "runtime-args",
       "git-remote",
     ]);
     expect(ids(config.commands.ask)).toContain("git-push");

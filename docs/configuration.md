@@ -211,7 +211,7 @@ A group says which facts a rule covers, never what to do with them: the section 
 - With no fact rule the fact is still recorded in the trace, and the command is judged by the command rules alone: an empty config with `commands: "allow"` asks nothing.
 - Facts are part of command gating: `enabled.commands: false` turns them off with the command rules.
 - `path-variable` and `option-path` are decided by the fact rules as well: a rule that names one of them asks or refuses where the path shows up, and the default permission closes the case when no rule names it.
-- `unreadable` carries a rule for each fact that asks. The fact kinds it does not bind are recorded the same way and fall to the default permission until a rule names them; remove a rule by id, or the whole ruleset from the preset.
+- `unreadable` binds one group rule, `opaque-code`, so every form the gate cannot read is asked in one place. The fact kinds outside that group are recorded the same way and fall to the default permission until a rule names them; a kind inside the group cannot be removed on its own, only the group rule with the whole ruleset.
 - An ask that names a script file shows a preview of it: the first lines, numbered, and how many it did not show. `powershell` text is recorded the same way; a fact rule may refuse it, and then the call is blocked instead of asked.
 - An unknown `fact` value is fatal: the loader reports it and every gated tool is blocked, because a rule nobody can honor would otherwise loosen the gate silently.
 
