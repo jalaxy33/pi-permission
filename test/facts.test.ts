@@ -205,6 +205,22 @@ describe("a fact rule may name a group of facts", () => {
     expect(coversFact("no-such-group", "script-file")).toBe(false);
   });
 
+  test("a word the shell builds is asked about under every preset", () => {
+    // In `unread-work` instead, the loss would fall to the default permission
+    // and every preset would let it through.
+    expect(coversFact("opaque-code", "runtime-word")).toBe(true);
+    expect(coversFact("unread-work", "runtime-word")).toBe(false);
+    const item = workspace("pi-permission-built-word-");
+    created.push(item);
+    for (const preset of ["minimal", "standard", "cautious", "paranoid"]) {
+      item.config({ preset });
+      const config = item.load();
+      expect(evaluate(config, "bash", { command: "git $(printf push) --force" }, item.project)).toMatchObject({
+        kind: "prompt",
+      });
+    }
+  });
+
   test("one group rule replaces a rule per kind", () => {
     const item = project({ facts: { ask: [fact("ask-opaque", "opaque-code")] } });
     const config = item.load();

@@ -325,3 +325,19 @@ describe("a program file named by an option", () => {
     expect(programFile("sed", ["sed", "-frules.sed", "f"], ["f"])).toBe("rules.sed");
   });
 });
+
+describe("a scheduler that runs the file it names", () => {
+  test("the body is judged like a command line", () => {
+    // The reason is the body's own: a script-file fact would say "code the gate
+    // cannot read" instead.
+    expect(gate("at -f danger.sh now")).toMatchObject({ kind: "prompt", reason: "recursive delete" });
+    expect(gate("batch -f danger.sh now")).toMatchObject({ kind: "prompt", reason: "recursive delete" });
+    // A readable body that says nothing dangerous is allowed, which a recorded
+    // script file never is.
+    expect(action("at -f deploy.sh now")).toBe("allow");
+  });
+
+  test("a file the gate cannot read falls back to script-file", () => {
+    expect(gate("at -f missing.sh now")).toMatchObject({ kind: "prompt", reason: "code the gate cannot read" });
+  });
+});
