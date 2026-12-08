@@ -200,3 +200,50 @@ describe("defaultPermission.commands", () => {
     expect(verdict.reasons).toEqual(["no command rule allows mytool", "privilege escalation"]);
   });
 });
+
+describe("a word the shell builds", () => {
+  const run = (command: string) =>
+    decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts });
+
+  test("is asked about where a rule or a reader needs it", () => {
+    // The word was deleted, so the subcommand rule could not decide.
+    expect(run("git $(printf filter-repo) --force").action).toBe("ask");
+    expect(run("git $(printf push) --force").action).toBe("ask");
+    // `-c` was built at runtime, so the script was never read.
+    expect(run("bash $(printf -- -c) 'rm -rf build'").action).toBe("ask");
+    // The value of an option the gate reads.
+    expect(run("sed -f $(printf x) f").action).toBe("ask");
+    // A redirect target the shell builds.
+    expect(run("echo hi > $(rm -rf build)").action).toBe("ask");
+  });
+
+  test("keeps the words after it in the option they belong to", () => {
+    expect(run("git -C /repo push --force").action).toBe("ask");
+    expect(run("git -C $(pwd) push --force").action).toBe("ask");
+  });
+
+  test("is left to the default where the gate reads nothing", () => {
+    const trace: TraceEntry[] = [];
+    const verdict = decide("echo $(date)", config.commands, config.defaultPermission.commands, 0, {
+      facts: config.facts,
+      trace: (entry) => trace.push(entry),
+    });
+    expect(verdict.action).toBe("allow");
+    expect(trace.some((entry) => entry.source.kind === "fact")).toBe(false);
+  });
+});
+
+describe("a trap body", () => {
+  test("is judged like a command line", () => {
+    expect(action("trap 'rm -rf build' EXIT")).toBe("ask");
+    expect(action("bash -c \"trap 'rm -rf build' EXIT\"")).toBe("ask");
+    expect(action("set -e; trap 'rm -rf build' EXIT")).toBe("ask");
+  });
+
+  test("is skipped where the shell reads none", () => {
+    expect(action("trap - EXIT")).toBe("allow");
+    expect(action("trap '' EXIT")).toBe("allow");
+    expect(action("trap -l")).toBe("allow");
+    expect(action("trap -p EXIT")).toBe("allow");
+  });
+});

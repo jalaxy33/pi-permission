@@ -2,12 +2,19 @@
 
 import { optionValue } from "./options";
 import { normalizeProgram } from "./program";
+import { isRuntimeWord, visible } from "./tokenize";
 
 export interface Args {
   program: string;
   positional: string[];
   flags: Set<string>;
+  /** The argv as text, with a runtime word written `$(…)`. */
   joined: string;
+  /**
+   * Positions of the words the shell builds at runtime. A rule that reads text
+   * (`argvRegex`) cannot see across one, so the gate does not match it there.
+   */
+  dynamic: number[];
 }
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
@@ -35,12 +42,14 @@ export function parseArgs(argv: string[]): Args | undefined {
 
   const positional: string[] = [];
   const flags = new Set<string>();
+  const dynamic: number[] = [];
   let afterDoubleDash = false;
 
   for (let i = head.index + 1; i < argv.length; i++) {
     const token = argv[i] as string;
+    if (isRuntimeWord(token)) dynamic.push(i);
     if (afterDoubleDash) {
-      positional.push(token);
+      if (!isRuntimeWord(token)) positional.push(token);
       continue;
     }
     if (token === "--") {
@@ -59,7 +68,10 @@ export function parseArgs(argv: string[]): Args | undefined {
         for (const letter of option.letters) flags.add(letter);
         // The value is the next word; the word after an attached value is an
         // operand like any other.
-        if (option.takesWord) i += 1;
+        if (option.takesWord) {
+          if (isRuntimeWord(argv[i + 1] ?? "")) dynamic.push(i + 1);
+          i += 1;
+        }
         continue;
       }
       if (/^-[A-Za-z0-9]+$/.test(token)) {
@@ -67,8 +79,8 @@ export function parseArgs(argv: string[]): Args | undefined {
       }
       continue;
     }
-    positional.push(token);
+    if (!isRuntimeWord(token)) positional.push(token);
   }
 
-  return { program: head.program, positional, flags, joined: argv.join(" ") };
+  return { program: head.program, positional, flags, joined: visible(argv).join(" "), dynamic };
 }

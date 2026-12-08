@@ -48,6 +48,22 @@ export interface Tokenized {
   hazards: string[];
 }
 
+/**
+ * The word a substitution leaves behind. The shell builds the word at runtime,
+ * so the gate has no text for it; the slot stays so every word after it keeps
+ * its position. NUL never survives execve, so no command can spell this word.
+ */
+export const RUNTIME_WORD = "\u0000runtime-word\u0000";
+
+export function isRuntimeWord(word: string): boolean {
+  return word.includes(RUNTIME_WORD);
+}
+
+/** The words as a person reads them, with a runtime word shown as `$(…)`. */
+export function visible(argv: string[]): string[] {
+  return argv.map((word) => (isRuntimeWord(word) ? "$(…)" : word));
+}
+
 const BLANK = /\s/;
 
 function isSeparator(ch: string): boolean {
@@ -281,6 +297,14 @@ export function tokenizeDetailed(input: string): Tokenized {
     }
   };
 
+  // A whole-word substitution has no text: the slot keeps its place so the
+  // words after it are read where they are written.
+  const pushRuntimeWord = () => {
+    flushWord();
+    argv.push(RUNTIME_WORD);
+    words.push({ ...blankMeta(), expansion: true });
+  };
+
   // `2>file` names a descriptor; that digit is not an argument.
   const dropFileDescriptor = () => {
     if (inWord && /^\d+$/.test(word)) {
@@ -309,6 +333,11 @@ export function tokenizeDetailed(input: string): Tokenized {
     words = [];
     redirects = [];
     processSub = false;
+    // A substitution that ended the segment leaves no word behind: without
+    // this, its expansion mark lands on the next command's first word.
+    word = "";
+    meta = blankMeta();
+    inWord = false;
   };
 
   // Skip to the end of a pending heredoc body, keeping the body text.
@@ -342,6 +371,22 @@ export function tokenizeDetailed(input: string): Tokenized {
         target += quoted.text;
         found.push(...quoted.subs);
         i = quoted.next;
+        continue;
+      }
+      // `> $(cmd)` writes wherever the shell decides: the target is not readable
+      // text, but the command inside it still runs.
+      const sub = ch === "$" && input[i + 1] === "(" && input[i + 2] !== "(" ? scanParen(input, i + 1) : undefined;
+      if (sub) {
+        found.push(sub.inner);
+        target += RUNTIME_WORD;
+        i = sub.next;
+        continue;
+      }
+      const backtick = ch === "`" ? scanBacktick(input, i) : undefined;
+      if (backtick) {
+        found.push(backtick.inner);
+        target += RUNTIME_WORD;
+        i = backtick.next;
         continue;
       }
       target += ch;
@@ -387,7 +432,8 @@ export function tokenizeDetailed(input: string): Tokenized {
         continue;
       }
       subs.push(found.inner);
-      meta.expansion = true;
+      if (inWord) meta.expansion = true;
+      else pushRuntimeWord();
       i = found.next;
       continue;
     }
@@ -426,7 +472,8 @@ export function tokenizeDetailed(input: string): Tokenized {
         continue;
       }
       subs.push(found.inner);
-      meta.expansion = true;
+      if (inWord) meta.expansion = true;
+      else pushRuntimeWord();
       i = found.next;
       continue;
     }
@@ -440,7 +487,8 @@ export function tokenizeDetailed(input: string): Tokenized {
         continue;
       }
       subs.push(found.inner);
-      meta.expansion = true;
+      if (inWord) meta.expansion = true;
+      else pushRuntimeWord();
       processSub = true;
       i = found.next;
       continue;

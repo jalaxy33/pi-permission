@@ -134,7 +134,7 @@ Matching notes:
 - `args` matches any positional, so for programs without a value-flag table it also matches flag values. Use it for operands, not for subcommands.
 - One string can hold several commands (`&&`, `;`, `|`, substitutions); the strictest verdict wins.
 - `sh -c '...'` and other shell `-c` scripts are checked like top-level commands. The same text is judged once, so a script that names itself stops instead of repeating; there is no fixed depth. A `-c` script the shell builds (`sh -c "$DEPLOY"`, `bash -c "$(cat p.sh)"`) is a `script-expansion` fact.
-- `$(...)`, backticks, `<(...)` and `>(...)` are parsed as commands and checked with the same rules, including inside double quotes. Single-quoted text stays text.
+- `$(...)`, backticks, `<(...)` and `>(...)` are parsed as commands and checked with the same rules, including inside double quotes. Single-quoted text stays text. The word a substitution builds keeps its place, so the option it belongs to and the subcommand after it are read where they are written (`git -C $(pwd) push` is a push). Where the gate reads that word — a flag or subcommand, the value of an option it reads, a shell's script, a redirect target — the loss is a `runtime-word` fact and asks; where no rule reads it (`echo $(date)`), it takes no part in the decision. A substitution glued into a word keeps the literal part, which is read as that path (`cat /tmp/$(…)`).
 - Text the splitter cannot resolve — an unterminated quote, `$(` or heredoc — is a syntax error bash refuses to run, so it is not asked about. The splitter still reports it, and a heredoc body that was closed is judged like a command line.
 - Wrappers with a closed option table are peeled before matching, so the inner command decides: `time`, `nice`, `nohup`, `setsid`, `timeout`, `stdbuf`, `command`, and `env` when it only carries `VAR=VAL` words. A shape the table does not cover (`env -C dir`, `env -S`, `timeout -v`, `strace -o file`) is left whole and reaches the `dynamic-exec` rules, which ask.
 - Shell keywords are peeled too: `then`, `do`, `else`, `elif`, `if`, `while`, `until`, `!`, `{` and `coproc` precede a command; `for`, `in`, `case`, `fi`, `done`, `esac` and `}` never carry one. Word-exact and position zero only, so `cp a in` keeps its operand. A `)` ends the command before it, so a subshell or a `case` arm is judged like any other command.
@@ -181,12 +181,13 @@ Some commands cannot be read: the program name is built at runtime, or the scrip
 | `program-name` | the program word is a substitution, escape or glob (`"$CMD"`, `\rm`, `r[m]`) |
 | `program-path` | the program word names a file (`./deploy`, `/usr/local/bin/x`) and its first line names no shell, or the file is binary or unreadable |
 | `runner-operand` | the program runs what its arguments name (`npx`, `make`, `npm run`, `docker run`) |
+| `runtime-word` | a word the shell builds where the gate reads it (`git $(printf push)`, `bash $(printf -- -c)`, `sed -f $(…)`, `> $(…)`); the slot is kept, so the words after it are read where they are written |
 | `alias-definition` | an alias is defined in the command text (`git -c alias.x=…`, `git config alias.x …`, `alias x=…`) |
 | `option-command` | a command is carried in an option, a variable or a git config write (`tar --to-command=…`, `rsync -e …`, `git -c core.pager=…`, `git config core.pager …`, `GIT_PAGER=… cmd`) |
 | `option-path` | a path sits in an option of a program whose options the gate does not read (`git archive --output=x`, `prog --include=.env`); read or write is not known |
 | `archive-extract` | `tar` extracts paths named by the archive (`tar -xf a.tar`); what it writes is not known until it runs |
 | `path-variable` | a path is built from a variable and nothing of it is literal (`cat "$KEY"`, `> "$OUT"`) |
-| `script-file` | a script file is not shell code, or cannot be read (`python job.py`, `bash missing.sh`); also a program file named by an option (`at -f`, `awk -f`, `sed -f`, `vim -S`), and a `crontab` file |
+| `script-file` | a script file is not shell code, or cannot be read (`python job.py`, `bash missing.sh`); also a program file named by an option (`gawk -f`, `sed -f`, `vim -S`), and a `crontab` file. `at -f`/`batch -f` name a shell script, so they are read and judged like one, and are `script-file` only when the file cannot be read |
 | `script-heredoc` | inline code in another language (`python3 - <<'PY'`) |
 | `script-stdin` | the script arrives on stdin: a pipe, `-s`, `-`, `<(…)`, or inline code that also reads stdin |
 | `script-inline` | code written into the command line of a runner (`python3 -c'…'`, `node -e '…'`, `deno eval '…'`) |
@@ -198,7 +199,7 @@ A rule may name one of these kinds, or a group of them:
 
 | Group | Covers |
 |---|---|
-| `opaque-code` | code the gate cannot read, whatever form it arrives in: `script-file`, `script-heredoc`, `script-inline`, `script-stdin`, `script-expansion`, `program-name`, `unparsed-tool` |
+| `opaque-code` | code the gate cannot read, whatever form it arrives in: `script-file`, `script-heredoc`, `script-inline`, `script-stdin`, `script-expansion`, `program-name`, `runtime-word`, `unparsed-tool` |
 | `opaque-inline` | the forms with no file to review: `script-heredoc`, `script-inline`, `script-stdin`, `script-expansion` |
 | `unread-work` | the work behind a program: `runner-operand`, `program-path`, `script-module`, `option-command`, `alias-definition`, `archive-extract`, `option-path`, `path-variable` |
 

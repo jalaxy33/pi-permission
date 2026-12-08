@@ -1,7 +1,8 @@
 import { isAbsolute, resolve } from "node:path";
 import { parseArgs, programWordIndex, type Args } from "./argv";
-import { matchRule } from "./match";
+import { matchRule, matchesProgram } from "./match";
 import { cwdAfter } from "./ops";
+import { optionValue } from "./options";
 import {
   commandConfigKey,
   commandInOption,
@@ -9,7 +10,9 @@ import {
   isSyntaxCheck,
   inlineCode,
   looksBinary,
+  optionValueIsRead,
   programFile,
+  readsFirstOperand,
   runsItsOperands,
   scriptAfterC,
   scriptHash,
@@ -17,12 +20,14 @@ import {
   scriptOptionIndex,
   scriptPreview,
   shebangProgram,
+  SHELL_FILE_PROGRAMS,
   STDIN_EXECUTORS,
   STDIN_FILES,
   tarMode,
+  trapBody,
 } from "./scripts";
 import { SHELLS } from "./program";
-import { tokenizeDetailed, type SimpleCommand, type WordMeta } from "./tokenize";
+import { tokenizeDetailed, isRuntimeWord, visible, type SimpleCommand, type WordMeta } from "./tokenize";
 import { unlayer } from "./unlayer";
 import { coversFact } from "./types";
 import type { Action, CompiledRule, FactKind, FactsSection, GateRules, Section, Trace, TraceEntry, Verdict } from "./types";
@@ -146,6 +151,69 @@ function scriptWordExpands(simple: SimpleCommand, argv: string[]): boolean {
   if (index < 0) return false;
   const offset = simple.argv.length - argv.length;
   return simple.words[offset + index + 1]?.expansion === true;
+}
+
+/**
+ * Whether the gate reads the word at `index`. The lost word matters where it
+ * could have been the word a rule or a reader needs: the value of an option the
+ * gate reads, the first operand of a program that reads one, a flag, or an
+ * operand a rule names. Otherwise the command is decided without it.
+ */
+function readsRuntimeWord(program: string, argv: string[], index: number, rules: GateRules): boolean {
+  if (index === 0) return false;
+  // The value of an option: read when the gate reads that option.
+  for (let at = 1; at < argv.length; at += 1) {
+    const option = optionValue(program, argv[at] as string);
+    if (option?.takesWord !== true) continue;
+    if (at + 1 === index) return optionValueIsRead(program, option.flag);
+    at += 1;
+  }
+  const known = argv.filter((word, at) => at > 0 && !isRuntimeWord(word) && !word.startsWith("-"));
+  const firstOperand = argv.findIndex((word, at) => at > 0 && !isRuntimeWord(word) && !word.startsWith("-"));
+  const beforeOperands = firstOperand === -1 || index < firstOperand;
+  const readsOperands = runsItsOperands(program, known);
+  for (const section of [rules.deny, rules.ask, rules.allow]) {
+    for (const rule of section) {
+      if (!matchesProgram(rule, program)) continue;
+      if (rule.args !== undefined || rule.positionalCount !== undefined) return true;
+      if (beforeOperands) {
+        // The lost word could be the first operand, which a subcommand or flag
+        // rule names.
+        if (rule.subcommand !== undefined || rule.anyFlag !== undefined || rule.allFlags !== undefined) return true;
+        if (rule.unlessFlag !== undefined || rule.argvRegex !== undefined) return true;
+      } else if (rule.anyFlag !== undefined || rule.allFlags !== undefined || rule.unlessFlag !== undefined) {
+        return true;
+      }
+    }
+  }
+  if (readsOperands) return true;
+  return beforeOperands && readsFirstOperand(program, known);
+}
+
+/** Records every word the shell builds where the gate reads it. */
+function runtimeWordFacts(
+  simple: SimpleCommand,
+  program: string,
+  argv: string[],
+  rules: GateRules,
+  facts: FactsSection,
+  fallback: Action,
+  trace: Trace | undefined,
+): Verdict[] {
+  const found: Verdict[] = [];
+  let read = false;
+  for (let index = 0; index < argv.length; index += 1) {
+    if (!isRuntimeWord(argv[index] as string)) continue;
+    if (!readsRuntimeWord(program, argv, index, rules)) continue;
+    read = true;
+  }
+  // A redirect target the shell builds is the same loss: the write goes where
+  // the gate cannot see.
+  if (!read && simple.redirects.some((redirect) => isRuntimeWord(redirect.target))) read = true;
+  if (!read) return found;
+  const decided = decideFact(facts, "runtime-word", visible(argv).join(" "), trace, fallback);
+  if (decided !== undefined) found.push(decided);
+  return found;
 }
 
 /**
@@ -420,14 +488,17 @@ export function decide(
     if (!isLiteralProgram(meta)) {
       mergeInto(
         merged,
-        decideFact(facts, "program-name", argv.slice(0, 2).join(" "), options.trace, fallback) ?? verdict("allow", false),
+        decideFact(facts, "program-name", visible(argv.slice(0, 2)).join(" "), options.trace, fallback) ?? verdict("allow", false),
       );
     }
     const args = parseArgs(argv);
+    for (const decided of runtimeWordFacts(simple, args?.program ?? "", argv, rules, facts, fallback, options.trace)) {
+      mergeInto(merged, decided);
+    }
     if (args && runsItsOperands(args.program, args.positional)) {
       mergeInto(
         merged,
-        decideFact(facts, "runner-operand", argv.join(" "), options.trace, fallback) ?? verdict("allow", false),
+        decideFact(facts, "runner-operand", visible(argv).join(" "), options.trace, fallback) ?? verdict("allow", false),
       );
     }
     const alias = aliasDefinition(simple, args);
@@ -448,15 +519,38 @@ export function decide(
       if (args.program === "tar" && tarMode(simple.argv) === "extract") {
         mergeInto(
           merged,
-          decideFact(facts, "archive-extract", simple.argv.join(" "), options.trace, fallback) ?? verdict("allow", false),
+          decideFact(facts, "archive-extract", visible(simple.argv).join(" "), options.trace, fallback) ?? verdict("allow", false),
         );
       }
       const file = programFile(args.program, simple.argv, args.positional);
       if (file !== undefined) {
-        mergeInto(
-          merged,
-          decideFact(facts, "script-file", pinned(file, options.cwd), options.trace, fallback) ?? verdict("allow", false),
-        );
+        // A scheduler runs the file it names as a shell script, so the text is
+        // read and judged; an unreadable file is recorded as script-file.
+        const text = SHELL_FILE_PROGRAMS.has(args.program)
+          ? options.readScript?.(pinned(file, options.cwd))
+          : undefined;
+        if (text !== undefined && !looksBinary(text)) {
+          const key = scriptHash(text);
+          if (!seen.has(key)) {
+            seen.add(key);
+            mergeInto(merged, decide(text, rules, fallback, depth + 1, { ...options, seen }));
+          }
+        } else {
+          mergeInto(
+            merged,
+            decideFact(facts, "script-file", pinned(file, options.cwd), options.trace, fallback) ?? verdict("allow", false),
+          );
+        }
+      }
+      // `trap 'body' SIGNAL` runs the body when the shell leaves. The body is a
+      // command line the gate can read, so it is judged like one.
+      const body = args.program === "trap" ? trapBody(simple.argv) : undefined;
+      if (body !== undefined) {
+        const key = scriptHash(body);
+        if (!seen.has(key)) {
+          seen.add(key);
+          mergeInto(merged, decide(body, rules, fallback, depth + 1, { ...options, seen }));
+        }
       }
     }
     mergeInto(merged, decideOne(argv, rules, fallback, options.trace));

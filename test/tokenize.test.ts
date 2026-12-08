@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { tokenize, tokenizeDetailed } from "../src/tokenize";
+import { RUNTIME_WORD, tokenize, tokenizeDetailed, visible } from "../src/tokenize";
 
 describe("tokenize", () => {
   test("splits on separators", () => {
@@ -29,12 +29,13 @@ describe("tokenize", () => {
 
   test("tokenizes command substitution", () => {
     const commands = tokenize("echo $(git clean -fdx)");
-    expect(commands.map((c) => c.argv.join(" "))).toEqual(["echo", "git clean -fdx"]);
+    // The built word keeps its slot, so the words after it are not shifted.
+    expect(commands.map((c) => c.argv.join(" "))).toEqual([`echo ${RUNTIME_WORD}`, "git clean -fdx"]);
   });
 
   test("tokenizes backtick substitution", () => {
     const commands = tokenize("echo `git clean -fdx`");
-    expect(commands.map((c) => c.argv.join(" "))).toEqual(["echo", "git clean -fdx"]);
+    expect(commands.map((c) => c.argv.join(" "))).toEqual([`echo ${RUNTIME_WORD}`, "git clean -fdx"]);
   });
 
   test("drops comments", () => {
@@ -58,7 +59,25 @@ describe("tokenizeDetailed", () => {
 
   test("resolves process substitution", () => {
     const { commands } = tokenizeDetailed("diff <(git push) >(cat)");
-    expect(commands.map((c) => c.argv.join(" "))).toEqual(["diff", "git push", "cat"]);
+    expect(commands.map((c) => visible(c.argv).join(" "))).toEqual(["diff $(…) $(…)", "git push", "cat"]);
+  });
+
+  test("keeps the words after a built word where they are written", () => {
+    const [command] = tokenize("git -C $(pwd) push --force");
+    expect(visible(command?.argv ?? [])).toEqual(["git", "-C", "$(…)", "push", "--force"]);
+  });
+
+  test("a built word does not mark the next command", () => {
+    const commands = tokenize("cd $(pwd) && cat f");
+    expect(commands.map((c) => visible(c.argv).join(" "))).toEqual(["cd $(…)", "cat f", "pwd"]);
+    // The mark used to run past the separator and make `cat` look built.
+    expect(commands.find((c) => c.argv[0] === "cat")?.words[0]?.expansion).toBe(false);
+  });
+
+  test("a redirect target built by the shell is a built word", () => {
+    const [command] = tokenize("echo hi > $(rm -rf build)");
+    expect(command?.redirects.map((redirect) => visible([redirect.target])[0])).toEqual(["$(…)"]);
+    expect(tokenize("echo hi > $(rm -rf build)").map((c) => c.argv[0])).toEqual(["echo", "rm"]);
   });
 
   test.each([

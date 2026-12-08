@@ -3,7 +3,8 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decide } from "../src/decide";
 import { evaluate } from "../src/gate";
-import { looksBinary, shebangProgram } from "../src/scripts";
+import { looksBinary, programFile, programFileFlags, shebangProgram } from "../src/scripts";
+import { optionValue } from "../src/options";
 import type { TraceEntry } from "../src/types";
 import { cleanup, workspace } from "./support";
 
@@ -291,8 +292,7 @@ describe("an ask that runs a script shows it", () => {
   });
 });
 
-describe("a fact rule that refuses an unparsed shell", () => {
-  test("the shell is blocked, not asked", () => {
+describe("a fact rule that refuses an unparsed shell", () => {  test("the shell is blocked, not asked", () => {
     const guarded = workspace("pi-permission-pwsh-");
     afterAll(() => cleanup(guarded));
     guarded.config({ preset: "paranoid", facts: { deny: [{ id: "no-shell", fact: "unparsed-tool" }] } });
@@ -300,5 +300,28 @@ describe("a fact rule that refuses an unparsed shell", () => {
     const decision = evaluate(config, "powershell", { command: "Remove-Item x" }, guarded.project);
     expect(decision.kind).toBe("block");
     expect(decision.kind === "block" && decision.reason).toContain("no-shell");
+  });
+});
+
+describe("a program file named by an option", () => {
+  // Both tables must agree: the file is only reachable when the option table
+  // knows the flag takes a word. `at -f`, `gawk -f` and `vim -S` were listed in
+  // one table and missing from the other, so the file was never read.
+  test("every program file flag is an option the gate reads", () => {
+    for (const { program, flags } of programFileFlags()) {
+      for (const flag of flags) {
+        expect({ program, flag, takesWord: optionValue(program, flag)?.takesWord }).toEqual({
+          program,
+          flag,
+          takesWord: true,
+        });
+        expect(programFile(program, [program, flag, "script.txt"], ["script.txt"])).toBe("script.txt");
+      }
+    }
+  });
+
+  test("the attached spelling names the same file", () => {
+    expect(programFile("at", ["at", "-fjob.sh", "now"], ["now"])).toBe("job.sh");
+    expect(programFile("sed", ["sed", "-frules.sed", "f"], ["f"])).toBe("rules.sed");
   });
 });

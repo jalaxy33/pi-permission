@@ -62,7 +62,11 @@ describe("extractTargets", () => {
   test("reads every positional as a file when sed names its script by flag", () => {
     expect(targets("sed -i.bak 's/a/b/' .env")).toEqual([{ path: ".env", op: "write" }]);
     expect(targets("sed -e 's/a/b/' .env")).toEqual([{ path: ".env", op: "read" }]);
-    expect(targets("sed -f rules.sed .env")).toEqual([{ path: ".env", op: "read" }]);
+    // The script file is read too, so a deny on it still decides.
+    expect(targets("sed -f rules.sed .env")).toEqual([
+      { path: "rules.sed", op: "read" },
+      { path: ".env", op: "read" },
+    ]);
   });
 
   test("includes redirection targets", () => {
@@ -197,5 +201,23 @@ describe("cwdAfter", () => {
   test("leaves cwd alone for other commands", () => {
     const [only] = tokenize("cat .env");
     expect(cwdAfter(only!, project)).toBe(project);
+  });
+});
+
+describe("a body or a program file the gate reads", () => {
+  test("the trap body is walked instead of being taken for a path", () => {
+    expect(collectTargets("trap 'cat .env' EXIT", project).map(({ path, op }) => ({ path, op }))).toEqual([
+      { path: ".env", op: "read" },
+    ]);
+    expect(collectTargets("trap - EXIT", project)).toEqual([]);
+    expect(collectTargets("trap '' INT", project)).toEqual([]);
+  });
+
+  test("a file named by a program file option is a read", () => {
+    const paths = collectTargets("gawk -f rules.awk data", project).map(({ path }) => path);
+    expect(paths).toContain("rules.awk");
+    expect(collectTargets("at -f job.sh now", project).map(({ path, op }) => ({ path, op }))).toEqual([
+      { path: "job.sh", op: "read" },
+    ]);
   });
 });

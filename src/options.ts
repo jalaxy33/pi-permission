@@ -105,7 +105,19 @@ const TABLES: Record<string, OptionTable> = {
   egrep: { value: PATTERN_VALUE_FLAGS, attached: ["e", "f"] },
   rg: { value: PATTERN_VALUE_FLAGS, attached: ["e", "f"] },
   ag: { value: PATTERN_VALUE_FLAGS, attached: ["e", "f"] },
+  // The awk family takes its script from `-f`; `gawk`/`mawk`/`nawk` are the
+  // same syntax, and without these entries the named file is unreadable.
   awk: { value: ["-f", "--file"], attached: ["f"] },
+  gawk: { value: ["-f", "--file"], attached: ["f"] },
+  mawk: { value: ["-f", "--file"], attached: ["f"] },
+  nawk: { value: ["-f", "--file"], attached: ["f"] },
+  // `at -f file` and `batch -f file` hand the file to a shell; without the
+  // entry the file is neither read nor recorded.
+  at: { value: ["-f"], attached: ["f"] },
+  batch: { value: ["-f"], attached: ["f"] },
+  // The editor runs the script `-S` names.
+  vim: { value: ["-S", "--cmd", "-c", "-u"] },
+  nvim: { value: ["-S", "--cmd", "-c", "-u"] },
   sed: {
     value: ["-e", "-f", "--expression", "--file"],
     attached: ["e", "f", "i"],

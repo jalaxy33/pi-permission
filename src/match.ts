@@ -41,7 +41,7 @@ export function compileRules(rules: Rule[]): CompileResult {
   return { rules: compiled, warnings };
 }
 
-function matchesProgram(rule: CompiledRule, program: string): boolean {
+export function matchesProgram(rule: CompiledRule, program: string): boolean {
   const names = Array.isArray(rule.program) ? rule.program : [rule.program];
   if (names.some((name) => !name.includes("*") && normalizeProgram(name) === program)) return true;
   return (rule.programRes ?? []).some((re) => re.test(program));
@@ -59,6 +59,11 @@ export function matchRule(rule: CompiledRule, args: Args): boolean {
     if (min !== undefined && args.positional.length < min) return false;
     if (max !== undefined && args.positional.length > max) return false;
   }
-  if (rule.re && !rule.re.test(args.joined)) return false;
+  if (rule.re) {
+    // The text a rule reads has a hole where the shell builds a word. Matching
+    // across it would answer about a command line nobody wrote.
+    if (args.dynamic.length > 0) return false;
+    if (!rule.re.test(args.joined)) return false;
+  }
   return true;
 }

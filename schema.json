@@ -233,6 +233,7 @@
             "program-name",
             "program-path",
             "runner-operand",
+            "runtime-word",
             "script-file",
             "script-heredoc",
             "script-inline",

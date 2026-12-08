@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { parseArgs } from "./argv";
 import { optionValue, takesNextWord, valueFlags } from "./options";
 import { normalizeProgram, programFamily, SHELLS } from "./program";
+import { isRuntimeWord } from "./tokenize";
 
 export { programFamily };
 
@@ -19,6 +20,35 @@ const INTERPRETERS =
 
 export function isCodeRunner(program: string): boolean {
   return INTERPRETERS.test(normalizeProgram(program).toLowerCase());
+}
+
+/**
+ * Whether the gate reads the value of one option: a file it runs, a command it
+ * starts, code written into the command. Syntax, like the tables it reads.
+ */
+export function optionValueIsRead(program: string, flag: string): boolean {
+  const name = normalizeProgram(program).toLowerCase();
+  const family = programFamily(program);
+  if (PROGRAM_FILE_FLAGS[name]?.has(flag) === true) return true;
+  if (COMMAND_FLAGS[name]?.has(flag) === true) return true;
+  if (INLINE_CODE_FLAGS[family]?.has(flag) === true) return true;
+  if (INLINE_CODE_FLAGS[name]?.has(flag) === true) return true;
+  if (MODULE_CODE_FLAGS[family]?.has(flag) === true) return true;
+  if (MODULE_CODE_FLAGS[name]?.has(flag) === true) return true;
+  // A shell runs the text `-c` names and sources the file the other two name.
+  return SHELLS.has(name) && (flag === "-c" || flag === "--init-file" || flag === "--rcfile");
+}
+
+/**
+ * Whether the first operand is something the gate reads: a script, code, the
+ * entrypoint of a runner, tar's mode.
+ */
+export function readsFirstOperand(program: string, operands: string[]): boolean {
+  const name = normalizeProgram(program).toLowerCase();
+  if (SHELLS.has(name) || isCodeRunner(name)) return true;
+  if (RUNNERS.has(name) || RUNNER_ARGS[name] !== undefined) return true;
+  if (name === "tar") return true;
+  return runsItsOperands(name, operands);
 }
 
 /** Options whose value is code written into the command, by family or program. */
@@ -80,7 +110,7 @@ export function inlineCode(program: string, argv: string[]): InlineCode[] {
     const option = optionValue(program, token);
     if (!option) continue;
     const value = option.takesWord ? argv[index + 1] : option.inline;
-    if (value === undefined) continue;
+    if (value === undefined || isRuntimeWord(value)) continue;
     if (inline?.has(option.flag)) found.push({ kind: "inline", text: value });
     else if (module?.has(option.flag)) found.push({ kind: "module", text: value });
     if (option.takesWord) index += 1;
@@ -189,6 +219,7 @@ const COMMAND_VARIABLES = new Set(["GIT_PAGER", "PAGER", "GIT_SSH_COMMAND", "GIT
  */
 const PROGRAM_FILE_FLAGS: Record<string, Set<string>> = {
   at: new Set(["-f"]),
+  batch: new Set(["-f"]),
   awk: new Set(["-f", "--file"]),
   gawk: new Set(["-f", "--file"]),
   mawk: new Set(["-f", "--file"]),
@@ -197,6 +228,29 @@ const PROGRAM_FILE_FLAGS: Record<string, Set<string>> = {
   vim: new Set(["-S"]),
   nvim: new Set(["-S"]),
 };
+
+/**
+ * The body `trap` will run, when the shell reads one. `trap -`, `trap ''`,
+ * `trap -l` and `trap -p` carry no command.
+ */
+export function trapBody(argv: string[]): string | undefined {
+  const first = argv[1];
+  if (first === undefined || first === "" || first === "-") return undefined;
+  if (first === "-l" || first === "-p" || first === "--") return undefined;
+  return first;
+}
+
+/**
+ * Programs that run the file they name as a shell script. The file is read and
+ * judged like a command line; `script-file` only describes a file that cannot
+ * be read.
+ */
+export const SHELL_FILE_PROGRAMS = new Set(["at", "batch"]);
+
+/** The program file flags, as data: a test holds the option table to them. */
+export function programFileFlags(): Array<{ program: string; flags: string[] }> {
+  return Object.entries(PROGRAM_FILE_FLAGS).map(([program, flags]) => ({ program, flags: [...flags] }));
+}
 
 /** The program file a command names, if it names one. */
 export function programFile(program: string, argv: string[], positionals: string[]): string | undefined {
@@ -208,7 +262,7 @@ export function programFile(program: string, argv: string[], positionals: string
       const option = optionValue(program, token);
       if (!option || !flags.has(option.flag)) continue;
       const file = option.inline ?? argv[index + 1];
-      if (file !== undefined) return file;
+      if (file !== undefined && !isRuntimeWord(file)) return file;
     }
   }
   if (name === "crontab") {
@@ -294,9 +348,14 @@ export function commandInOption(program: string, argv: string[]): string | undef
       if (COMMAND_CONFIG_KEYS.has(equals < 0 ? value : value.slice(0, equals))) return value;
     }
     if (flags === undefined) continue;
-    if (flags.has(token) && index + 1 < argv.length) return `${token} ${argv[index + 1] as string}`;
+    if (flags.has(token) && index + 1 < argv.length) {
+      const value = argv[index + 1] as string;
+      return isRuntimeWord(value) ? undefined : `${token} ${value}`;
+    }
     for (const flag of flags) {
-      if (token.startsWith(`${flag}=`)) return token;
+      if (token.startsWith(`${flag}=`)) {
+        return isRuntimeWord(token) ? undefined : token;
+      }
     }
   }
   return undefined;
@@ -356,7 +415,10 @@ export function scriptAfterC(argv: string[]): string | undefined {
   if (index < 0) return undefined;
   const program = parseArgs(argv)?.program;
   const option = program === undefined ? undefined : optionValue(program, argv[index] as string);
-  return option?.takesWord === false ? option.inline : argv[index + 1];
+  const script = option?.takesWord === false ? option.inline : argv[index + 1];
+  // A script the shell builds at runtime has no text to read; the runtime-word
+  // fact covers it.
+  return script === undefined || isRuntimeWord(script) ? undefined : script;
 }
 
 /** Index of the option that names inline code (`-c`, `-lc`), or -1. */

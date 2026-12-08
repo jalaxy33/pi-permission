@@ -105,6 +105,7 @@ export type FactKind =
   | "program-name"
   | "program-path"
   | "runner-operand"
+  | "runtime-word"
   | "script-file"
   | "script-heredoc"
   | "script-inline"
@@ -122,6 +123,7 @@ export const FACT_KINDS: FactKind[] = [
   "program-name",
   "program-path",
   "runner-operand",
+  "runtime-word",
   "script-file",
   "script-heredoc",
   "script-inline",
@@ -147,6 +149,7 @@ export const FACT_GROUPS: Record<FactGroup, FactKind[]> = {
     "script-file",
     "script-expansion",
     "program-name",
+    "runtime-word",
     "unparsed-tool",
   ],
   // The forms with no file to review: written into the command or the stream.

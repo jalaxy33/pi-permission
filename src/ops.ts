@@ -6,9 +6,19 @@ import { basename, isAbsolute, resolve } from "node:path";
 import { parseArgs, programWordIndex, type Args } from "./argv";
 import { optionValue } from "./options";
 import { expandTilde } from "./paths";
-import { firstOperandIndex, isSyntaxCheck, scriptAfterC, scriptHash, scriptOperand, STDIN_EXECUTORS, tarMode } from "./scripts";
+import {
+  firstOperandIndex,
+  isSyntaxCheck,
+  programFile,
+  scriptAfterC,
+  scriptHash,
+  scriptOperand,
+  STDIN_EXECUTORS,
+  tarMode,
+  trapBody,
+} from "./scripts";
 import { SHELLS } from "./program";
-import { type SimpleCommand, tokenize } from "./tokenize";
+import { type SimpleCommand, isRuntimeWord, tokenize } from "./tokenize";
 import { unlayer } from "./unlayer";
 import type { PathOp } from "./types";
 
@@ -193,6 +203,9 @@ export function extractTargets(simple: SimpleCommand, cwd: string): PathTarget[]
 /** A path by grammar, so no "looks like a path" guess is needed. */
 function resolveTarget(value: string, op: PathOp, cwd: string, alwaysPath: boolean): PathTarget[] {
   if (!value) return [];
+  // A word the shell builds has no path to record; the runtime-word fact covers
+  // the command that names it.
+  if (isRuntimeWord(value)) return [];
 
   if (hasGlobChars(value)) return expandGlob(value, cwd).map((path) => ({ path, op }));
 
@@ -308,6 +321,15 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
 
   // Redirections: `> file` writes, `>> file` writes, `< file` reads.
   targets.push(...redirectTargets(simple, cwd));
+
+  // `trap 'cmd' SIGNAL`: the body is walked by collectTargets, and the signal
+  // names are not paths.
+  if (args.program === "trap") return targets;
+
+  // A program file named by an option is read whatever the program does with
+  // it, so a path rule on it still decides: `sed -f rules.sed`, `at -f job.sh`.
+  const script = programFile(args.program, simple.argv, args.positional);
+  if (script !== undefined) add(script, "read", true);
 
   if (NO_PATH_OPERANDS[args.program]?.has(args.positional[0] ?? "")) return targets;
 
@@ -465,7 +487,26 @@ export function collectTargets(command: string, cwd: string, options: TargetOpti
       for (const target of redirectTargets(expanded, current)) targets.push(pin(target, current, cwd));
       continue;
     }
-    const peeled: SimpleCommand = { ...expanded, argv };
+    const peeled: SimpleCommand = {
+      ...expanded,
+      // Nothing names a path where the shell builds the word; the command layer
+      // records it as a runtime word.
+      argv: argv.filter((word) => !isRuntimeWord(word)),
+    };
+    // `trap 'cmd' SIGNAL` runs the body, so the paths it touches are reached
+    // through the body, not through the signal names.
+    if (args.program === "trap") {
+      const body = trapBody(simple.argv);
+      if (body !== undefined) {
+        const key = `${current}\u0000${scriptHash(body)}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          for (const target of collectTargets(body, current, { ...options, seen })) {
+            targets.push(pin(target, current, cwd));
+          }
+        }
+      }
+    }
     for (const target of targetsOf(args, peeled, current)) targets.push(pin(target, current, cwd));
     const script = scriptAfterC(argv);
     const scriptKey = script === undefined ? "" : `${current}\u0000${scriptHash(script)}`;
