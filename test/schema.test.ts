@@ -18,7 +18,7 @@ describe("schema", () => {
   });
 
   test("the shipped index validates", () => {
-    const doc = JSON.parse(readFileSync(join(root, "rules", "index.json"), "utf8"));
+    const doc = JSON.parse(readFileSync(join(root, "rules", "defaults.json"), "utf8"));
     expect([validate(doc), validate.errors]).toEqual([true, null]);
   });
 

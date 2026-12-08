@@ -23,7 +23,7 @@ import {
 } from "./types";
 
 export function defaultConfigPath(): string {
-  return fileURLToPath(new URL("../rules/index.json", import.meta.url));
+  return fileURLToPath(new URL("../rules/defaults.json", import.meta.url));
 }
 
 export function resolveRulePath(entry: string, baseDir: string): string {

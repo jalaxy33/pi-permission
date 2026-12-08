@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "pi-permission configuration",
-  "description": "Config files read by pi-permission: ~/.pi/agent/permission.json, <project>/.pi/permission.json, and the shipped rules/index.json. A ruleset file uses the smaller shape in $defs/ruleSet.",
+  "description": "Config files read by pi-permission: ~/.pi/agent/permission.json, <project>/.pi/permission.json, and the shipped rules/defaults.json. A ruleset file uses the smaller shape in $defs/ruleSet.",
   "type": "object",
   "additionalProperties": false,
   "properties": {

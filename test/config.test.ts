@@ -28,7 +28,7 @@ describe("config", () => {
     expect(config.commands.allow.length).toBe(2);
     expect(config.paths.length).toBe(2);
     expect(config.sources).toEqual([config.sources[0]!]);
-    expect(config.sources[0]?.endsWith("rules/index.json")).toBe(true);
+    expect(config.sources[0]?.endsWith("rules/defaults.json")).toBe(true);
   });
 
   test("resolves config paths next to pi's own settings", () => {
@@ -42,7 +42,7 @@ describe("config", () => {
     const trusted = item.load(true);
     const untrusted = item.load(false);
     expect(untrusted.sources).toEqual([untrusted.sources[0]!]);
-    expect(untrusted.sources[0]?.endsWith("rules/index.json")).toBe(true);
+    expect(untrusted.sources[0]?.endsWith("rules/defaults.json")).toBe(true);
     expect(untrusted.preset).toEqual({ name: "standard", level: 2 });
     expect(trusted.preset).toEqual({ name: "minimal", level: 1 });
   });

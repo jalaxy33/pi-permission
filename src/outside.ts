@@ -19,7 +19,7 @@ export interface OutsideRule {
 
 /**
  * The guard has no opinion of its own: with no `outsideCwd` in any config it
- * does not gate anything. The shipped `rules/index.json` is what says `ask`,
+ * does not gate anything. The shipped `rules/defaults.json` is what says `ask`,
  * and its allow list is what keeps `/tmp` and the cache directories quiet.
  */
 export function compileOutside(config?: OutsideCwdConfig): OutsideRule {

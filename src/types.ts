@@ -186,7 +186,7 @@ export interface OutsideCwdConfig {
   allowPaths?: string[];
 }
 
-/** A config file. The shipped `rules/index.json` is one too. */
+/** A config file. The shipped `rules/defaults.json` is one too. */
 export interface ConfigFile extends RuleSet {
   $schema?: string;
   /** Named rulesets: inline rules or a path to a ruleset file. Merged by id. */
