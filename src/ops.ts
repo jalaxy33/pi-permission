@@ -178,6 +178,12 @@ export interface PathTarget {
   basenameOnly?: boolean;
   /** Set when nothing about the path is known: it is a variable and no literal remains. */
   unresolved?: boolean;
+  /**
+   * Set when the operation is not known either: an option value of a program
+   * whose options the gate does not read (`git archive --output=x`). `op` is
+   * then only the guess a rule must not rely on.
+   */
+  unclassified?: boolean;
 }
 
 export function extractTargets(simple: SimpleCommand, cwd: string): PathTarget[] {
@@ -381,9 +387,15 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
     return targets;
   }
 
-  // Unknown program: treat path-looking operands and `--flag=value` paths as reads.
+  // Unknown program: its operands are paths by position, but a path in one of its
+  // options could be read or written, so it is recorded as unread instead of
+  // being counted as a read.
   for (const operand of args.positional) add(operand, "read");
-  for (const token of simple.argv) add(flagValueOf(token), "read");
+  for (const token of simple.argv) {
+    const value = flagValueOf(token);
+    if (!value) continue;
+    for (const target of resolveTarget(value, "read", cwd, false)) targets.push({ ...target, unclassified: true });
+  }
 
   return targets;
 }

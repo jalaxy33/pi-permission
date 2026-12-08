@@ -226,6 +226,7 @@
             "alias-definition",
             "archive-extract",
             "option-command",
+            "option-path",
             "path-variable",
             "program-name",
             "program-path",

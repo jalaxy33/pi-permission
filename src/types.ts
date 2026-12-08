@@ -100,6 +100,7 @@ export type FactKind =
   | "alias-definition"
   | "archive-extract"
   | "option-command"
+  | "option-path"
   | "path-variable"
   | "program-name"
   | "program-path"
@@ -114,6 +115,7 @@ export const FACT_KINDS: FactKind[] = [
   "alias-definition",
   "archive-extract",
   "option-command",
+  "option-path",
   "path-variable",
   "program-name",
   "program-path",

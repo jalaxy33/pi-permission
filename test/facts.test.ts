@@ -161,3 +161,35 @@ describe("a path fact is decided like any other fact", () => {
     );
   });
 });
+
+describe("a path in an option the gate cannot classify", () => {
+  const command = "oddprogram --output=build/x.tar .";
+
+  test("is recorded and left to the default permission when no rule names it", () => {
+    const item = project({});
+    const config = item.load();
+    const seen: TraceEntry[] = [];
+    expect(evaluate(config, "bash", { command }, item.project, (entry) => seen.push(entry))).toEqual({ kind: "allow" });
+    expect(seen).toContainEqual(
+      expect.objectContaining({ where: "paths", source: { kind: "fact", fact: "option-path" } }),
+    );
+  });
+
+  test("a rule that names it asks where the path shows up", () => {
+    const item = project({ facts: { ask: [fact("ask-opt", "option-path")] } });
+    const config = item.load();
+    expect(evaluate(config, "bash", { command }, item.project)).toMatchObject({ kind: "prompt", reason: "ask-opt" });
+  });
+
+  test("a rule written for one operation does not decide it", () => {
+    const item = project({ paths: [{ id: "reads-only", patterns: ["build/x.tar"], ops: ["read"], action: "deny" }] });
+    const config = item.load();
+    expect(evaluate(config, "bash", { command }, item.project)).toEqual({ kind: "allow" });
+  });
+
+  test("a rule that names every operation still decides it", () => {
+    const item = project({ paths: [{ id: "all-ops", patterns: ["build/x.tar"], action: "deny" }] });
+    const config = item.load();
+    expect(evaluate(config, "bash", { command }, item.project)).toMatchObject({ kind: "block" });
+  });
+});

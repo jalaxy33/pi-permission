@@ -126,22 +126,50 @@ function decidePaths(
     if (target.unresolved) {
       // A path built from a variable: nothing is known about the file, so the
       // fact rules decide and the default permission closes the question.
-      const recorded = decideFact(
-        config.facts,
-        "path-variable",
-        target.path,
-        trace,
-        config.defaultPermission.paths,
-        "paths",
-      );
-      if (recorded?.action === "deny") denyReasons.push(...recorded.reasons);
-      else if (recorded?.action === "ask") {
-        asks.push({ op: target.op, path: target.path, reason: recorded.reasons.join("; "), fromRule: true });
+      const recorded = decideFact(config.facts, "path-variable", target.path, trace);
+      if (recorded) {
+        if (recorded.action === "deny") denyReasons.push(...recorded.reasons);
+        else asks.push({ op: target.op, path: target.path, reason: recorded.reasons.join("; "), fromRule: true });
+        continue;
+      }
+      const fallback = config.defaultPermission.paths;
+      trace?.({ where: "paths", action: fallback, source: { kind: "fact", fact: "path-variable" }, subject: target.path });
+      const reason = `no path rule allows ${target.op} ${target.path}`;
+      if (fallback === "deny") denyReasons.push(`pi-permission: ${reason}`);
+      else if (fallback === "ask") {
+        asks.push({ op: target.op, path: target.path, reason, fromRule: false });
       }
       continue;
     }
+    if (target.unclassified) {
+      // A path in an option of a program whose options the gate does not read:
+      // the operation is unknown, so the fact decides first, then a rule that
+      // names every operation, then the default permission.
+      const recorded = decideFact(config.facts, "option-path", target.path, trace);
+      if (recorded) {
+        if (recorded.action === "deny") {
+          denyReasons.push(...recorded.reasons);
+          continue;
+        }
+        asks.push({
+          op: target.op,
+          path: target.path,
+          reason: recorded.reasons.join("; "),
+          fromRule: true,
+          label: `${target.path} (the operation is unknown)`,
+        });
+        continue;
+      }
+      trace?.({
+        where: "paths",
+        action: config.defaultPermission.paths,
+        source: { kind: "fact", fact: "option-path" },
+        subject: target.path,
+      });
+    }
     const hits = matchPath(config.paths, target.path, cwd, target.op, {
       basenameOnly: target.basenameOnly,
+      opUnknown: target.unclassified === true,
     });
     // `$VAR` operands cannot be resolved, so the basename is all there is.
     const abs = target.basenameOnly ? target.path : resolveCandidate(target.path, cwd).abs;

@@ -187,6 +187,7 @@ Some commands cannot be read: the program name is built at runtime, or the scrip
 | `runner-operand` | the program runs what its arguments name (`npx`, `make`, `npm run`, `docker run`) |
 | `alias-definition` | an alias is defined in the command text (`git -c alias.x=…`, `git config alias.x …`, `alias x=…`) |
 | `option-command` | a command is carried in an option, a variable or a git config write (`tar --to-command=…`, `rsync -e …`, `git -c core.pager=…`, `git config core.pager …`, `GIT_PAGER=… cmd`) |
+| `option-path` | a path sits in an option of a program whose options the gate does not read (`git archive --output=x`, `prog --include=.env`); read or write is not known |
 | `archive-extract` | `tar` extracts paths named by the archive (`tar -xf a.tar`); what it writes is not known until it runs |
 | `path-variable` | a path is built from a variable and nothing of it is literal (`cat "$KEY"`, `> "$OUT"`) |
 | `script-file` | a script file is not shell code, or cannot be read (`python job.py`, `bash missing.sh`); also a program file named by an option (`at -f`, `awk -f`, `sed -f`, `vim -S`), and a `crontab` file |
@@ -197,7 +198,8 @@ Some commands cannot be read: the program name is built at runtime, or the scrip
 
 - With no fact rule the fact is still recorded in the trace, and the command is judged by the command rules alone: an empty config with `commands: "allow"` asks nothing.
 - Facts are part of command gating: `enabled.commands: false` turns them off with the command rules.
-- `unreadable` carries a rule for each fact that asks. `program-path`, `runner-operand` and `alias-definition` are recorded but not bound, so they fall to the default permission until a rule names them; remove a rule by id, or the whole ruleset from the preset.
+- `path-variable` and `option-path` are decided by the fact rules as well: a rule that names one of them asks or refuses where the path shows up, and the default permission closes the case when no rule names it.
+- `unreadable` carries a rule for each fact that asks. `program-path`, `runner-operand`, `alias-definition` and `option-path` are recorded but not bound, so they fall to the default permission until a rule names them; remove a rule by id, or the whole ruleset from the preset.
 - An unknown `fact` value is fatal: the loader reports it and every gated tool is blocked, because a rule nobody can honor would otherwise loosen the gate silently.
 
 ## Path rules
@@ -240,10 +242,11 @@ Matching:
 | anything else (`config/*.yml`) | the path relative to the project; never `../outside` |
 
 - The target is resolved to an absolute path first: `~` expanded, `..` normalized, and a path reached through `cd` in the same command pinned to that directory.
+- An `ops` list decides only the operations the gate knows. A path in an option of a program whose options it does not read arrives with an unknown operation and is judged by the `option-path` fact and by rules that name every operation; a rule written for `read` alone stays out of it.
 - If the path exists, its real path is matched as well, so symlinks do not bypass a rule. A symlink whose target does not exist yet is followed too.
 - `*` does not cross `/`; `**` does.
 
-For bash commands the gate reads redirections, path arguments of known programs, path-looking arguments of unknown ones, `sed -i`, `mv` sources (as deletes), nested `sh -c` and script files, stopping when a script repeats; `cd` inside the string changes the directory for later commands. Globs are expanded before matching, so `cat .env*` is caught for files that exist; `$VAR` operands match by basename only, with or without a file extension.
+For bash commands the gate reads redirections, path arguments of known programs, path-looking arguments of unknown ones, `sed -i`, `mv` sources (as deletes), nested `sh -c` and script files, stopping when a script repeats; `cd` inside the string changes the directory for later commands. Globs are expanded before matching, so `cat .env*` is caught for files that exist; `$VAR` operands match by basename only, with or without a file extension. A path in an option of a program whose options are not read (`git archive --output=x`) is recorded as `option-path` and left to the default permission.
 
 Every ask rule asks every time: approving one call does not approve the next, whatever it is about.
 

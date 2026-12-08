@@ -176,7 +176,7 @@ export function matchPath(
   rawPath: string,
   cwd: string,
   op: PathOp,
-  options: { basenameOnly?: boolean } = {},
+  options: { basenameOnly?: boolean; opUnknown?: boolean } = {},
 ): PathHit[] {
   const candidate = resolveCandidate(rawPath, cwd);
   const testable = (pattern: CompiledPathRule["compiled"][number]) =>
@@ -185,7 +185,9 @@ export function matchPath(
   const hits: PathHit[] = [];
   for (const rule of rules) {
     const ops = rule.ops ?? ALL_OPS;
-    if (!ops.includes(op)) continue;
+    // An unknown operation can only be judged by a rule that names every
+    // operation: a rule written for reads must not decide a write in disguise.
+    if (options.opUnknown === true ? rule.ops !== undefined : !ops.includes(op)) continue;
     if (rule.onlyIfExists && !candidate.exists && !options.basenameOnly) continue;
     if (rule.compiledExcept.some((pattern) => testable(pattern) && patternMatches(pattern, candidate))) continue;
     if (!rule.compiled.some((pattern) => testable(pattern) && patternMatches(pattern, candidate))) continue;
