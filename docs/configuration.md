@@ -183,7 +183,7 @@ Some commands cannot be read: the program name is built at runtime, or the scrip
 | `fact` | Reported when |
 |---|---|
 | `program-name` | the program word is a substitution, escape or glob (`"$CMD"`, `\rm`, `r[m]`) |
-| `program-path` | the program word names a file (`./deploy`, `/usr/local/bin/x`) |
+| `program-path` | the program word names a file (`./deploy`, `/usr/local/bin/x`) and its first line names no shell, or the file is binary or unreadable |
 | `runner-operand` | the program runs what its arguments name (`npx`, `make`, `npm run`, `docker run`) |
 | `alias-definition` | an alias is defined in the command text (`git -c alias.x=…`, `git config alias.x …`, `alias x=…`) |
 | `option-command` | a command is carried in an option, a variable or a git config write (`tar --to-command=…`, `rsync -e …`, `git -c core.pager=…`, `git config core.pager …`, `GIT_PAGER=… cmd`) |

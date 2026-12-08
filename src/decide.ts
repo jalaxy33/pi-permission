@@ -8,12 +8,14 @@ import {
   isCodeRunner,
   isSyntaxCheck,
   inlineCode,
+  looksBinary,
   programFile,
   runsItsOperands,
   scriptAfterC,
   scriptHash,
   scriptOperand,
   scriptOptionIndex,
+  shebangProgram,
   STDIN_EXECUTORS,
   STDIN_FILES,
   tarMode,
@@ -389,10 +391,25 @@ export function decide(
     const rawProgram =
       wordIndex === -1 ? undefined : simple.argv[simple.argv.length - argv.length + wordIndex];
     if (rawProgram !== undefined && isPathProgram(rawProgram)) {
-      mergeInto(
-        merged,
-        decideFact(facts, "program-path", rawProgram, options.trace, fallback) ?? verdict("allow", false),
-      );
+      // `./deploy.sh` names a file the shell would run, so the file decides:
+      // a shell script (or no shebang, which the shell runs itself) is judged
+      // like the command line it is; anything else stays an unread program.
+      const file = pinned(rawProgram, options.cwd);
+      const text = options.readScript?.(file);
+      const interpreter = text === undefined || looksBinary(text) ? undefined : shebangProgram(text);
+      const runAsShell = text !== undefined && !looksBinary(text) && (interpreter === undefined || SHELLS.has(interpreter));
+      if (runAsShell) {
+        const key = scriptHash(text as string);
+        if (!seen.has(key)) {
+          seen.add(key);
+          mergeInto(merged, decide(text as string, rules, fallback, depth + 1, { ...options, seen }));
+        }
+      } else {
+        mergeInto(
+          merged,
+          decideFact(facts, "program-path", rawProgram, options.trace, fallback) ?? verdict("allow", false),
+        );
+      }
     }
     if (!isLiteralProgram(meta)) {
       mergeInto(

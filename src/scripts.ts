@@ -218,6 +218,38 @@ export function programFile(program: string, argv: string[], positionals: string
   return undefined;
 }
 
+/**
+ * The interpreter a file names on its first line, or undefined when it names
+ * none. `env`, `-S` and leading assignments are peeled: `#!/usr/bin/env -S bash -e`
+ * names `bash`; a file with no shebang names nothing.
+ */
+export function shebangProgram(text: string): string | undefined {
+  if (!text.startsWith("#!")) return undefined;
+  const line = (text.slice(2).split("\n")[0] ?? "").replace(/\r$/, "").trim();
+  const words = line.split(/\s+/).filter((word) => word !== "");
+  if (words.length === 0) return undefined;
+  let index = 0;
+  if (normalizeProgram(words[0] as string) === "env") {
+    index = 1;
+    // `env -S bash -e`, `env -i FOO=1 bash`: skip options and assignments.
+    while (index < words.length) {
+      const word = words[index] as string;
+      if (word.startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) {
+        index += 1;
+        continue;
+      }
+      break;
+    }
+  }
+  const name = words[index];
+  return name === undefined ? undefined : normalizeProgram(name).toLowerCase();
+}
+
+/** Whether the text is a binary the gate must not read as a script. */
+export function looksBinary(text: string): boolean {
+  return text.slice(0, 512).includes("\u0000");
+}
+
 /** tar's mode letter, which decides whether the archive is read or written. */
 export type TarMode = "create" | "extract" | "list" | "append";
 export function tarMode(argv: string[]): TarMode | undefined {

@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decide } from "../src/decide";
 import { evaluate } from "../src/gate";
+import { looksBinary, shebangProgram } from "../src/scripts";
 import type { TraceEntry } from "../src/types";
 import { cleanup, workspace } from "./support";
 
@@ -237,5 +238,32 @@ describe("code the runner wrote into its own command", () => {
     const verdict = (command: string) => evaluate(guarded, "bash", { command }, bound.project).kind;
     expect(verdict("python3 -c'print(1)'")).toBe("prompt");
     expect(verdict("python3 -m http.server 8000")).toBe("prompt");
+  });
+});
+
+describe("a program named by a path", () => {
+  item.file("mkfs-script", "set -e\nmkfs.ext4 /dev/sda\n");
+  item.file("node-script", "#!/usr/bin/env node\nrequire('fs')\n");
+  item.file("env-script.sh", "#!/usr/bin/env -S bash -e\nmkfs.ext4 /dev/sda\n");
+
+  test("the interpreter on the first line or its absence decides", () => {
+    expect(shebangProgram("#!/bin/bash\necho hi\n")).toBe("bash");
+    expect(shebangProgram("#!/usr/bin/env -S bash -e\necho hi\n")).toBe("bash");
+    expect(shebangProgram("#!/usr/bin/env FOO=1 sh\n")).toBe("sh");
+    expect(shebangProgram("#!/usr/bin/python3\nprint(1)\n")).toBe("python3");
+    expect(shebangProgram("#! /bin/dash\r\necho hi\r\n")).toBe("dash");
+    expect(shebangProgram("echo hi\n")).toBeUndefined();
+    expect(looksBinary("\u0000\u0001ELF")).toBe(true);
+    expect(looksBinary("#!/bin/sh\n")).toBe(false);
+  });
+
+  test("a shell script is judged like a command line, however it is called", () => {
+    // The kernel runs a shebang-less file with sh, so `./x` and `bash x` agree.
+    expect(action("./mkfs-script")).toBe("prompt");
+    expect(action("./env-script.sh")).toBe("prompt");
+  });
+
+  test("a program in another language stays an unread program", () => {
+    expect(action("./node-script")).toBe("allow");
   });
 });
