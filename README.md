@@ -104,7 +104,7 @@ Full reference: [`docs/configuration.md`](docs/configuration.md).
 | `irreversible` | git history rewrites, `dd of=`, `mkfs`/`mkfs.*`, `wipefs`, `blkdiscard`, `fdisk`/`parted`/`sgdisk`, `shred` |
 | `secrets` | `.env` files and private keys |
 | `privilege` | `sudo`, `doas`, `pkexec`, privileged containers, recursive `chmod 777`/`chown` |
-| `bulk-delete` | `rm -r`, `truncate -s 0`, `rsync --delete`, `git clean -f`, stash drop, worktree remove (find/xargs are covered by `dynamic-exec`) |
+| `bulk-delete` | `rm -r`, `truncate -s 0`, `rsync --delete`, `git clean -f`, stash drop, worktree remove (`find -exec` and `xargs` are in `runtime-args`) |
 | `git-state` | `merge`, `reset --hard`, discard, branch delete (`-D`), tag delete, `rebase`/`revert`/`cherry-pick` |
 | `remote-write` | `git push`, `gh delete`; `--force-with-lease` without `-f`/`--force` stays allowed |
 | `publish` | package publishing |
@@ -113,8 +113,8 @@ Full reference: [`docs/configuration.md`](docs/configuration.md).
 | `unreadable` | commands the gate can see but not read: a program name built at runtime, code written into the command (`python3 -c'…'`), a script file, an inline heredoc, a script on stdin, `-c` code the shell builds, an unparsed shell. One rule names the `opaque-code` group; the facts outside it are recorded the same way and fall to the default permission |
 | `record` | packages a change so it can be reviewed: `git add -f`, `git commit`, annotated tags, `gh pr create`/`merge`, `gh release create` |
 | `migrate` | a database migration: prisma, alembic, rails, goose, sqlx, flyway, knex, django |
-| `deploy` | applies a deployment change: `kubectl apply`/`patch`, `helm upgrade` |
-| `dynamic-exec` | runs another command in a shape the gate cannot peel: `eval`, `source`, `xargs`, `find -exec`, `bun x`, a shell the gate does not parse |
+| `deploy` | applies a deployment change: `kubectl apply`/`patch`/`rollout`/`scale`/`create`, `helm install`/`upgrade`/`rollback` |
+| `dynamic-exec` | runs another command in a shape the gate cannot peel: `eval`, `source`, `timeout`, `busybox`, `bun x`, and `awk` calling `system()` |
 | `remote-exec` | runs a command on another machine or inside a container: `ssh`, `docker exec`, `kubectl exec`, `docker compose run` |
 | `runtime-args` | builds the arguments at runtime: `xargs`, `parallel` |
 | `opaque` | **opt-in**: refuses code written into a command or a stream (`python3 -c'…'`, a heredoc, a script on stdin, shell code the gate builds). A file stays an ask, and `instead` names the three ways out |
@@ -135,10 +135,11 @@ A guard, not a sandbox: it reads the command line, not what the program does.
 
 - **Unreadable code.**
   - **The work behind a program.** `npx`, `uvx`, `make`, `npm run`, `docker run`, an alias, a command in an option, a variable or a git config write, and the paths an archive extraction writes. They are recorded and fall to `defaultPermission.commands` (allow in the shipped config); a fact rule can ask about one or refuse it. A program named by path (`./deploy`) is in this list only when its first line names no shell and the file is not readable as one: a shell script, and a file with no shebang at all, are judged like a command line.
-  - **Schedulers.** `crontab` reads cron lines, not shell, so the text it takes on stdin is recorded and asks; `at`/`batch` run their stdin as a shell script, so that body is judged like a command line. An `at`/`crontab` file argument asks as a script.
-  - **Other languages.** Inline code asks as the interpreter, but its paths and semantics are invisible (`python3 -c`); `sed '1e'` runs a command from sed's own language, and `sed -f` asks about its file. A script file (`python job.py`) asks each time.
+  - **Schedulers.** `crontab` reads cron lines, not shell, so the text it takes on stdin is recorded and asks; `at`/`batch` run their stdin as a shell script, so that body is judged like a command line. `crontab file` asks as a script; `at -f file` is not read at all, and the call passes.
+  - **Other languages.** Code written into a command (`python3 -c'…'`) is a `script-inline` fact, so the ask names the code rather than an interpreter option. A module (`python3 -m …`, `node --require …`) is a `script-module` fact and falls to the default permission (allow in the shipped config). A script file (`python job.py`) asks each time, and the ask shows its first lines and how many it did not show. `sed '1e'` runs a command from sed's own language; `sed -f rules.sed` asks about its file.
 - **Runtime values.** A path or command built from a variable with no literal part is recorded and falls to the default permission; a literal basename is matched by that basename. A line of assignments is allowed and leaves no trace.
 - **Policy, not capability.** Reads outside the workspace pass; only a path rule stops them. `rm` without `-r` is not named (`rm -r` is `bulk-delete` in cautious and above). A fact with no fact rule falls to the default permission. Writes outside follow `outsideCwd` (see the shipped defaults); a path inside an option of a program whose options the gate does not read (`git archive --output=x`) is recorded as `option-path` and not itself followed, so a write it names is stopped only by a path rule or by binding that fact.
+- **Opt-in refusals.** `opaque` refuses code written into a command or a stream and names three ways out (a file, a shell script, codemode); `no-inplace` refuses the tools that rewrite a file unseen. Neither is in a preset: `"include": ["opaque", "no-inplace"]` adds them.
 - **Fail closed.** A config file that exists but cannot be read blocks every tool; an input that cannot be read asks; a script on a pipe, a redirect or a here-string asks.
 - **Scope.** Only `bash`, `powershell` and the file tools are inspected. Every prompt the plugin shows is bounded by `askTimeoutMs`; Windows is not verified.
 

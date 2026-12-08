@@ -89,13 +89,9 @@ The same ruleset id cannot appear twice in one `include` list. To turn one rule 
 
 See [README](../README.md#rulesets) for what each ruleset gates and [README](../README.md#presets) for the four levels. The shipped default is `preset: "standard"`.
 
-### dynamic-exec
+### dynamic-exec, remote-exec and runtime-args
 
-Asks when the program cannot be read. A wrapper with a closed option table is peeled
-first, so `env FOO=1 ls`, `time make` and `command ls` are judged by the command inside;
-`env` and `command -v` on their own are allowed. A runner's operand (`npx`, `make`,
-`docker run`) is recorded and falls to `defaultPermission`; `bun x` is the exception and
-is asked.
+The three rulesets that cover "runs another command". `dynamic-exec` asks when a wrapper cannot be peeled: `env FOO=1 ls`, `time make` and `command ls` are judged by the command inside, and `env` and `command -v` on their own are allowed; `eval`, `source`, `timeout`, `busybox`, `bun x` and `awk` calling `system()` are asked. `remote-exec` asks when the command runs elsewhere: `ssh`, `docker exec`, `kubectl exec`, `docker compose run`. `runtime-args` asks when the arguments are built at runtime: `xargs`, `find -exec`. A runner's operand (`npx`, `make`, `npm run`, `docker run`) is recorded as `runner-operand` and falls to `defaultPermission`.
 
 ## Command rules
 
@@ -160,13 +156,13 @@ Some commands cannot be read: the program name is built at runtime, or the scrip
 ```json
 {
   "facts": {
-    "ask": [{ "id": "unreadable-script-file", "fact": "script-file", "reason": "this script is not shell code" }],
+    "ask": [{ "id": "ask-opaque", "fact": "opaque-code", "reason": "code the gate cannot read" }],
     "deny": [
       {
         "id": "no-inline-code",
-        "fact": "script-heredoc",
+        "fact": "opaque-inline",
         "reason": "inline code the gate cannot read",
-        "instead": "Put the logic in codemode; its nested calls are each checked."
+        "instead": "Put the logic in a file the ask can show, rewrite it as a shell script, or use codemode."
       }
     ]
   }
