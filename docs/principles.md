@@ -151,19 +151,20 @@ output. Saying a rule can be got around, with a spelling that reproduces it.
 unchecked behaviour as the current state. Putting line numbers or a one-time
 result into the rules themselves.
 
-### 3. A change names what a reader will find different
+### 3. A change names what it moves
 
-**Rule.** A plan names, per part, what a reader will find different because of it:
-a decision the plugin makes, a shipped default, a document, a config a user wrote,
-or a file the plugin left behind. A part that names none is a move, and says so.
+**Rule.** A plan is settled only when each part of it names what moves: a decision
+the plugin makes, a shipped default, a document, a config a user wrote, a file the
+plugin left behind, or what the change asks of the code that carries it — a
+dependency, a read per decision. A part that names none is a move, and says so.
 
-**Comment.** A default moves for every user who never edits their config, and that
-user is not in the room. One line per artifact.
+**Comment.** A diff records what was edited; what people live with is what moved.
 
 **Good examples.** A plan that moves a default names the preset and what a user who
 never edits a config now gets. A plan that renames a file names the documents and
-the stored paths that still use the old name.
+the stored paths that still use the old name. A plan that reads one more file per
+decision says so, because every gated call now pays for it.
 
 **Bad examples.** "This is additive, nothing else changes", while every command the
-new item reaches now gets a different answer. "The documentation is updated",
-which names an artifact and no difference.
+new item reaches gets a different answer. "The documentation is updated", which
+names an artifact and nothing that moves.
