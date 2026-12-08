@@ -51,13 +51,16 @@ publishing rule as "the word publish appears among the arguments" makes
 
 ### 2. What cannot be read has to show up, and falls to the default permission
 
-**Rule.** Content the plugin cannot read enters the decision as an unread item; it
-is never passed over in silence. When the plugin cannot tell, the default
-permission decides.
+**Rule.** Where a decision rests on content the plugin cannot read, that content
+enters the decision as an unread item; it is never passed over in silence. When
+the plugin cannot tell, the default permission decides.
 
 **Comment.** A default of allow means no check at all. An unread item has to be
 distinguishable from "no rule names this"; both end in the same answer, so
-mixing them hides a missed decision.
+mixing them hides a missed decision. Content no rule reads cannot change an
+answer, so leaving it out is not a missed decision: `git $(printf push)` rests a
+subcommand rule on a built word and produces an item, while `echo $(date)` rests
+nothing on its operand and produces none.
 
 **Good examples.** `bash -c "$DEPLOY"` produces an unread item saying the program
 name and the script are built at runtime. `curl … | bash` produces an unread item
