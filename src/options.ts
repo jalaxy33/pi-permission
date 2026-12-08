@@ -54,8 +54,13 @@ const TABLES: Record<string, OptionTable> = {
   // `node -e'…'` is rejected by node itself, so no attached value here.
   node: { value: ["-r", "--require", "--loader", "--import", "-e", "--eval", "-p", "--print", "--inspect-port"] },
   bun: { value: ["-e", "--eval", "-p", "--print"], attached: ["e"] },
-  perl: { value: ["-I", "-M", "-e"], attached: ["I", "M", "e"], cluster: ["I", "M", "e"] },
+  perl: { value: ["-I", "-M", "-e", "-E"], attached: ["I", "M", "e", "E"], cluster: ["I", "M", "e", "E"] },
   ruby: { value: ["-I", "-r", "-e"], attached: ["I", "r", "e"], cluster: ["I", "r", "e"] },
+  php: { value: ["-r"], attached: ["r"], cluster: ["r"] },
+  lua: { value: ["-e"], attached: ["e"], cluster: ["e"] },
+  osascript: { value: ["-e"], attached: ["e"], cluster: ["e"] },
+  pwsh: { value: ["-Command", "-EncodedCommand", "-File"] },
+  powershell: { value: ["-Command", "-EncodedCommand", "-File"] },
   git: {
     value: ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"],
   },

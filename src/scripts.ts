@@ -21,6 +21,73 @@ export function isCodeRunner(program: string): boolean {
   return INTERPRETERS.test(normalizeProgram(program).toLowerCase());
 }
 
+/** Options whose value is code written into the command, by family or program. */
+const INLINE_CODE_FLAGS: Record<string, Set<string>> = {
+  python: new Set(["-c"]),
+  node: new Set(["-e", "--eval", "-p", "--print"]),
+  bun: new Set(["-e", "--eval", "-p"]),
+  nodejs: new Set(["-e", "--eval", "-p", "--print"]),
+  perl: new Set(["-e", "-E"]),
+  ruby: new Set(["-e"]),
+  php: new Set(["-r"]),
+  lua: new Set(["-e"]),
+  pwsh: new Set(["-Command", "-EncodedCommand"]),
+  powershell: new Set(["-Command", "-EncodedCommand"]),
+  osascript: new Set(["-e"]),
+};
+
+/** Options whose value names code that is loaded from a module. */
+const MODULE_CODE_FLAGS: Record<string, Set<string>> = {
+  python: new Set(["-m"]),
+  perl: new Set(["-M"]),
+  ruby: new Set(["-r"]),
+  node: new Set(["-r", "--require", "--import", "--loader"]),
+  nodejs: new Set(["-r", "--require", "--import", "--loader"]),
+};
+
+/** Subcommands that take their code as the next word (`deno eval '…'`). */
+const INLINE_CODE_SUBCOMMANDS: Record<string, Set<string>> = {
+  deno: new Set(["eval"]),
+};
+
+/** Code a code runner wrote into its own command line or named as a module. */
+export interface InlineCode {
+  kind: "inline" | "module";
+  /** The code itself, or the module that carries it. */
+  text: string;
+}
+
+/**
+ * The code a runner wrote into its own arguments: `python3 -c'…'`,
+ * `node --require ./x.js`, `deno eval '…'`. This is syntax: it says the code is
+ * there and that no file names it. One command can carry both a module and
+ * inline code (`ruby -rjson -e'…'`), so every match is reported.
+ */
+export function inlineCode(program: string, argv: string[]): InlineCode[] {
+  const family = programFamily(program);
+  const name = normalizeProgram(program).toLowerCase();
+  const inline = INLINE_CODE_FLAGS[family] ?? INLINE_CODE_FLAGS[name];
+  const module = MODULE_CODE_FLAGS[family] ?? MODULE_CODE_FLAGS[name];
+  const subcommands = INLINE_CODE_SUBCOMMANDS[family] ?? INLINE_CODE_SUBCOMMANDS[name];
+  const found: InlineCode[] = [];
+  for (let index = 1; index < argv.length; index += 1) {
+    const token = argv[index] as string;
+    if (subcommands?.has(token)) {
+      const text = argv.slice(index + 1).join(" ");
+      if (text !== "") found.push({ kind: "inline", text });
+      continue;
+    }
+    const option = optionValue(program, token);
+    if (!option) continue;
+    const value = option.takesWord ? argv[index + 1] : option.inline;
+    if (value === undefined) continue;
+    if (inline?.has(option.flag)) found.push({ kind: "inline", text: value });
+    else if (module?.has(option.flag)) found.push({ kind: "module", text: value });
+    if (option.takesWord) index += 1;
+  }
+  return found;
+}
+
 /** Options that name code inline or a module, so no script file is read. */
 const MODULE_FLAGS: Record<string, Set<string>> = {
   python: new Set(["-m", "-c"]),

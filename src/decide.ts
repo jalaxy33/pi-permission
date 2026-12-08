@@ -7,6 +7,7 @@ import {
   commandInOption,
   isCodeRunner,
   isSyntaxCheck,
+  inlineCode,
   programFile,
   runsItsOperands,
   scriptAfterC,
@@ -230,6 +231,15 @@ export function decideInput(
     if (!verdict) return;
     merged = merged === undefined ? verdict : mergeVerdicts(merged, verdict);
   };
+  // Code the runner wrote into its own arguments, or loaded from a module, is an
+  // unread item of its own. It does not replace the file the runner may also
+  // name: `node --require ./p.js app.js` carries both.
+  const code = inlineCode(args.program, argv);
+  for (const item of code) {
+    const kind = item.kind === "inline" ? "script-inline" : "script-module";
+    const subject = item.kind === "inline" ? scriptHash(item.text) : item.text;
+    collect(decideFact(options.facts ?? {}, kind, subject, options.trace, fallback));
+  }
   if (shell) {
     for (const body of heredocs) {
       const key = scriptHash(body);

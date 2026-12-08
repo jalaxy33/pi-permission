@@ -235,6 +235,8 @@
             "runner-operand",
             "script-file",
             "script-heredoc",
+            "script-inline",
+            "script-module",
             "script-stdin",
             "script-expansion",
             "unparsed-tool",

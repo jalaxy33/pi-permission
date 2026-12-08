@@ -105,6 +105,8 @@ export type FactKind =
   | "runner-operand"
   | "script-file"
   | "script-heredoc"
+  | "script-inline"
+  | "script-module"
   | "script-stdin"
   | "script-expansion"
   | "unparsed-tool";
@@ -120,6 +122,8 @@ export const FACT_KINDS: FactKind[] = [
   "runner-operand",
   "script-file",
   "script-heredoc",
+  "script-inline",
+  "script-module",
   "script-stdin",
   "script-expansion",
   "unparsed-tool",
@@ -136,6 +140,7 @@ export const FACT_GROUPS: Record<FactGroup, FactKind[]> = {
   // Code the gate cannot read, whatever form it arrives in.
   "opaque-code": [
     "script-heredoc",
+    "script-inline",
     "script-stdin",
     "script-file",
     "script-expansion",
@@ -143,11 +148,12 @@ export const FACT_GROUPS: Record<FactGroup, FactKind[]> = {
     "unparsed-tool",
   ],
   // The forms with no file to review: written into the command or the stream.
-  "opaque-inline": ["script-heredoc", "script-stdin", "script-expansion"],
+  "opaque-inline": ["script-heredoc", "script-inline", "script-stdin", "script-expansion"],
   // The work behind a program: recorded, and whichever default permission decides.
   "unread-work": [
     "runner-operand",
     "program-path",
+    "script-module",
     "option-command",
     "alias-definition",
     "archive-extract",
