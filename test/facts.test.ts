@@ -1,5 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { evaluate } from "../src/gate";
 import { defaultConfigPath, readJson } from "../src/rulesets";
+import type { TraceEntry } from "../src/types";
 import { cleanup, workspace } from "./support";
 
 const created: Array<ReturnType<typeof workspace>> = [];
@@ -136,5 +138,26 @@ describe("a fact can be refused", () => {
     const config = item.load();
     expect(config.warnings.some((warning) => warning.includes('fact rule "u" dropped from deny'))).toBe(true);
     expect(config.facts.ask.map((rule) => rule.id)).toEqual(["u"]);
+  });
+});
+
+describe("a path fact is decided like any other fact", () => {
+  test("a path built from a variable is asked when a rule names it", () => {
+    const item = project({ facts: { ask: [fact("ask-var", "path-variable")] } });
+    const config = item.load();
+    const decide = (command: string) => evaluate(config, "bash", { command }, item.project);
+    expect(decide(`cat "$F"`)).toMatchObject({ kind: "prompt", reason: "ask-var" });
+    expect(decide(`echo x > "$F"`)).toMatchObject({ kind: "prompt" });
+  });
+
+  test("with no rule the item is recorded and the default permission decides", () => {
+    const item = project({});
+    const config = item.load();
+    const seen: TraceEntry[] = [];
+    const decision = evaluate(config, "bash", { command: `cat "$F"` }, item.project, (entry) => seen.push(entry));
+    expect(decision).toEqual({ kind: "allow" });
+    expect(seen).toContainEqual(
+      expect.objectContaining({ where: "paths", source: { kind: "fact", fact: "path-variable" } }),
+    );
   });
 });

@@ -108,6 +108,8 @@ interface PathAsk {
   path: string;
   reason: string;
   fromRule: boolean;
+  /** Shown instead of `op path`, for an item whose operation is not known. */
+  label?: string;
 }
 
 /** A deny rule wins over allow and ask; allow wins over ask; anything unmatched uses the default. */
@@ -122,14 +124,20 @@ function decidePaths(
 
   for (const target of targets) {
     if (target.unresolved) {
-      // A path built from a variable: nothing is known about the file, so it is
-      // recorded and left to the default permission.
-      trace?.({
-        where: "paths",
-        action: config.defaultPermission.paths,
-        source: { kind: "fact", fact: "path-variable" },
-        subject: target.path,
-      });
+      // A path built from a variable: nothing is known about the file, so the
+      // fact rules decide and the default permission closes the question.
+      const recorded = decideFact(
+        config.facts,
+        "path-variable",
+        target.path,
+        trace,
+        config.defaultPermission.paths,
+        "paths",
+      );
+      if (recorded?.action === "deny") denyReasons.push(...recorded.reasons);
+      else if (recorded?.action === "ask") {
+        asks.push({ op: target.op, path: target.path, reason: recorded.reasons.join("; "), fromRule: true });
+      }
       continue;
     }
     const hits = matchPath(config.paths, target.path, cwd, target.op, {
@@ -193,7 +201,7 @@ function decidePaths(
     kind: "prompt",
     title: asks.some((ask) => ask.fromRule) ? "Protected path" : "Unlisted path",
     reason: first.reason,
-    label: `${first.op} ${first.path}`,
+    label: first.label ?? `${first.op} ${first.path}`,
   };
 }
 
