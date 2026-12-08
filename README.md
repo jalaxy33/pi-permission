@@ -113,7 +113,6 @@ Full reference: [`docs/configuration.md`](docs/configuration.md).
 | `unreadable` | commands the gate can see but not read: a program name built at runtime, a script file, an inline heredoc, a script on stdin, `-c` code the shell builds, an unparsed shell. A program named by path, a runner's operand and an alias defined in the command are recorded the same way but are not asked by default |
 | `checkpoint` | moments that package a change, so it can still be reviewed: `git add -f`, `rebase`/`revert`/`cherry-pick`, annotated tags, `gh pr create`/`merge`, `gh release create`, database migrations, `kubectl apply`, `helm upgrade` |
 | `dynamic-exec` | runs another command, or code the gate cannot read — asked, in every preset |
-| `codemode-first` | code written into the command line refused — opt-in, no preset |
 
 ## Asks addressed to another session
 

@@ -23,9 +23,9 @@ describe("schema", () => {
   });
 
   test("every shipped ruleset file validates", () => {
-    for (const file of readdirSync(join(root, "rules", "packs"))) {
+    for (const file of readdirSync(join(root, "rules", "rulesets"))) {
       if (!file.endsWith(".json")) continue;
-      const doc = JSON.parse(readFileSync(join(root, "rules", "packs", file), "utf8"));
+      const doc = JSON.parse(readFileSync(join(root, "rules", "rulesets", file), "utf8"));
       expect([file, validateRuleSet(doc), validateRuleSet.errors]).toEqual([file, true, null]);
     }
   });

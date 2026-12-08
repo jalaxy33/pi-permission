@@ -2,19 +2,18 @@
   "$schema": "../schema.json",
   "description": "Default configuration: rulesets, permission levels, and the shipped defaults.",
   "rulesets": {
-    "irreversible": "./packs/irreversible.json",
-    "secrets": "./packs/secrets.json",
-    "privilege": "./packs/privilege.json",
-    "bulk-delete": "./packs/bulk-delete.json",
-    "git-local": "./packs/git-local.json",
-    "git-remote": "./packs/git-remote.json",
-    "publish": "./packs/publish.json",
-    "database": "./packs/database.json",
-    "infra": "./packs/infra.json",
-    "checkpoint": "./packs/checkpoint.json",
-    "unreadable": "./packs/unreadable.json",
-    "dynamic-exec": "./packs/dynamic-exec.json",
-    "codemode-first": "./packs/codemode-first.json"
+    "irreversible": "./rulesets/irreversible.json",
+    "secrets": "./rulesets/secrets.json",
+    "privilege": "./rulesets/privilege.json",
+    "bulk-delete": "./rulesets/bulk-delete.json",
+    "git-local": "./rulesets/git-local.json",
+    "git-remote": "./rulesets/git-remote.json",
+    "publish": "./rulesets/publish.json",
+    "database": "./rulesets/database.json",
+    "infra": "./rulesets/infra.json",
+    "checkpoint": "./rulesets/checkpoint.json",
+    "unreadable": "./rulesets/unreadable.json",
+    "dynamic-exec": "./rulesets/dynamic-exec.json"
   },
   "presets": {
     "minimal": {

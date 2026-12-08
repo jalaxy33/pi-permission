@@ -7,8 +7,8 @@ afterAll(() => {
   for (const item of created) cleanup(item);
 });
 
-// The preset's own members, not every shipped ruleset: an opt-in pack such as
-// codemode-first is not in any preset, and removing it would warn.
+// The preset's own members, not every shipped ruleset: a user ruleset that no preset
+// contains would warn when removed here.
 const shippedIds = readJson(defaultConfigPath(), [])!.presets!.paranoid!.include;
 
 /** A project with no shipped ruleset: only the facts this test declares are loaded. */

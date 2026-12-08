@@ -69,7 +69,7 @@ Named rulesets are defined in a config file, either inline or as a path:
 }
 ```
 
-A file path resolves from the file that names it. Redefining a shipped ruleset id is allowed and reported; use it to replace a pack.
+A file path resolves from the file that names it. Redefining a shipped ruleset id is allowed and reported; use it to replace a ruleset.
 
 ### include
 
@@ -79,7 +79,7 @@ A file path resolves from the file that names it. Redefining a shipped ruleset i
 { "preset": "standard", "include": ["git-local", { "id": "publish", "remove": ["gh-delete"] }] }
 ```
 
-`remove` lists **rule ids of that ruleset**. It cannot reach another ruleset, so equal ids in unrelated packs cannot cause a cross-pack deletion. Removing an id the ruleset does not define is a warning.
+`remove` lists **rule ids of that ruleset**. It cannot reach another ruleset, so equal ids in unrelated rulesets cannot cause a cross-ruleset deletion. Removing an id the ruleset does not define is a warning.
 
 `remove` does not mean allow: another ruleset may still ask the same command, and the decision falls to that rule or to `defaultPermission`. Command rules and fact rules are separate namespaces, so a rule under `commands` with the same id does not override one under `facts`.
 
@@ -87,7 +87,7 @@ The same ruleset id cannot appear twice in one `include` list. To turn one rule 
 
 ## Shipped rulesets and presets
 
-See [README](../README.md#rulesets) for what each pack gates and [README](../README.md#presets) for the four levels. The shipped default is `preset: "standard"`.
+See [README](../README.md#rulesets) for what each ruleset gates and [README](../README.md#presets) for the four levels. The shipped default is `preset: "standard"`.
 
 ### dynamic-exec
 
@@ -96,18 +96,6 @@ first, so `env FOO=1 ls`, `time make` and `command ls` are judged by the command
 `env` and `command -v` on their own are allowed. A runner's operand (`npx`, `make`,
 `docker run`) is recorded and falls to `defaultPermission`; `bun x` is the exception and
 is asked.
-
-### codemode-first
-
-No preset contains it; `include` it by name. It refuses code written into the command
-line — `python -c`, `node`/`bun`/`deno` inline code, `perl`/`ruby`/`php`/`lua`
-one-liners, `pwsh -Command` — and a heredoc script. A script that arrives on stdin — a
-pipe, `bash < file`, `sh -s` — is asked by `unreadable`, not refused: the pack stops at
-code written into the command line. Where it meets a `dynamic-exec` command rule, or an
-`unreadable` fact rule for the same fact, the deny wins and that ask stops firing;
-anything it does not name keeps whatever other rulesets and `defaultPermission` give it.
-In-place edits (`sed -i`, `vim -c`) are not in this pack. A workflow choice, not a safety
-level. `/permission:rules` lists the ids in effect.
 
 ## Command rules
 

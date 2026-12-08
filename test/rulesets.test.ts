@@ -36,7 +36,6 @@ describe("shipped index", () => {
       "checkpoint",
       "unreadable",
       "dynamic-exec",
-      "codemode-first",
     ]);
     expect(builtin.preset).toBe("standard");
   });

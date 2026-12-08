@@ -2,7 +2,7 @@
  * The ruler for this round: the config decides, the code does not.
  *
  * One side: an empty rule list with `defaultPermission: "allow"` must let
- * everything through. Other side: the shipped packs must keep gating the same
+ * everything through. Other side: the shipped rulesets must keep gating the same
  * commands, and they must gate them with a rule, not with a code path.
  *
  * Every `test.failing` here is a case that is still decided in code. Once the
@@ -101,7 +101,7 @@ describe("empty rules and a permissive default allow everything", () => {
   });
 });
 
-describe("the shipped packs still gate the same commands, with rules", () => {
+describe("the shipped rulesets still gate the same commands, with rules", () => {
   for (const call of facts) {
     test(`${call.label} is gated by a rule`, () => {
       expect(evaluate(shipped, call.tool, call.input, shippedWs.project).kind).toBe("prompt");

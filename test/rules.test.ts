@@ -6,11 +6,8 @@
  */
 
 import { afterAll, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { parseArgs } from "../src/argv";
 import { loadConfig } from "../src/config";
-import { evaluate } from "../src/gate";
 import { matchRule } from "../src/match";
 import type { CompiledRule } from "../src/types";
 import { cleanup, workspace } from "./support";
@@ -138,49 +135,4 @@ test("the regex probe list is exactly the regex rules", () => {
     .map((rule) => rule.id)
     .sort();
   expect(Object.keys(REGEX_PROBES).sort()).toEqual(regexIds);
-});
-
-// codemode-first is opt-in, so the preset above never loads it. A pack outside
-// every preset would otherwise ship without a probe ever matching its rules.
-const optIn = workspace("pi-permission-rules-opt-in-");
-afterAll(() => cleanup(optIn));
-optIn.config({ preset: "standard", include: ["codemode-first"] });
-const optInConfig = optIn.load();
-const packed = [...optInConfig.commands.deny, ...optInConfig.commands.ask, ...optInConfig.commands.allow].filter(
-  (rule) => rule.id.startsWith("no-inline"),
-);
-
-test("the opt-in pack loads and every rule matches its probe", () => {
-  expect(optInConfig.fatal).toBeUndefined();
-  expect(packed.length).toBe(8);
-  const misses: string[] = [];
-  for (const rule of packed) {
-    const argv = probe(rule);
-    if (argv === undefined) {
-      misses.push(`${rule.id}: needs a hand-written probe`);
-      continue;
-    }
-    const args = parseArgs(argv);
-    if (!args || !matchRule(rule, args)) misses.push(`${rule.id}: ${argv.join(" ")}`);
-  }
-  expect(misses).toEqual([]);
-});
-
-test("the opt-in pack refuses an inline heredoc", () => {
-  expect(optInConfig.facts.deny.map((rule) => rule.fact)).toContain("script-heredoc");
-});
-
-test("the opt-in pack stops at code in the command line", () => {
-  const kind = (command: string) => evaluate(optInConfig, "bash", { command }, optIn.project).kind;
-  expect(kind("python3 - <<'PY'\nprint(1)\nPY")).toBe("block");
-  expect(kind("cat x.py | python3")).toBe("prompt");
-  expect(kind("python3 job.py")).toBe("prompt");
-});
-
-test("no preset contains the opt-in pack", () => {
-  const shippedIndex = JSON.parse(readFileSync(join(import.meta.dir, "..", "rules", "index.json"), "utf8")) as {
-    presets: Record<string, { include: string[] }>;
-  };
-  const includes = Object.values(shippedIndex.presets).flatMap((preset) => preset.include);
-  expect(includes).not.toContain("codemode-first");
 });
