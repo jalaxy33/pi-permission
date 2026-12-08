@@ -29,7 +29,7 @@ Config is re-read on session start; `/permission:reload` reloads it without rest
 
 ### Preset
 
-A permission level. Only the shipped index defines presets; a user config selects one.
+A permission level. Only the shipped defaults define presets; a user config selects one.
 
 ```json
 { "preset": "cautious" }
@@ -199,7 +199,7 @@ Some commands cannot be read: the program name is built at runtime, or the scrip
 - With no fact rule the fact is still recorded in the trace, and the command is judged by the command rules alone: an empty config with `commands: "allow"` asks nothing.
 - Facts are part of command gating: `enabled.commands: false` turns them off with the command rules.
 - `path-variable` and `option-path` are decided by the fact rules as well: a rule that names one of them asks or refuses where the path shows up, and the default permission closes the case when no rule names it.
-- `unreadable` carries a rule for each fact that asks. `program-path`, `runner-operand`, `alias-definition` and `option-path` are recorded but not bound, so they fall to the default permission until a rule names them; remove a rule by id, or the whole ruleset from the preset.
+- `unreadable` carries a rule for each fact that asks. The fact kinds it does not bind are recorded the same way and fall to the default permission until a rule names them; remove a rule by id, or the whole ruleset from the preset.
 - An unknown `fact` value is fatal: the loader reports it and every gated tool is blocked, because a rule nobody can honor would otherwise loosen the gate silently.
 
 ## Path rules
@@ -321,13 +321,15 @@ Fatal — the config cannot be honored and every gated tool is blocked:
 - a config file that is not valid JSON or cannot be read; a selected ruleset file that is missing or invalid;
 - a fact rule with an unknown `fact` value, or without an id.
 
-Warnings:
+Warnings (the ones a config is likely to meet; the loader reports every problem it finds):
 
 - a `remove` id that matches nothing;
 - a shadowed ruleset id;
-- a config rule that moves a bundled `deny` rule to `ask` or `allow`;
+- a config rule that moves a bundled `deny` rule to `ask` or `allow`, and a fact rule dropped from `deny` the same way;
 - an unknown field name;
 - an `askTimeoutMs` that is not a positive integer;
+- a `defaultPermission` value other than `allow`, `ask` or `deny`;
+- a command rule without `id` or `program`, a path rule without `id`, and a path rule without patterns: the rule is dropped;
 - a bad `argvRegex` (the rule is dropped);
 - `presets` in a user file (ignored; presets are shipped only).
 

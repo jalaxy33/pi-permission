@@ -101,7 +101,7 @@ Full reference: [`docs/configuration.md`](docs/configuration.md).
 
 | Ruleset | Guards |
 |---|---|
-| `irreversible` | git history rewrites, `dd of=`, `mkfs`/`mkfs.*`, `wipefs`, `blkdiscard`, `fdisk`, `shred` |
+| `irreversible` | git history rewrites, `dd of=`, `mkfs`/`mkfs.*`, `wipefs`, `blkdiscard`, `fdisk`/`parted`/`sgdisk`, `shred` |
 | `secrets` | `.env` files and private keys |
 | `privilege` | `sudo`, `doas`, `pkexec`, privileged containers, recursive `chmod 777`/`chown` |
 | `bulk-delete` | `rm -r`, `truncate -s 0`, `rsync --delete`, `git clean -f`, stash drop, worktree remove (find/xargs are covered by `dynamic-exec`) |
@@ -110,7 +110,7 @@ Full reference: [`docs/configuration.md`](docs/configuration.md).
 | `publish` | package publishing, `gh delete` |
 | `database` | `dropdb`, SQL `DROP`/`TRUNCATE`, Redis `FLUSH` |
 | `infra` | `terraform apply`/`destroy`, kubectl delete/drain, helm uninstall, docker prune |
-| `unreadable` | commands the gate can see but not read: a program name built at runtime, a script file, an inline heredoc, a script on stdin, `-c` code the shell builds, an unparsed shell. A program named by path, a runner's operand and an alias defined in the command are recorded the same way but are not asked by default |
+| `unreadable` | commands the gate can see but not read: a program name built at runtime, a script file, an inline heredoc, a script on stdin, `-c` code the shell builds, an unparsed shell. The facts without a rule are recorded the same way and fall to the default permission |
 | `checkpoint` | moments that package a change, so it can still be reviewed: `git add -f`, `rebase`/`revert`/`cherry-pick`, annotated tags, `gh pr create`/`merge`, `gh release create`, database migrations, `kubectl apply`, `helm upgrade` |
 | `dynamic-exec` | runs another command, or code the gate cannot read — asked, in every preset |
 
@@ -145,7 +145,7 @@ bun run typecheck
 
 `bun run typecheck` checks `index.ts` and `src/`; the tests run under bun and are not part of it.
 
-From a source checkout, `bun run src/explain.ts -- '<command>'` prints the same decision and trace outside a session; `--json`, `--cwd DIR`, `--home DIR` and `--trusted` are available.
+From a source checkout, `bun run src/explain.ts -- '<command>'` prints the same decision and trace outside a session; `--json`, `--tool`, `--cwd DIR`, `--home DIR` and `--trusted` are available.
 
 `pi-tui`, `pi-coding-agent` and `ajv` are symlinks in `node_modules/`; the first two are peer dependencies that pi provides at runtime.
 
