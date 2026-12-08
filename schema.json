@@ -168,7 +168,7 @@
           }
         },
         "argvRegex": {
-          "description": "Regex over the joined argv of one simple command.",
+          "description": "Regex over the joined argv of one simple command, with a built word written `$(…)`. A command in which the shell builds a word never matches: the text has a hole in it, and the loss is a `runtime-word` fact.",
           "type": "string"
         },
         "reason": {

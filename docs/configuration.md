@@ -115,7 +115,7 @@ The three rulesets that cover "runs another command". `dynamic-exec` asks when a
 | `allFlags` | no | matches only when all of these flags are present |
 | `unlessFlag` | no | never matches when any of these flags is present |
 | `positionalCount` | no | bounds the number of positional arguments (`{ "min": 2 }`), after global options that take a value |
-| `argvRegex` | no | regex over the joined argv of one simple command |
+| `argvRegex` | no | regex over the joined argv of one simple command (`$()` is written `$(…)` there). A command in which the shell builds a word never matches an `argvRegex` rule: the text has a hole in it. That loss is a `runtime-word` fact instead |
 | `reason` | no | shown in the prompt and in block messages |
 | `instead` | no | `deny` only: what the model should do instead of retrying, appended to the block message. Empty text suppresses the default sentence |
 | `terminate` | no | `deny` only: end the turn instead of letting the agent retry |
@@ -134,6 +134,7 @@ Matching notes:
 - `args` matches any positional, so for programs without a value-flag table it also matches flag values. Use it for operands, not for subcommands.
 - One string can hold several commands (`&&`, `;`, `|`, substitutions); the strictest verdict wins.
 - `sh -c '...'` and other shell `-c` scripts are checked like top-level commands. The same text is judged once, so a script that names itself stops instead of repeating; there is no fixed depth. A `-c` script the shell builds (`sh -c "$DEPLOY"`, `bash -c "$(cat p.sh)"`) is a `script-expansion` fact.
+- A `trap` body is the command line the shell runs when it leaves, so it is judged like one, and its paths go through the path rules. `trap -`, `trap ''`, `trap -l` and `trap -p` carry no command. A body the shell gets from elsewhere (a function, a sourced file) is not in the text.
 - `$(...)`, backticks, `<(...)` and `>(...)` are parsed as commands and checked with the same rules, including inside double quotes. Single-quoted text stays text. The word a substitution builds keeps its place, so the option it belongs to and the subcommand after it are read where they are written (`git -C $(pwd) push` is a push). Where the gate reads that word — a flag or subcommand, the value of an option it reads, a shell's script, a redirect target — the loss is a `runtime-word` fact and asks; where no rule reads it (`echo $(date)`), it takes no part in the decision. A substitution glued into a word keeps the literal part, which is read as that path (`cat /tmp/$(…)`).
 - Text the splitter cannot resolve — an unterminated quote, `$(` or heredoc — is a syntax error bash refuses to run, so it is not asked about. The splitter still reports it, and a heredoc body that was closed is judged like a command line.
 - Wrappers with a closed option table are peeled before matching, so the inner command decides: `time`, `nice`, `nohup`, `setsid`, `timeout`, `stdbuf`, `command`, and `env` when it only carries `VAR=VAL` words. A shape the table does not cover (`env -C dir`, `env -S`, `timeout -v`, `strace -o file`) is left whole and reaches the `dynamic-exec` rules, which ask.
@@ -187,7 +188,7 @@ Some commands cannot be read: the program name is built at runtime, or the scrip
 | `option-path` | a path sits in an option of a program whose options the gate does not read (`git archive --output=x`, `prog --include=.env`); read or write is not known |
 | `archive-extract` | `tar` extracts paths named by the archive (`tar -xf a.tar`); what it writes is not known until it runs |
 | `path-variable` | a path is built from a variable and nothing of it is literal (`cat "$KEY"`, `> "$OUT"`) |
-| `script-file` | a script file is not shell code, or cannot be read (`python job.py`, `bash missing.sh`); also a program file named by an option (`gawk -f`, `sed -f`, `vim -S`), and a `crontab` file. `at -f`/`batch -f` name a shell script, so they are read and judged like one, and are `script-file` only when the file cannot be read |
+| `script-file` | a script file is not shell code, or cannot be read (`python job.py`, `bash missing.sh`); also a program file named by an option (`gawk -f`, `sed -f`, `vim -S`), and a `crontab` file. That file is a path read as well, so a path rule on it still decides. `at -f`/`batch -f` name a shell script, so they are read and judged like one, and are `script-file` only when the file cannot be read |
 | `script-heredoc` | inline code in another language (`python3 - <<'PY'`) |
 | `script-stdin` | the script arrives on stdin: a pipe, `-s`, `-`, `<(…)`, or inline code that also reads stdin |
 | `script-inline` | code written into the command line of a runner (`python3 -c'…'`, `node -e '…'`, `deno eval '…'`) |
