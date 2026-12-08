@@ -61,6 +61,25 @@ describe("a script the command feeds to an interpreter", () => {
     expect(gate("sh -s --").kind).toBe("prompt");
   });
 
+  test("a scheduled or remote program is judged by its heredoc body too", () => {
+    // The body is the script, whatever shape it arrives in: heredoc, redirect,
+    // here-string. Reading one and skipping another lets a spelling slip past.
+    expect(action("at now <<'EOF'\nrm -rf build\nEOF")).toBe("prompt");
+    expect(action("batch <<'EOF'\nrm -rf build\nEOF")).toBe("prompt");
+    expect(action("ssh host <<'EOF'\nrm -rf build\nEOF")).toBe("prompt");
+    expect(action("at now <<'EOF'\necho deploying\nEOF")).toBe("allow");
+  });
+
+  test("a crontab file arrives in a syntax the gate does not read", () => {
+    // Cron lines are not shell: reading them as a command line would name the
+    // first time field as the program and allow it.
+    expect(action("crontab - <<'EOF'\n0 3 * * * rm -rf build\nEOF")).toBe("prompt");
+    expect(action("crontab -")).toBe("prompt");
+    expect(action("cat job | crontab -")).toBe("prompt");
+    expect(action("crontab job.txt")).toBe("prompt");
+    expect(action("crontab -l")).toBe("allow");
+  });
+
   test("another language is read once per file", () => {
     expect(gate("python3 job.py")).toMatchObject({ kind: "prompt" });
     // A different file is a different decision.
@@ -172,5 +191,12 @@ describe("the path layer reads the same script the command runs", () => {
 
   test("a bare script after cd is read for path rules too", () => {
     expect(gate("cd sub && bash readenv").kind).toBe("block");
+  });
+
+  test("a heredoc body reaches the path rules for every program that runs it", () => {
+    // The command layer judges these bodies, so the path layer reads them too.
+    for (const program of ["bash", "ssh host", "at now", "batch"]) {
+      expect(gate(`${program} <<'EOF'\ncat .env\nEOF`).kind).toBe("block");
+    }
   });
 });

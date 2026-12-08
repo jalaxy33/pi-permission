@@ -6,7 +6,7 @@ import { basename, isAbsolute, resolve } from "node:path";
 import { parseArgs, programWordIndex, type Args } from "./argv";
 import { optionValue } from "./options";
 import { expandTilde } from "./paths";
-import { firstOperandIndex, scriptHash, SHELLS, scriptOperand, tarMode } from "./scripts";
+import { firstOperandIndex, scriptHash, SHELLS, scriptOperand, STDIN_EXECUTORS, tarMode } from "./scripts";
 
 export { SHELLS };
 import { type SimpleCommand, tokenize } from "./tokenize";
@@ -497,8 +497,9 @@ export function collectTargets(command: string, cwd: string, options: TargetOpti
       for (const target of collectTargets(script, current, { ...options, seen })) targets.push(pin(target, current, cwd));
     }
 
-    // A shell's script input touches paths too; read it when the gate can.
-    if (SHELLS.has(args.program) && !isSyntaxCheck(args.program, argv)) {
+    // A program's script input touches paths too; read it when the gate can. The
+    // command layer judges the same text, so both layers read the same words.
+    if (!isSyntaxCheck(args.program, argv) && (SHELLS.has(args.program) || STDIN_EXECUTORS.has(args.program))) {
       const bodies = simple.heredocs ?? [];
       // The reader resolves against the session directory, so hand it the path
       // this command actually runs: `cd sub && bash build` reads sub/build.

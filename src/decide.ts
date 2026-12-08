@@ -11,6 +11,7 @@ import {
   scriptHash,
   scriptOperand,
   STDIN_EXECUTORS,
+  STDIN_FILES,
   tarMode,
 } from "./scripts";
 import { tokenizeDetailed, type SimpleCommand, type WordMeta } from "./tokenize";
@@ -138,16 +139,19 @@ function scriptWordExpands(simple: SimpleCommand, argv: string[]): boolean {
 }
 
 /**
- * The text a command feeds on stdin, when the command holds it: a here-string,
- * or a file it redirects. A pipe carries no text here, so it gets no subject
- * and cannot be approved.
+ * The text a command feeds on stdin, when the command holds it: a here-string, a
+ * heredoc, or a file it redirects. A pipe carries no text here, so it gets no
+ * subject and cannot be approved.
  */
 function stdinSubject(simple: SimpleCommand, options: DecideOptions): string {
   if (simple.stdinText !== undefined) return scriptHash(simple.stdinText);
   const redirect = simple.redirects.find((candidate) => candidate.op === "<");
-  if (!redirect) return "";
-  const text = options.readScript?.(pinned(redirect.target, options.cwd));
-  return text === undefined ? "" : scriptHash(text);
+  if (redirect) {
+    const text = options.readScript?.(pinned(redirect.target, options.cwd));
+    return text === undefined ? "" : scriptHash(text);
+  }
+  const heredocs = simple.heredocs ?? [];
+  return heredocs.length === 0 ? "" : scriptHash(heredocs.join("\n"));
 }
 
 /** The script a command runs, when it comes from somewhere other than `-c`. */
@@ -163,7 +167,8 @@ export function decideInput(
   if (!args) return undefined;
   const shell = SHELLS.has(args.program);
   const stdinRunner = STDIN_EXECUTORS.has(args.program);
-  if (!shell && !stdinRunner && !isCodeRunner(args.program)) return undefined;
+  const stdinFile = STDIN_FILES.has(args.program);
+  if (!shell && !stdinRunner && !stdinFile && !isCodeRunner(args.program)) return undefined;
   // `-n` only parses; `-c` names code inline. An option after the script name
   // belongs to the script, not to the shell.
   if (isSyntaxCheck(args.program, argv)) return undefined;
@@ -176,9 +181,17 @@ export function decideInput(
     simple.stdinPiped === true ||
     simple.processSubstitution === true ||
     simple.stdinText !== undefined ||
+    heredocs.length > 0 ||
     args.flags.has("-") ||
     (shell && args.flags.has("-s")) ||
     simple.redirects.some((redirect) => redirect.op === "<");
+
+  if (stdinFile) {
+    // The text is a file in another syntax (a crontab), so it is recorded and
+    // left to the default permission instead of being judged as a command line.
+    if (!stdinFed) return undefined;
+    return decideFact(options.facts ?? {}, "script-stdin", stdinSubject(simple, options), options.trace, fallback);
+  }
 
   if (scriptAfterC(argv) !== undefined) {
     // The inline code is judged by the caller. Its stdin is not.

@@ -84,6 +84,14 @@ const OBJECT_WORDS: Record<string, Set<string>> = {
 export const STDIN_EXECUTORS = new Set(["ssh", "mosh", "at", "batch"]);
 
 /**
+ * Programs whose stdin is a file in a syntax the gate does not read: cron lines
+ * are not shell, so the text is recorded as unread instead of judged as a
+ * command line. Putting one of these in `STDIN_EXECUTORS` would read every
+ * schedule as a shell command whose name is the first time field.
+ */
+export const STDIN_FILES = new Set(["crontab"]);
+
+/**
  * Options whose value is a command the program will run, and the variables and
  * config keys that carry one. This is syntax: it says the text is there, not
  * whether it runs or what to do about it.

@@ -129,7 +129,7 @@ A guard, not a sandbox: it reads the command line, not what the program does.
 
 - **Unreadable code.**
   - **The work behind a program.** `npx`, `uvx`, `make`, `npm run`, `docker run`, a program named by path (`./deploy`), an alias, a command in an option, a variable or a git config write, and the paths an archive extraction writes. They are recorded and fall to `defaultPermission.commands` (allow in the shipped config); a fact rule can ask about one or refuse it.
-  - **Schedulers.** `at`/`crontab` are not command-matched; an `-f`/file argument asks as a script.
+  - **Schedulers.** `crontab` reads cron lines, not shell, so the text it takes on stdin is recorded and asks; `at`/`batch` run their stdin as a shell script, so that body is judged like a command line. An `at`/`crontab` file argument asks as a script.
   - **Other languages.** Inline code asks as the interpreter, but its paths and semantics are invisible (`python3 -c`); `sed '1e'` runs a command from sed's own language, and `sed -f` asks about its file. A script file (`python job.py`) asks each time.
 - **Runtime values.** A path or command built from a variable with no literal part is recorded and falls to the default permission; a literal basename is matched by that basename. A line of assignments is allowed and leaves no trace.
 - **Policy, not capability.** Reads outside the workspace pass; only a path rule stops them. `rm` without `-r` is not named (`rm -r` is `bulk-delete` in cautious and above). A fact with no fact rule falls to the default permission. Writes outside follow `outsideCwd` (see the shipped defaults).
