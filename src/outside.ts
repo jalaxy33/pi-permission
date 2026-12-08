@@ -3,19 +3,7 @@
 import { realpathSync } from "node:fs";
 import { isAbsolute, sep } from "node:path";
 import { expandTilde, globToRegExp, resolveCandidate } from "./paths";
-import type { OutsideCwdConfig, PathOp } from "./types";
-
-export type OutsideMode = "allow" | "ask" | "block";
-
-interface CompiledPattern {
-  kind: "abs" | "rel";
-  re: RegExp;
-}
-
-export interface OutsideRule {
-  mode: OutsideMode;
-  allow: CompiledPattern[];
-}
+import type { OutsideCwdConfig, OutsideMode, OutsideRule, PathOp } from "./types";
 
 /**
  * The guard has no opinion of its own: with no `outsideCwd` in any config it

@@ -1,5 +1,3 @@
-import type { OutsideRule } from "./outside";
-
 export type Section = "deny" | "ask" | "allow";
 
 export const SECTIONS: Section[] = ["deny", "ask", "allow"];
@@ -184,6 +182,20 @@ export interface OutsideCwdConfig {
   mode?: "allow" | "ask" | "block";
   /** Absolute, `~`, or cwd-relative globs that stay allowed. */
   allowPaths?: string[];
+}
+
+export type OutsideMode = "allow" | "ask" | "block";
+
+/** An allow glob, resolved once: absolute, or relative to the working directory. */
+export interface CompiledPattern {
+  kind: "abs" | "rel";
+  re: RegExp;
+}
+
+/** The outside gate, compiled from a config. */
+export interface OutsideRule {
+  mode: OutsideMode;
+  allow: CompiledPattern[];
 }
 
 /** A config file. The shipped `rules/defaults.json` is one too. */
