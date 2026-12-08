@@ -478,6 +478,27 @@ describe("a local ask follows the turn's abort", () => {
 });
 
 describe("a local prompt expires without input", () => {
+  test("a select dialog with no answer fails at the deadline", async () => {
+    // The dialog cannot report keystrokes, so the deadline is not restarted: a
+    // prompt nobody answers must not wait forever.
+    const began = Date.now();
+    const outcome = await ask({
+      command: "npm publish",
+      reason: "publishes a package",
+      hasUI: true,
+      localTimeoutMs: 200,
+      abort: () => {},
+      select: (_title: string, _options: string[], dialog?: { signal?: AbortSignal }) =>
+        new Promise<string | undefined>((resolve) => {
+          dialog?.signal?.addEventListener("abort", () => resolve(undefined));
+        }),
+    });
+    expect(outcome.block).toBe(true);
+    expect(outcome.block && outcome.reason).toContain("confirmation failed");
+    expect(outcome.block && outcome.reason).toContain("no answer within");
+    expect(Date.now() - began).toBeLessThan(3000);
+  });
+
   test("no input: fails closed with a confirmation failure", async () => {
     const outcome = await ask({
       command: "rm -r build",

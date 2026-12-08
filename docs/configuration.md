@@ -303,7 +303,7 @@ Both default to `true`. Turning `paths` off skips path rules and the path fallba
 
 How long a confirmation waits, in milliseconds. The default is 90000; the last config that sets it wins. It bounds two things:
 
-- A local prompt: after this long without input it closes and the call is blocked with `confirmation failed`; the call is not performed, and the agent is told to ask the user. Any input restarts the clock. Only the TUI custom prompt is bounded; an RPC `select` prompt is not.
+- A local prompt: after this long without input it closes and the call is blocked with `confirmation failed`; the call is not performed, and the agent is told to ask the user. Any input restarts the clock; a dialog that cannot report input (`select`) keeps its one deadline. Either way the prompt is bounded.
 - A delivered ask: the asking session waits this long for the named session, and the answering session stops offering the question after this long.
 
 It must be a positive integer. A bad value is reported as a warning and the previous value stays. Config-level only: a ruleset that carries it is rejected.

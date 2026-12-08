@@ -33,7 +33,7 @@ Then run `/reload`.
 
 A prompt in a session that was named to answer someone else's ask offers allow or deny only.
 
-A TUI prompt with no input for `askTimeoutMs` (90 seconds by default) closes and blocks with `confirmation failed`; any key restarts the clock. The call is not performed.
+A prompt with no input for `askTimeoutMs` (90 seconds by default) closes and blocks with `confirmation failed`; any key restarts the clock in the TUI dialog, and a dialog that cannot report keys keeps its one deadline. The call is not performed.
 
 Without a UI, a call that would ask is blocked at once unless the session names another session to answer it.
 
@@ -134,7 +134,7 @@ A guard, not a sandbox: it reads the command line, not what the program does.
 - **Runtime values.** A path or command built from a variable with no literal part is recorded and falls to the default permission; a literal basename is matched by that basename. A line of assignments is allowed and leaves no trace.
 - **Policy, not capability.** Reads outside the workspace pass; only a path rule stops them. `rm` without `-r` is not named (`rm -r` is `bulk-delete` in cautious and above). A fact with no fact rule falls to the default permission. Writes outside follow `outsideCwd` (see the shipped defaults); a path inside an option of a program whose options the gate does not read (`git archive --output=x`) is recorded as `option-path` and not itself followed, so a write it names is stopped only by a path rule or by binding that fact.
 - **Fail closed.** A config file that exists but cannot be read blocks every tool; an input that cannot be read asks; a script on a pipe, a redirect or a here-string asks.
-- **Scope.** Only `bash`, `powershell` and the file tools are inspected. The local prompt timeout covers the TUI dialog only; an RPC `select` prompt has no timeout of its own. Windows is not verified.
+- **Scope.** Only `bash`, `powershell` and the file tools are inspected. Every prompt the plugin shows is bounded by `askTimeoutMs`; Windows is not verified.
 
 ## Development
 

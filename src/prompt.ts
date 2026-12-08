@@ -403,7 +403,11 @@ export async function ask(request: PromptRequest): Promise<Outcome> {
   }
 
   const timeoutMs = request.localTimeoutMs ?? configured;
-  const timed = request.hasUI && request.custom !== undefined;
+  // A dialog is bounded wherever the plugin can show one. The custom prompt
+  // reports keystrokes, so its clock restarts; a `select` dialog does not, so
+  // its clock is the deadline and nothing extends it.
+  const timed = request.hasUI;
+  const restartable = request.custom !== undefined;
   let finished = false;
   let settledBy: "timeout" | "abort" | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -417,7 +421,7 @@ export async function ask(request: PromptRequest): Promise<Outcome> {
       local?.cancel();
     }, timeoutMs);
   };
-  const expiry = timed
+  const expiry = timed && restartable
     ? {
         notice: `No input for ${timeoutText(timeoutMs)} fails; any key restarts it.`,
         onMount: keepOpen,
@@ -428,6 +432,8 @@ export async function ask(request: PromptRequest): Promise<Outcome> {
   if (!local) {
     return { block: true, reason: `pi-permission (no UI to confirm): ${reason}. Ask the user to run it.` };
   }
+  // The select dialog cannot report input, so the deadline is started here.
+  if (timed && !restartable) keepOpen();
   const active = local;
   const onAbort = () => {
     if (finished) return;
