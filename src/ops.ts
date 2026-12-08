@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs";
 import { basename, isAbsolute, resolve } from "node:path";
 import { parseArgs, programWordIndex, type Args } from "./argv";
+import { optionValue } from "./options";
 import { expandTilde } from "./paths";
 import { firstOperandIndex, scriptHash, SHELLS, scriptOperand, tarMode } from "./scripts";
 
@@ -89,12 +90,16 @@ const PARAMS: Record<string, ParamSpec[]> = {
     { op: "write", flags: ["-out"] },
   ],
   unzip: [{ op: "write", flags: ["-d"] }],
+  sort: [{ op: "write", flags: ["-o", "--output"] }],
 };
 
 /** Subcommands whose words are not paths at all. */
 const NO_PATH_OPERANDS: Record<string, Set<string>> = {
   git: new Set(["config"]),
 };
+
+/** The sed options that name the script, so every positional is a file. */
+const SED_SCRIPT_FLAGS = new Set(["-e", "-f", "--expression", "--file"]);
 
 /** Programs whose target is a positional word at a fixed place. */
 interface PositionalSpec {
@@ -215,6 +220,7 @@ function parameterTargets(program: string, argv: string[], cwd: string): PathTar
   const targets: PathTarget[] = [];
   for (let index = 1; index < argv.length; index += 1) {
     const token = argv[index] as string;
+    const option = optionValue(program, token);
     for (const spec of specs) {
       for (const key of spec.keys ?? []) {
         if (token.startsWith(`${key}=`)) {
@@ -222,11 +228,13 @@ function parameterTargets(program: string, argv: string[], cwd: string): PathTar
         }
       }
       for (const flag of spec.flags ?? []) {
-        if (token === flag && index + 1 < argv.length) {
-          for (const target of resolveTarget(argv[index + 1] as string, spec.op, cwd, true)) targets.push(target);
-        } else if (token.startsWith(`${flag}=`)) {
-          for (const target of resolveTarget(token.slice(flag.length + 1), spec.op, cwd, true)) targets.push(target);
-        }
+        if (option?.flag !== flag) continue;
+        // `-o out` and `-oout` name the same target; so do `--output out` and
+        // `--output=out`.
+        const value = option.takesWord ? argv[index + 1] : option.inline;
+        if (value === undefined) continue;
+        for (const target of resolveTarget(value, spec.op, cwd, true)) targets.push(target);
+        if (option.takesWord) index += 1;
       }
     }
   }
@@ -349,7 +357,13 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
 
   if (args.program === "sed") {
     const inPlace = args.flags.has("-i") || args.flags.has("--in-place");
-    for (const operand of args.positional.slice(1)) add(operand, inPlace ? "write" : "read", true);
+    // A script named by `-e`/`-f` leaves every positional a file: `sed -e 's/a/b/' f`.
+    const scriptInOption = simple.argv.some((token) => {
+      const option = optionValue(args.program, token);
+      return option !== undefined && SED_SCRIPT_FLAGS.has(option.flag);
+    });
+    const files = scriptInOption ? args.positional : args.positional.slice(1);
+    for (const operand of files) add(operand, inPlace ? "write" : "read", true);
     return targets;
   }
 
@@ -381,7 +395,10 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
  */
 export function scriptAfterC(argv: string[]): string | undefined {
   const index = scriptOptionIndex(argv);
-  return index < 0 ? undefined : argv[index + 1];
+  if (index < 0) return undefined;
+  const program = parseArgs(argv)?.program;
+  const option = program === undefined ? undefined : optionValue(program, argv[index] as string);
+  return option?.takesWord === false ? option.inline : argv[index + 1];
 }
 
 /** Index of the option that names inline code (`-c`, `-lc`), or -1. */
@@ -389,7 +406,7 @@ export function scriptOptionIndex(argv: string[]): number {
   const args = parseArgs(argv);
   if (!args || !SHELLS.has(args.program)) return -1;
   const index = argv.findIndex(
-    (token, position) => position > 0 && /^-[A-Za-z0-9]*c[A-Za-z0-9]*$/.test(token),
+    (token, position) => position > 0 && optionValue(args.program, token)?.flag === "-c",
   );
   if (index <= 0) return -1;
   const firstOperand = firstOperandIndex(args.program, argv);

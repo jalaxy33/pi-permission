@@ -59,6 +59,12 @@ describe("extractTargets", () => {
     expect(targets("sed 's/a/b/' .env")).toEqual([{ path: ".env", op: "read" }]);
   });
 
+  test("reads every positional as a file when sed names its script by flag", () => {
+    expect(targets("sed -i.bak 's/a/b/' .env")).toEqual([{ path: ".env", op: "write" }]);
+    expect(targets("sed -e 's/a/b/' .env")).toEqual([{ path: ".env", op: "read" }]);
+    expect(targets("sed -f rules.sed .env")).toEqual([{ path: ".env", op: "read" }]);
+  });
+
   test("includes redirection targets", () => {
     expect(targets("echo x > .env")).toEqual([{ path: ".env", op: "write" }]);
     expect(targets("wc -l < .env")).toEqual([{ path: ".env", op: "read" }]);
@@ -110,6 +116,15 @@ describe("gap fixes", () => {
   test("reads a target that lives in a parameter", () => {
     expect(collectTargets("curl -o out.bin http://e", project)).toEqual([{ path: "out.bin", op: "write" }]);
     expect(collectTargets("openssl genrsa -out key.pem 2048", project)).toEqual([{ path: "key.pem", op: "write" }]);
+  });
+
+  test("reads a parameter whose value is written against the flag", () => {
+    expect(collectTargets("curl -oout.bin http://e", project)).toEqual([{ path: "out.bin", op: "write" }]);
+    expect(collectTargets("curl -sSLo out.bin http://e", project)).toEqual([{ path: "out.bin", op: "write" }]);
+    expect(collectTargets("sort -o build/sorted notes", project)).toEqual([
+      { path: "build/sorted", op: "write" },
+      { path: "notes", op: "read" },
+    ]);
   });
 
   test("reads the destination of git clone, not its url", () => {

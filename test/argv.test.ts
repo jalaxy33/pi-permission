@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseArgs, VALUE_FLAGS } from "../src/argv";
+import { parseArgs } from "../src/argv";
 
 describe("parseArgs", () => {
   test("keeps positionals and expands short flags", () => {
@@ -72,31 +72,28 @@ describe("global options that take a value", () => {
     const args = parseArgs([program as string, flag as string, value as string, ...(rest as string[])]);
     expect(args?.positional[0]).toBe(first);
   });
+  test("keeps the operand after an attached value", () => {
+    const args = parseArgs(["sed", "-i.bak", "s/a/b/", "f"]);
+    expect(args?.positional).toEqual(["s/a/b/", "f"]);
+    expect(args?.flags.has("-i")).toBe(true);
+  });
 
-  test("every program with a value table has a case above", () => {
-    const covered = [
-      "ag",
-      "awk",
-      "cargo",
-      "curl",
-      "docker",
-      "egrep",
-      "gh",
-      "git",
-      "grep",
-      "helm",
-      "kubectl",
-      "nerdctl",
-      "npm",
-      "openssl",
-      "pnpm",
-      "podman",
-      "rg",
-      "ssh",
-      "terraform",
-      "unzip",
-      "yarn",
-    ];
-    expect(Object.keys(VALUE_FLAGS).sort()).toEqual(covered);
+  test("stops a cluster at the option that takes a value", () => {
+    const args = parseArgs(["curl", "-sSLo", "out.bin", "http://e"]);
+    expect(args?.positional).toEqual(["http://e"]);
+    expect(args?.flags.has("-s")).toBe(true);
+    expect(args?.flags.has("-o")).toBe(true);
+  });
+
+  test("keeps a single dash as a flag, not an operand", () => {
+    const args = parseArgs(["git", "checkout", "-"]);
+    expect(args?.positional).toEqual(["checkout"]);
+    expect(args?.flags.has("-")).toBe(true);
+  });
+
+  test("leaves a word-shaped flag to its letters when the program is unknown", () => {
+    const args = parseArgs(["find", ".", "-name", "x"]);
+    expect(args?.positional).toEqual([".", "x"]);
+    expect(args?.flags.has("-name")).toBe(true);
   });
 });

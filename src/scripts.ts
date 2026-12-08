@@ -7,10 +7,10 @@
  */
 
 import { createHash } from "node:crypto";
-import { normalizeProgram } from "./program";
+import { optionValue, takesNextWord, valueFlags } from "./options";
+import { normalizeProgram, programFamily, SHELLS } from "./program";
 
-/** Shells whose `-c` script and `-o` values the gate understands. */
-export const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
+export { programFamily, SHELLS };
 
 /** Programs whose first non-flag argument is source code. */
 const INTERPRETERS =
@@ -19,33 +19,6 @@ const INTERPRETERS =
 export function isCodeRunner(program: string): boolean {
   return INTERPRETERS.test(normalizeProgram(program).toLowerCase());
 }
-
-export function programFamily(program: string): string {
-  const name = normalizeProgram(program).toLowerCase();
-  if (SHELLS.has(name)) return "shell";
-  if (name.startsWith("python") || name.startsWith("pypy")) return "python";
-  if (name.startsWith("node")) return "node";
-  return name;
-}
-
-/**
- * Options that consume the next word. `-c` is here too: its value is inline
- * code, not an operand.
- */
-const VALUE_FLAGS: Record<string, Set<string>> = {
-  shell: new Set(["-o", "+o", "-O", "+O", "-c", "--init-file", "--rcfile"]),
-  python: new Set(["-m", "-c", "-W", "-X", "-Q", "--check-hash-based-pycs"]),
-  node: new Set(["-r", "--require", "--loader", "--import", "-e", "--eval", "-p", "--print", "--inspect-port"]),
-  bun: new Set(["-e", "--eval", "-p", "--print"]),
-  perl: new Set(["-I", "-M", "-e"]),
-  ruby: new Set(["-I", "-r", "-e"]),
-};
-
-/** Last letter of a clustered short option that still takes a value (`-euo pipefail`, `-lc '…'`). */
-const CLUSTER_VALUE_LETTERS: Record<string, Set<string>> = {
-  shell: new Set(["o", "O", "c"]),
-  python: new Set(["m", "W", "X", "Q"]),
-};
 
 /** Options that name code inline or a module, so no script file is read. */
 const MODULE_FLAGS: Record<string, Set<string>> = {
@@ -153,8 +126,14 @@ const PROGRAM_FILE_FLAGS: Record<string, Set<string>> = {
 export function programFile(program: string, argv: string[], positionals: string[]): string | undefined {
   const name = normalizeProgram(program).toLowerCase();
   const flags = PROGRAM_FILE_FLAGS[name];
-  for (let index = 1; flags !== undefined && index + 1 < argv.length; index += 1) {
-    if (flags.has(argv[index] as string)) return argv[index + 1] as string;
+  if (flags !== undefined) {
+    for (let index = 1; index < argv.length; index += 1) {
+      const token = argv[index] as string;
+      const option = optionValue(program, token);
+      if (!option || !flags.has(option.flag)) continue;
+      const file = option.inline ?? argv[index + 1];
+      if (file !== undefined) return file;
+    }
   }
   if (name === "crontab") {
     const operand = positionals[0];
@@ -232,10 +211,6 @@ export function runsItsOperands(program: string, positionals: string[]): boolean
 
 const SCRIPT_NAME = /\.(sh|bash|zsh|ksh|dash|fish|py|pyw|js|mjs|cjs|ts|pl|rb|php|lua|ps1|tcl)$/i;
 
-function valueFlags(program: string): Set<string> {
-  return VALUE_FLAGS[programFamily(program)] ?? new Set<string>();
-}
-
 /** Whether this flag's value is code, so a rule matched on it is line-specific. */
 export function flagCarriesCode(program: string, flag: string): boolean {
   return valueFlags(program).has(flag);
@@ -244,13 +219,8 @@ export function flagCarriesCode(program: string, flag: string): boolean {
 /** Whether this option consumes the word after it. */
 export function optionTakesValue(program: string, token: string): boolean {
   if (token === "--" || !token.startsWith("-") || token === "-") return false;
-  const table = valueFlags(program);
   if (token.includes("=")) return false;
-  if (table.has(token)) return true;
-  if (token.startsWith("--")) return false;
-  if (token.length === 2) return false;
-  const letters = CLUSTER_VALUE_LETTERS[programFamily(program)];
-  return letters?.has(token[token.length - 1] as string) === true;
+  return takesNextWord(program, token);
 }
 
 /** Index of the first word that is not the program and not an option. */

@@ -60,6 +60,17 @@ describe("inline code the gate cannot read", () => {
     expect(action(command)).toBe("ask");
   });
 
+  test("the same code written against the flag asks the same", () => {
+    // The value's spelling must not decide the verdict: `-c'…'` is the same
+    // option as `-c '…'` for the programs that accept it.
+    expect(action("python3 -c'import os'")).toBe("ask");
+    expect(action("perl -e'print 1'")).toBe("ask");
+    expect(action("ruby -e'puts 1'")).toBe("ask");
+    expect(action("fish -c'git filter-repo --help'")).toBe("deny");
+    // `bash -c'…'` is not a command bash runs, so the gate does not invent one.
+    expect(action("bash -c'git filter-repo --help'")).toBe("allow");
+  });
+
   test("a project script is an opaque input, a test runner is not", () => {
     // Source code the gate cannot parse asks once per file; a runner with no
     // script argument reads nothing new.
