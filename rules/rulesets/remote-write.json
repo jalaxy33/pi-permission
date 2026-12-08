@@ -1,0 +1,41 @@
+{
+  "$schema": "../../schema.json",
+  "description": "Writes to a remote: a push, a release of refs, a deleted remote resource.",
+  "commands": {
+    "allow": [
+      {
+        "id": "git-push-lease",
+        "program": "git",
+        "subcommand": [
+          "push"
+        ],
+        "allFlags": [
+          "--force-with-lease"
+        ],
+        "unlessFlag": [
+          "--force",
+          "-f"
+        ],
+        "reason": "force-with-lease refuses to overwrite unseen work"
+      }
+    ],
+    "ask": [
+      {
+        "id": "git-push",
+        "program": "git",
+        "reason": "updates the remote",
+        "subcommand": [
+          "push"
+        ]
+      },
+      {
+        "id": "gh-delete",
+        "program": "gh",
+        "args": [
+          "delete"
+        ],
+        "reason": "deletes a remote resource"
+      }
+    ]
+  }
+}

@@ -66,8 +66,8 @@ describe("the checkpoint pack belongs to the strictest level", () => {
         facts: config.facts,
       });
       expect(verdict.action).toBe("allow");
-      expect(config.rulesets.map((entry) => entry.id)).not.toContain("checkpoint");
-      expect(paranoid.rulesets.map((entry) => entry.id)).toContain("checkpoint");
+      expect(config.rulesets.map((entry) => entry.id)).not.toContain("record");
+      expect(paranoid.rulesets.map((entry) => entry.id)).toContain("record");
     } finally {
       cleanup(standard);
     }

@@ -1,0 +1,67 @@
+{
+  "$schema": "../../schema.json",
+  "description": "Packages a change so it can be reviewed: a forced add, a commit, a tag, a pull request, a release.",
+  "commands": {
+    "ask": [
+      {
+        "id": "git-commit",
+        "program": "git",
+        "reason": "creates a commit",
+        "subcommand": [
+          "commit"
+        ]
+      },
+      {
+        "id": "git-add",
+        "program": "git",
+        "subcommand": [
+          "add"
+        ],
+        "anyFlag": [
+          "-f",
+          "--force"
+        ],
+        "reason": "stages a file .gitignore excludes"
+      },
+      {
+        "id": "gh-pr",
+        "program": "gh",
+        "subcommand": [
+          "pr"
+        ],
+        "args": [
+          "create",
+          "merge"
+        ],
+        "reason": "opens or merges a pull request"
+      },
+      {
+        "id": "gh-release",
+        "program": "gh",
+        "subcommand": [
+          "release"
+        ],
+        "args": [
+          "create"
+        ],
+        "reason": "publishes a release"
+      },
+      {
+        "id": "git-tag-annotated",
+        "program": "git",
+        "subcommand": [
+          "tag"
+        ],
+        "anyFlag": [
+          "-a",
+          "-s",
+          "-m",
+          "--annotate",
+          "--sign",
+          "--message"
+        ],
+        "reason": "names a point in history"
+      }
+    ]
+  }
+}

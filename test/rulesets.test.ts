@@ -28,16 +28,18 @@ describe("shipped index", () => {
       "secrets",
       "privilege",
       "bulk-delete",
-      "git-local",
-      "git-remote",
       "publish",
       "database",
       "infra",
-      "checkpoint",
       "unreadable",
       "dynamic-exec",
       "remote-exec",
       "runtime-args",
+      "record",
+      "git-state",
+      "migrate",
+      "deploy",
+      "remote-write",
     ]);
     expect(builtin.preset).toBe("standard");
   });
@@ -123,36 +125,36 @@ describe("composition", () => {
 
   test("dropping a ruleset that is not in the preset warns", () => {
     const item = project();
-    item.config({ preset: { id: "standard", remove: ["git-local"] } });
+    item.config({ preset: { id: "standard", remove: ["git-state"] } });
     const config = item.load();
-    expect(config.warnings.some((warning) => warning.includes('remove "git-local" matches no ruleset'))).toBe(true);
+    expect(config.warnings.some((warning) => warning.includes('remove "git-state" matches no ruleset'))).toBe(true);
   });
 
   test("an include entry adds a ruleset and removes rules from it", () => {
     const item = project();
-    item.config({ include: [{ id: "git-local", remove: ["git-commit"] }] });
+    item.config({ include: [{ id: "git-state", remove: ["git-merge"] }] });
     const config = item.load();
     expect(config.warnings).toEqual([]);
-    expect(ids(config.commands.ask)).not.toContain("git-commit");
-    expect(ids(config.commands.ask)).toContain("git-merge");
-    expect(config.rulesets.find((entry) => entry.id === "git-local")?.removed).toEqual(["git-commit"]);
+    expect(ids(config.commands.ask)).not.toContain("git-merge");
+    expect(ids(config.commands.ask)).toContain("git-reset-hard");
+    expect(config.rulesets.find((entry) => entry.id === "git-state")?.removed).toEqual(["git-merge"]);
   });
 
   test("removing a rule that is not in the ruleset warns", () => {
     const item = project();
-    item.config({ include: [{ id: "git-local", remove: ["git-commit", "nope"] }] });
+    item.config({ include: [{ id: "git-state", remove: ["git-merge", "nope"] }] });
     const config = item.load();
-    expect(config.warnings).toEqual(['ruleset "git-local": remove "nope" matches no rule']);
+    expect(config.warnings).toEqual(['ruleset "git-state": remove "nope" matches no rule']);
   });
 
   test("include replaces the list from a lower scope", () => {
     const item = project();
-    item.global({ include: ["git-local"] });
+    item.global({ include: ["git-state"] });
     item.config({ include: ["secrets"] });
     const config = item.load();
-    expect(config.rulesets.map((entry) => entry.id)).not.toContain("git-local");
+    expect(config.rulesets.map((entry) => entry.id)).not.toContain("git-state");
     expect(config.rulesets.map((entry) => entry.id)).toContain("secrets");
-    expect(ids(config.commands.ask)).not.toContain("git-commit");
+    expect(ids(config.commands.ask)).not.toContain("git-merge");
   });
 
   test("preset replaces the value from a lower scope", () => {
@@ -166,7 +168,7 @@ describe("composition", () => {
 
   test("an include list adds to the active preset", () => {
     const item = project();
-    item.config({ include: ["git-remote"] });
+    item.config({ include: ["remote-write"] });
     const config = item.load();
     expect(config.rulesets.map((entry) => entry.id)).toEqual([
       "irreversible",
@@ -176,9 +178,8 @@ describe("composition", () => {
       "dynamic-exec",
       "remote-exec",
       "runtime-args",
-      "git-remote",
+      "remote-write",
     ]);
-    expect(ids(config.commands.ask)).toContain("git-push");
     expect(ids(config.commands.ask)).toContain("sudo");
   });
 });

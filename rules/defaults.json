@@ -6,16 +6,18 @@
     "secrets": "./rulesets/secrets.json",
     "privilege": "./rulesets/privilege.json",
     "bulk-delete": "./rulesets/bulk-delete.json",
-    "git-local": "./rulesets/git-local.json",
-    "git-remote": "./rulesets/git-remote.json",
     "publish": "./rulesets/publish.json",
     "database": "./rulesets/database.json",
     "infra": "./rulesets/infra.json",
-    "checkpoint": "./rulesets/checkpoint.json",
     "unreadable": "./rulesets/unreadable.json",
     "dynamic-exec": "./rulesets/dynamic-exec.json",
     "remote-exec": "./rulesets/remote-exec.json",
-    "runtime-args": "./rulesets/runtime-args.json"
+    "runtime-args": "./rulesets/runtime-args.json",
+    "record": "./rulesets/record.json",
+    "git-state": "./rulesets/git-state.json",
+    "migrate": "./rulesets/migrate.json",
+    "deploy": "./rulesets/deploy.json",
+    "remote-write": "./rulesets/remote-write.json"
   },
   "presets": {
     "minimal": {
@@ -53,7 +55,7 @@
         "bulk-delete",
         "database",
         "infra",
-        "git-remote",
+        "remote-write",
         "publish",
         "unreadable",
         "dynamic-exec",
@@ -71,14 +73,16 @@
         "bulk-delete",
         "database",
         "infra",
-        "git-remote",
+        "remote-write",
         "publish",
-        "git-local",
-        "checkpoint",
         "unreadable",
         "dynamic-exec",
         "remote-exec",
-        "runtime-args"
+        "runtime-args",
+        "record",
+        "git-state",
+        "migrate",
+        "deploy"
       ]
     }
   },

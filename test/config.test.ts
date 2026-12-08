@@ -107,8 +107,8 @@ describe("config", () => {
 
   test("a project config is ignored while the project is untrusted", () => {
     const item = project();
-    item.config({ include: ["git-local"] });
+    item.config({ include: ["git-state"] });
     const config = item.load(false);
-    expect(config.rulesets.map((entry) => entry.id)).not.toContain("git-local");
+    expect(config.rulesets.map((entry) => entry.id)).not.toContain("git-state");
   });
 });

@@ -1,16 +1,8 @@
 {
   "$schema": "../../schema.json",
-  "description": "Local git state changes: commits and discards.",
+  "description": "Moves or erases local history and refs.",
   "commands": {
     "ask": [
-      {
-        "id": "git-commit",
-        "program": "git",
-        "reason": "creates a commit",
-        "subcommand": [
-          "commit"
-        ]
-      },
       {
         "id": "git-merge",
         "program": "git",
@@ -67,6 +59,48 @@
         "subcommand": [
           "tag"
         ]
+      },
+      {
+        "id": "git-rebase",
+        "program": "git",
+        "subcommand": [
+          "rebase"
+        ],
+        "unlessFlag": [
+          "--continue",
+          "--abort",
+          "--skip",
+          "--quit"
+        ],
+        "reason": "rewrites local history"
+      },
+      {
+        "id": "git-revert",
+        "program": "git",
+        "subcommand": [
+          "revert"
+        ],
+        "unlessFlag": [
+          "--continue",
+          "--abort",
+          "--skip",
+          "--quit"
+        ],
+        "reason": "adds a commit that undoes another"
+      },
+      {
+        "id": "git-cherry-pick",
+        "program": "git",
+        "subcommand": [
+          "cherry-pick"
+        ],
+        "unlessFlag": [
+          "--continue",
+          "--abort",
+          "--skip",
+          "--quit"
+        ],
+        "reason": "copies commits onto this branch"
       }
     ]
   }

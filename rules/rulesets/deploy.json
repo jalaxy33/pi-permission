@@ -1,0 +1,32 @@
+{
+  "$schema": "../../schema.json",
+  "description": "Applies a deployment change.",
+  "commands": {
+    "ask": [
+      {
+        "id": "kubectl-change",
+        "program": "kubectl",
+        "subcommand": [
+          "apply",
+          "patch",
+          "replace",
+          "rollout",
+          "set",
+          "scale",
+          "create"
+        ],
+        "reason": "changes cluster state"
+      },
+      {
+        "id": "helm-change",
+        "program": "helm",
+        "subcommand": [
+          "upgrade",
+          "install",
+          "rollback"
+        ],
+        "reason": "changes a release"
+      }
+    ]
+  }
+}

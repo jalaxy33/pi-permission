@@ -58,7 +58,7 @@ An example configuration:
 ```json
 {
   "preset": { "id": "cautious", "remove": ["bulk-delete"] },
-  "include": ["git-local", { "id": "publish", "remove": ["gh-delete"] }],
+  "include": ["git-state", { "id": "publish", "remove": ["publish"] }],
   "defaultPermission": { "commands": "allow", "paths": "allow" },
   "outsideCwd": { "mode": "ask", "allowPaths": ["~/work/shared/**"] },
   "askTimeoutMs": 90000,
@@ -94,8 +94,8 @@ Full reference: [`docs/configuration.md`](docs/configuration.md).
 |---|---|
 | `minimal` | `irreversible`, `secrets`, `unreadable`, `dynamic-exec` |
 | `standard` | `minimal` + `privilege` |
-| `cautious` | `standard` + `bulk-delete`, `database`, `infra`, `git-remote`, `publish` |
-| `paranoid` | `cautious` + `git-local`, `checkpoint` |
+| `cautious` | `standard` + `bulk-delete`, `database`, `infra`, `remote-write`, `publish` |
+| `paranoid` | `cautious` + `record`, `git-state`, `migrate`, `deploy` |
 
 ## Rulesets
 
@@ -105,13 +105,15 @@ Full reference: [`docs/configuration.md`](docs/configuration.md).
 | `secrets` | `.env` files and private keys |
 | `privilege` | `sudo`, `doas`, `pkexec`, privileged containers, recursive `chmod 777`/`chown` |
 | `bulk-delete` | `rm -r`, `truncate -s 0`, `rsync --delete`, `git clean -f`, stash drop, worktree remove (find/xargs are covered by `dynamic-exec`) |
-| `git-local` | `commit`, `merge`, `reset --hard`, discard, branch delete (`-D`), tag delete |
-| `git-remote` | `git push`; `--force-with-lease` without `-f`/`--force` stays allowed |
-| `publish` | package publishing, `gh delete` |
+| `git-state` | `merge`, `reset --hard`, discard, branch delete (`-D`), tag delete, `rebase`/`revert`/`cherry-pick` |
+| `remote-write` | `git push`, `gh delete`; `--force-with-lease` without `-f`/`--force` stays allowed |
+| `publish` | package publishing |
 | `database` | `dropdb`, SQL `DROP`/`TRUNCATE`, Redis `FLUSH` |
 | `infra` | `terraform apply`/`destroy`, kubectl delete/drain, helm uninstall, docker prune |
 | `unreadable` | commands the gate can see but not read: a program name built at runtime, code written into the command (`python3 -c'…'`), a script file, an inline heredoc, a script on stdin, `-c` code the shell builds, an unparsed shell. One rule names the `opaque-code` group; the facts outside it are recorded the same way and fall to the default permission |
-| `checkpoint` | moments that package a change, so it can still be reviewed: `git add -f`, `rebase`/`revert`/`cherry-pick`, annotated tags, `gh pr create`/`merge`, `gh release create`, database migrations, `kubectl apply`, `helm upgrade` |
+| `record` | packages a change so it can be reviewed: `git add -f`, `git commit`, annotated tags, `gh pr create`/`merge`, `gh release create` |
+| `migrate` | a database migration: prisma, alembic, rails, goose, sqlx, flyway, knex, django |
+| `deploy` | applies a deployment change: `kubectl apply`/`patch`, `helm upgrade` |
 | `dynamic-exec` | runs another command in a shape the gate cannot peel: `eval`, `source`, `xargs`, `find -exec`, `bun x`, a shell the gate does not parse |
 | `remote-exec` | runs a command on another machine or inside a container: `ssh`, `docker exec`, `kubectl exec`, `docker compose run` |
 | `runtime-args` | builds the arguments at runtime: `xargs`, `parallel` |

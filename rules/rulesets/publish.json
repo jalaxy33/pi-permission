@@ -1,6 +1,6 @@
 {
   "$schema": "../../schema.json",
-  "description": "Packages and remote resources that leave the machine.",
+  "description": "Publishes a package so it leaves the machine.",
   "commands": {
     "ask": [
       {
@@ -19,14 +19,6 @@
           "push"
         ],
         "reason": "publishes a package"
-      },
-      {
-        "id": "gh-delete",
-        "program": "gh",
-        "args": [
-          "delete"
-        ],
-        "reason": "deletes a remote resource"
       }
     ]
   }

@@ -1,0 +1,104 @@
+{
+  "$schema": "../../schema.json",
+  "description": "Runs a database migration.",
+  "commands": {
+    "ask": [
+      {
+        "id": "migrate-prisma",
+        "program": "prisma",
+        "subcommand": [
+          "migrate",
+          "db"
+        ],
+        "argvRegex": "\\b(deploy|dev|reset|push)\\b",
+        "reason": "changes the database schema"
+      },
+      {
+        "id": "migrate-alembic",
+        "program": "alembic",
+        "subcommand": [
+          "upgrade",
+          "downgrade",
+          "stamp"
+        ],
+        "reason": "changes the database schema"
+      },
+      {
+        "id": "migrate-rails",
+        "program": [
+          "rails",
+          "rake"
+        ],
+        "args": [
+          "db:migrate",
+          "db:rollback",
+          "db:reset",
+          "db:setup",
+          "db:seed"
+        ],
+        "reason": "changes the database schema"
+      },
+      {
+        "id": "migrate-goose",
+        "program": "goose",
+        "subcommand": [
+          "up",
+          "down",
+          "redo",
+          "reset"
+        ],
+        "reason": "changes the database schema"
+      },
+      {
+        "id": "migrate-sqlx",
+        "program": "sqlx",
+        "subcommand": [
+          "migrate"
+        ],
+        "args": [
+          "run",
+          "revert"
+        ],
+        "reason": "changes the database schema"
+      },
+      {
+        "id": "migrate-sqlx-database",
+        "program": "sqlx",
+        "subcommand": [
+          "database"
+        ],
+        "reason": "changes the database schema"
+      },
+      {
+        "id": "migrate-flyway",
+        "program": "flyway",
+        "subcommand": [
+          "migrate",
+          "undo",
+          "repair",
+          "clean"
+        ],
+        "reason": "changes the database schema"
+      },
+      {
+        "id": "migrate-knex",
+        "program": "knex",
+        "args": [
+          "migrate:latest",
+          "migrate:up",
+          "migrate:rollback",
+          "migrate:down"
+        ],
+        "reason": "changes the database schema"
+      },
+      {
+        "id": "migrate-django",
+        "program": "manage.py",
+        "subcommand": [
+          "migrate"
+        ],
+        "reason": "changes the database schema"
+      }
+    ]
+  }
+}

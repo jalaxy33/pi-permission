@@ -76,7 +76,7 @@ A file path resolves from the file that names it. Redefining a shipped ruleset i
 `include` adds rulesets to the active preset:
 
 ```json
-{ "preset": "standard", "include": ["git-local", { "id": "publish", "remove": ["gh-delete"] }] }
+{ "preset": "standard", "include": ["git-state", { "id": "publish", "remove": ["publish"] }] }
 ```
 
 `remove` lists **rule ids of that ruleset**. It cannot reach another ruleset, so equal ids in unrelated rulesets cannot cause a cross-ruleset deletion. Removing an id the ruleset does not define is a warning.

@@ -80,13 +80,13 @@ const ids = (rules: Array<{ id: string }>) => rules.map((rule) => rule.id);
 // Include replaces, it does not append across scopes.
 {
   const p = project("includes");
-  p.global({ include: ["git-local"] });
+  p.global({ include: ["git-state"] });
   let config = p.load();
-  check("global include applies", config.rulesets.some((entry) => entry.id === "git-local"), config.rulesets);
+  check("global include applies", config.rulesets.some((entry) => entry.id === "git-state"), config.rulesets);
 
   p.config({ include: ["secrets"] });
   config = p.load();
-  check("project include replaces the list", !config.rulesets.some((entry) => entry.id === "git-local"), config.rulesets);
+  check("project include replaces the list", !config.rulesets.some((entry) => entry.id === "git-state"), config.rulesets);
   check("selected include contributes", ids(config.paths).includes("secrets-env"), ids(config.paths));
   check("the preset still applies", config.preset?.name === "standard", config.preset);
 }
@@ -94,12 +94,12 @@ const ids = (rules: Array<{ id: string }>) => rules.map((rule) => rule.id);
 // Removing a rule or a whole ruleset.
 {
   const p = project("remove");
-  p.config({ preset: { id: "cautious", remove: ["bulk-delete"] }, include: [{ id: "git-local", remove: ["git-commit"] }] });
+  p.config({ preset: { id: "cautious", remove: ["bulk-delete"] }, include: [{ id: "git-state", remove: ["git-merge"] }] });
   const config = p.load();
   check("preset member removed", !config.rulesets.some((entry) => entry.id === "bulk-delete"), config.rulesets);
-  check("rule removed from include", !ids(config.commands.ask).includes("git-commit"), ids(config.commands.ask));
-  check("other rules stay", ids(config.commands.ask).includes("git-merge"), ids(config.commands.ask));
-  check("removal is reported", config.rulesets.find((entry) => entry.id === "git-local")?.removed.includes("git-commit") === true, config.rulesets);
+  check("rule removed from include", !ids(config.commands.ask).includes("git-merge"), ids(config.commands.ask));
+  check("other rules stay", ids(config.commands.ask).includes("git-reset-hard"), ids(config.commands.ask));
+  check("removal is reported", config.rulesets.find((entry) => entry.id === "git-state")?.removed.includes("git-merge") === true, config.rulesets);
 }
 
 // User rulesets: inline and files.
@@ -176,10 +176,10 @@ const ids = (rules: Array<{ id: string }>) => rules.map((rule) => rule.id);
 // Untrusted projects cannot change the composition.
 {
   const p = project("untrusted");
-  p.config({ preset: "minimal", include: ["git-local"] });
+  p.config({ preset: "minimal", include: ["git-state"] });
   const config = p.load(false);
   check("untrusted preset ignored", config.preset?.name === "standard", config.preset);
-  check("untrusted include ignored", !config.rulesets.some((entry) => entry.id === "git-local"), config.rulesets);
+  check("untrusted include ignored", !config.rulesets.some((entry) => entry.id === "git-state"), config.rulesets);
 }
 
 // Broken JSON drops that file only.
