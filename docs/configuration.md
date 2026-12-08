@@ -146,7 +146,7 @@ Matching notes:
 - A word containing an expansion, escape or glob cannot name a program: `"$CMD"`, `\rm` and `r[m]` ask instead of matching. A quoted name (`'git'`) is still a name.
 - A program's script input is judged when the gate can see it. When a here-string and a heredoc are on one command, the here-string is what the program reads.
   - a shell script in a file (`bash deploy.sh`) or a heredoc body on a shell (`bash <<EOF`) is tokenized and judged like the command line, and its paths go through the path rules;
-  - a script in another language (`python job.py`) is a `script-file` fact: approved once per file content, or per path when the file cannot be read;
+  - a script in another language (`python job.py`) is a `script-file` fact, and the ask shows what the file would run: its first lines and how many it did not show. Nothing is remembered: the next run asks again;
   - inline code written in the command (`python3 - <<'PY'`) is a `script-heredoc` fact, because the text was on screen and can be approved;
   - a script that arrives on stdin (`curl … | bash`, `bash < f`, `sh -s`, `<<<`, `<(…)`) is a `script-stdin` fact. A redirect or a here-string gives it a subject, so it can be remembered; a pipe does not.
 - `-c` names inline code and is followed instead of read; when that code also reads stdin (`bash -c 'sh' <<EOF`), it is a `script-stdin` fact. `-n`/`--noexec` parses without running, so neither the script nor its paths are followed. A clustered option keeps working: `bash -euo pipefail -c '…'` is still followed, and `bash -euo pipefail f.sh` still reads `f.sh`. The value against the flag is the same option where the program accepts it (`python3 -c'…'`, `fish -c'…'`, `sed -i.bak`); `bash` does not, so `bash -c'…'` is left opaque rather than judged. A bare operand that names a file is a script (`bash build`), and one that does not is left to the shell (`bash missing` is not a prompt).
@@ -212,6 +212,7 @@ A group says which facts a rule covers, never what to do with them: the section 
 - Facts are part of command gating: `enabled.commands: false` turns them off with the command rules.
 - `path-variable` and `option-path` are decided by the fact rules as well: a rule that names one of them asks or refuses where the path shows up, and the default permission closes the case when no rule names it.
 - `unreadable` carries a rule for each fact that asks. The fact kinds it does not bind are recorded the same way and fall to the default permission until a rule names them; remove a rule by id, or the whole ruleset from the preset.
+- An ask that names a script file shows a preview of it: the first lines, numbered, and how many it did not show. `powershell` text is recorded the same way; a fact rule may refuse it, and then the call is blocked instead of asked.
 - An unknown `fact` value is fatal: the loader reports it and every gated tool is blocked, because a rule nobody can honor would otherwise loosen the gate silently.
 
 ## Path rules

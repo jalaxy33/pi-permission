@@ -126,6 +126,12 @@ function createPromptComponent(
     container.addChild(new Text(fg("dim", `From: ${where}`), 1, 0));
   }
   if (rules.length > 0) container.addChild(new Text(fg("dim", `Rules: ${rules.join(", ")}`), 1, 0));
+  if (request.detail !== undefined && request.detail !== "") {
+    container.addChild(new Spacer(1));
+    for (const line of request.detail.split("\n")) {
+      container.addChild(new Text(fg("dim", ` ${line}`), 0, 0));
+    }
+  }
   container.addChild(new Spacer(1));
   container.addChild(topBorder);
   container.addChild(body);
@@ -228,6 +234,8 @@ export interface ShowRequest {
   title?: string;
   /** Rule ids that produced the decision, shown so the config entry is visible. */
   rules?: string[];
+  /** What the command would run, when the gate can show it: a script preview. */
+  detail?: string;
   /** Set when this session is answering a question that named it. */
   source?: { session: string; cwd: string; mode: string };
   /** Set for a local prompt that expires; the answering session's prompt has none. */
@@ -329,9 +337,13 @@ export function showLocal(request: ShowRequest): LocalPrompt | undefined {
     const choices = request.source === undefined ? CHOICES : FORWARDED_CHOICES;
     const body = command.replace(/\n/g, "\n    ");
     const rulesLine = rules.length > 0 ? `\nRules: ${rules.join(", ")}` : "";
+    const detailBlock =
+      request.detail === undefined || request.detail === ""
+        ? ""
+        : `\n\n    ${request.detail.replace(/\n/g, "\n    ")}`;
     const picked = request
       .select(
-        `pi-permission: ${reason}${rulesLine}\n\n    ${sourceLine(request.source).replace(/\n/g, "\n    ")}${body}`,
+        `pi-permission: ${reason}${rulesLine}\n\n    ${sourceLine(request.source).replace(/\n/g, "\n    ")}${body}${detailBlock}`,
         [...options],
         { signal: controller.signal },
       )
@@ -374,6 +386,7 @@ export async function ask(request: PromptRequest): Promise<Outcome> {
       title: title ?? "Dangerous command",
       reason,
       rules,
+      detail: request.detail,
     });
     if (!question) {
       return {

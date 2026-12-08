@@ -66,7 +66,7 @@ function isDirectory(path: string): boolean {
 export type GateDecision =
   | { kind: "allow" }
   | { kind: "block"; reason: string; terminate?: boolean }
-  | { kind: "prompt"; title: string; reason: string; label: string };
+  | { kind: "prompt"; title: string; reason: string; label: string; detail?: string };
 
 /**
  * What a deny tells the model to do next, when its rule says nothing. Rules
@@ -262,6 +262,10 @@ export function evaluate(
       config.defaultPermission.commands,
     );
     if (!verdict) return { kind: "allow" };
+    // A fact rule may refuse this shell outright; the prompt is only for an ask.
+    if (verdict.action === "deny") {
+      return { kind: "block", reason: `pi-permission: ${verdict.reasons.join("; ")}${denyHint(verdict)}` };
+    }
     return {
       kind: "prompt",
       title: "Unparsed shell",
@@ -330,5 +334,6 @@ export function evaluate(
     title: verdict.matched ? "Dangerous command" : "Unmatched command",
     reason,
     label: text,
+    detail: verdict.detail,
   };
 }

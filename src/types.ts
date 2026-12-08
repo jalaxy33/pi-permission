@@ -55,6 +55,8 @@ export interface Verdict {
   terminate: boolean;
   /** False when the verdict comes from `defaultPermission.commands` instead of a rule. */
   matched: boolean;
+  /** What an ask shows besides the command: a preview of the script it would run. */
+  detail?: string;
 }
 
 /** Where a traced decision came from. */

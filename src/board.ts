@@ -29,6 +29,8 @@ export interface BoardQuestion {
   reason: string;
   /** Rule ids that produced the ask, as `section:id`. */
   rules: string[];
+  /** What the ask shows besides the command: a preview of the script it would run. */
+  detail?: string;
   from: {
     session: string;
     cwd: string;

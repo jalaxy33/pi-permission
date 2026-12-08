@@ -404,3 +404,17 @@ export function scriptOperand(
 export function scriptHash(text: string): string {
   return createHash("sha1").update(text).digest("hex").slice(0, 16);
 }
+
+/**
+ * What an ask shows of a script it would run: the first lines, and how many it
+ * did not show. Two lines do not approve a file, so the count is part of it.
+ */
+export function scriptPreview(text: string, max = 12): string {
+  const lines = text.split("\n");
+  if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  const shown = lines
+    .slice(0, max)
+    .map((line, index) => `${String(index + 1).padStart(3)}  ${line}`)
+    .join("\n");
+  return lines.length > max ? `${shown}\n     … ${lines.length - max} more lines` : shown;
+}

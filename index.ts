@@ -55,6 +55,7 @@ export default async function permission(pi: ExtensionAPI) {
           reason: question.reason,
           title: question.title,
           rules: question.rules,
+          detail: question.detail,
           source: question.from,
           ...dialogs(ctx),
         }),
@@ -68,7 +69,7 @@ export default async function permission(pi: ExtensionAPI) {
 
   const confirm = (
     ctx: { hasUI: boolean; mode: string; ui: any; abort: () => void; cwd?: string; signal?: AbortSignal; sessionManager?: { getSessionId?: () => string } },
-    request: { command: string; title: string; reason: string; rules: string[] },
+    request: { command: string; title: string; reason: string; rules: string[]; detail?: string },
   ) => {
     const session = ctx.sessionManager?.getSessionId?.() ?? "";
     return ask({
@@ -101,6 +102,7 @@ export default async function permission(pi: ExtensionAPI) {
       title: decision.title,
       reason: decision.reason,
       rules,
+      detail: decision.detail,
     });
     return outcome.block ? { block: true, reason: outcome.reason } : undefined;
   });

@@ -267,3 +267,34 @@ describe("a program named by a path", () => {
     expect(action("./node-script")).toBe("allow");
   });
 });
+
+describe("an ask that runs a script shows it", () => {
+  item.file("job.py", "import os\nos.system('rm -rf build')\nprint('done')\n");
+
+  test("the preview carries the first lines and the count", () => {
+    const decision = gate("python3 job.py");
+    expect(decision).toMatchObject({ kind: "prompt" });
+    const detail = decision.kind === "prompt" ? decision.detail : undefined;
+    expect(detail).toContain("1  import os");
+    expect(detail).toContain("os.system");
+  });
+
+  test("a long script says how much it did not show", () => {
+    item.file("long.py", Array.from({ length: 30 }, (_, i) => `print(${i})`).join("\n"));
+    const decision = gate("python3 long.py");
+    const detail = decision.kind === "prompt" ? decision.detail : undefined;
+    expect(detail).toContain("more lines");
+  });
+});
+
+describe("a fact rule that refuses an unparsed shell", () => {
+  test("the shell is blocked, not asked", () => {
+    const guarded = workspace("pi-permission-pwsh-");
+    afterAll(() => cleanup(guarded));
+    guarded.config({ preset: "paranoid", facts: { deny: [{ id: "no-shell", fact: "unparsed-tool" }] } });
+    const config = guarded.load();
+    const decision = evaluate(config, "powershell", { command: "Remove-Item x" }, guarded.project);
+    expect(decision.kind).toBe("block");
+    expect(decision.kind === "block" && decision.reason).toContain("no-shell");
+  });
+});

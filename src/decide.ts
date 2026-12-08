@@ -15,6 +15,7 @@ import {
   scriptHash,
   scriptOperand,
   scriptOptionIndex,
+  scriptPreview,
   shebangProgram,
   STDIN_EXECUTORS,
   STDIN_FILES,
@@ -271,7 +272,9 @@ export function decideInput(
           collect(decide(text, rules, fallback, depth + 1, { ...options, seen }));
         }
       } else {
-        collect(decideFact(options.facts ?? {}, "script-file", scriptHash(text), options.trace, fallback));
+        const recorded = decideFact(options.facts ?? {}, "script-file", scriptHash(text), options.trace, fallback);
+        if (recorded) recorded.detail = scriptPreview(text);
+        collect(recorded);
       }
     }
   }
@@ -343,6 +346,9 @@ function mergeInto(target: Verdict, source: Verdict): void {
   if (RANK[source.action] > RANK[target.action]) target.action = source.action;
   if (source.terminate) target.terminate = true;
   if (source.matched) target.matched = true;
+  // The ask shows what it would run; the first detail wins, since one command
+  // rarely carries two scripts.
+  if (target.detail === undefined && source.detail !== undefined) target.detail = source.detail;
 }
 
 /**
