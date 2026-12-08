@@ -20,6 +20,7 @@ import {
 import { SHELLS } from "./program";
 import { tokenizeDetailed, type SimpleCommand, type WordMeta } from "./tokenize";
 import { unlayer } from "./unlayer";
+import { coversFact } from "./types";
 import type { Action, CompiledRule, FactKind, FactsSection, GateRules, Section, Trace, TraceEntry, Verdict } from "./types";
 
 const RANK: Record<Action, number> = { allow: 0, ask: 1, deny: 2 };
@@ -45,8 +46,8 @@ export function decideFact(
   fallback: Action | undefined = "allow",
   where: TraceEntry["where"] = "command",
 ): Verdict | undefined {
-  const deny = (facts.deny ?? []).filter((rule) => rule.fact === kind);
-  const ask = deny.length > 0 ? [] : (facts.ask ?? []).filter((rule) => rule.fact === kind);
+  const deny = (facts.deny ?? []).filter((rule) => coversFact(rule.fact, kind));
+  const ask = deny.length > 0 ? [] : (facts.ask ?? []).filter((rule) => coversFact(rule.fact, kind));
   if (deny.length === 0 && ask.length === 0) {
     // The item exists whether or not a rule acts on it, so it is recorded. That
     // is what tells "unread" apart from "no rule names this command".

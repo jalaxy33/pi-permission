@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 import { expandTilde } from "./paths";
 import { checkFields, isObject } from "./validate";
 import {
-  FACT_KINDS,
   FACT_SECTIONS,
+  FACT_SELECTORS,
   SECTIONS,
   type ActiveRuleSet,
   type ConfigFile,
@@ -306,7 +306,9 @@ function factProblem(rule: FactRule): string | undefined {
   if (!rule || typeof rule !== "object" || typeof rule.id !== "string" || rule.id === "") {
     return "a fact rule needs an id";
   }
-  if (!FACT_KINDS.includes(rule.fact)) return `fact rule "${rule.id}": unknown fact "${String(rule.fact)}"`;
+  if (!FACT_SELECTORS.includes(rule.fact as never)) {
+    return `fact rule "${rule.id}": unknown fact "${String(rule.fact)}"`;
+  }
   return undefined;
 }
 

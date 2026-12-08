@@ -196,6 +196,16 @@ Some commands cannot be read: the program name is built at runtime, or the scrip
 | `script-expansion` | `-c` code the shell builds at runtime (`bash -c "$(cat p.sh)"`, `bash -c 'cat $X'`) |
 | `unparsed-tool` | a tool whose text is not this grammar (the `powershell` tool) |
 
+A rule may name one of these kinds, or a group of them:
+
+| Group | Covers |
+|---|---|
+| `opaque-code` | code the gate cannot read, whatever form it arrives in: `script-file`, `script-heredoc`, `script-stdin`, `script-expansion`, `program-name`, `unparsed-tool` |
+| `opaque-inline` | the forms with no file to review: `script-heredoc`, `script-stdin`, `script-expansion` |
+| `unread-work` | the work behind a program: `runner-operand`, `program-path`, `option-command`, `alias-definition`, `archive-extract`, `option-path`, `path-variable` |
+
+A group says which facts a rule covers, never what to do with them: the section it sits in (`deny`/`ask`) still decides. A deny that names a group beats an ask that names one of its members.
+
 - With no fact rule the fact is still recorded in the trace, and the command is judged by the command rules alone: an empty config with `commands: "allow"` asks nothing.
 - Facts are part of command gating: `enabled.commands: false` turns them off with the command rules.
 - `path-variable` and `option-path` are decided by the fact rules as well: a rule that names one of them asks or refuses where the path shows up, and the default permission closes the case when no rule names it.

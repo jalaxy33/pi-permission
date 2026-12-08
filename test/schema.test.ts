@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import Ajv from "ajv/dist/2020";
 import { FIELDS } from "../src/validate";
-import { FACT_KINDS } from "../src/types";
+import { FACT_SELECTORS } from "../src/types";
 
 const root = new URL("..", import.meta.url).pathname;
 const schema = JSON.parse(readFileSync(join(root, "schema.json"), "utf8"));
@@ -61,7 +61,7 @@ describe("schema", () => {
     expect([...FIELDS.pathRule].sort()).toEqual(keys(schema.$defs.pathRule));
     expect([...FIELDS.facts].sort()).toEqual(keys(schema.$defs.facts));
     expect([...FIELDS.factRule].sort()).toEqual(keys(schema.$defs.factRule));
-    expect([...FACT_KINDS].sort()).toEqual([...(schema.$defs.factRule.properties.fact.enum as string[])].sort());
+    expect([...FACT_SELECTORS].sort()).toEqual([...(schema.$defs.factRule.properties.fact.enum as string[])].sort());
     expect([...FIELDS.ruleset].sort()).toEqual(keys(schema.$defs.ruleSet));
     expect([...FIELDS.preset].sort()).toEqual(keys(schema.$defs.preset));
     expect([...FIELDS.includeEntry].sort()).toEqual(keys(schema.$defs.includeEntryObject));

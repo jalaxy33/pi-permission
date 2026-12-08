@@ -125,7 +125,50 @@ export const FACT_KINDS: FactKind[] = [
   "unparsed-tool",
 ];
 
-/** A rule about a fact. It carries no selector: the fact already says what it is. */
+/**
+ * Groups of facts that share one reason to exist, so a rule can name the reason
+ * instead of listing its members. A group is a word for kinds, like a preset is
+ * a word for rulesets: it says which items a rule covers, never what to do.
+ */
+export type FactGroup = "opaque-code" | "opaque-inline" | "unread-work";
+
+export const FACT_GROUPS: Record<FactGroup, FactKind[]> = {
+  // Code the gate cannot read, whatever form it arrives in.
+  "opaque-code": [
+    "script-heredoc",
+    "script-stdin",
+    "script-file",
+    "script-expansion",
+    "program-name",
+    "unparsed-tool",
+  ],
+  // The forms with no file to review: written into the command or the stream.
+  "opaque-inline": ["script-heredoc", "script-stdin", "script-expansion"],
+  // The work behind a program: recorded, and whichever default permission decides.
+  "unread-work": [
+    "runner-operand",
+    "program-path",
+    "option-command",
+    "alias-definition",
+    "archive-extract",
+    "option-path",
+    "path-variable",
+  ],
+};
+
+/** What a fact rule may name: one kind, or one group of them. */
+export type FactSelector = FactKind | FactGroup;
+
+export const FACT_SELECTORS: FactSelector[] = [...FACT_KINDS, ...(Object.keys(FACT_GROUPS) as FactGroup[])];
+
+/** Whether a rule that names `selector` covers the fact `kind`. */
+export function coversFact(selector: string, kind: FactKind): boolean {
+  if (selector === kind) return true;
+  const members = FACT_GROUPS[selector as FactGroup];
+  return members !== undefined && members.includes(kind);
+}
+
+/** A rule about a fact. It names a kind or a group; it never carries an action. */
 export interface FactRule {
   id: string;
   fact: FactKind;

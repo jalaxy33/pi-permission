@@ -221,10 +221,12 @@
           "minLength": 1
         },
         "fact": {
-          "description": "One value per code path that produces an unreadable fact.",
+          "description": "One value per code path that produces an unreadable fact, or one group of them.",
           "enum": [
             "alias-definition",
             "archive-extract",
+            "opaque-code",
+            "opaque-inline",
             "option-command",
             "option-path",
             "path-variable",
@@ -235,7 +237,8 @@
             "script-heredoc",
             "script-stdin",
             "script-expansion",
-            "unparsed-tool"
+            "unparsed-tool",
+            "unread-work"
           ]
         },
         "reason": {

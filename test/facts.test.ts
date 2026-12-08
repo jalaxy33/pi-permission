@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { evaluate } from "../src/gate";
+import { coversFact } from "../src/types";
 import { defaultConfigPath, readJson } from "../src/rulesets";
 import type { TraceEntry } from "../src/types";
 import { cleanup, workspace } from "./support";
@@ -191,5 +192,37 @@ describe("a path in an option the gate cannot classify", () => {
     const item = project({ paths: [{ id: "all-ops", patterns: ["build/x.tar"], action: "deny" }] });
     const config = item.load();
     expect(evaluate(config, "bash", { command }, item.project)).toMatchObject({ kind: "block" });
+  });
+});
+
+describe("a fact rule may name a group of facts", () => {
+  test("a group covers its members", () => {
+    expect(coversFact("opaque-code", "script-heredoc")).toBe(true);
+    expect(coversFact("opaque-code", "script-file")).toBe(true);
+    expect(coversFact("opaque-code", "runner-operand")).toBe(false);
+    expect(coversFact("script-heredoc", "script-heredoc")).toBe(true);
+    expect(coversFact("script-heredoc", "script-file")).toBe(false);
+    expect(coversFact("no-such-group", "script-file")).toBe(false);
+  });
+
+  test("one group rule replaces a rule per kind", () => {
+    const item = project({ facts: { ask: [fact("ask-opaque", "opaque-code")] } });
+    const config = item.load();
+    expect(config.fatal).toBeUndefined();
+    const decide = (command: string) => evaluate(config, "bash", { command }, item.project);
+    expect(decide("python3 /tmp/missing.py")).toMatchObject({ kind: "prompt", reason: "ask-opaque" });
+    expect(decide("python3 - <<'PY'\nprint(1)\nPY")).toMatchObject({ kind: "prompt", reason: "ask-opaque" });
+    // A group that names only the stream and command forms leaves the file form alone.
+    expect(decide("python3 /tmp/missing.py").kind).toBe("prompt");
+  });
+
+  test("a group deny beats a kind ask", () => {
+    const item = project({
+      facts: { deny: [fact("no-opaque", "opaque-code")], ask: [fact("ask-script", "script-file")] },
+    });
+    const config = item.load();
+    const decision = evaluate(config, "bash", { command: "python3 /tmp/missing.py" }, item.project);
+    expect(decision.kind).toBe("block");
+    expect(decision.kind === "block" && decision.reason).toContain("no-opaque");
   });
 });
