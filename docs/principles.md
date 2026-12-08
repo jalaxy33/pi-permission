@@ -153,23 +153,17 @@ result into the rules themselves.
 
 ### 3. A change names what a reader will find different
 
-**Rule.** A plan names, for every part of it, which artifact that part moves and
-what a reader of that artifact will find different: a decision the plugin makes,
-a shipped default, a document, a config a user already wrote, or a file the
-plugin left on disk. A part that names no artifact, or names one without a
-difference, claims to be a move: say so.
+**Rule.** A plan names, per part, what a reader will find different because of it:
+a decision the plugin makes, a shipped default, a document, a config a user wrote,
+or a file the plugin left behind. A part that names none is a move, and says so.
 
-**Comment.** A shipped default moves for every user who never edits their config,
-and that user is not in the room. A document that still gives the old answer
-moves too. Naming is not an audit: one line per artifact, and the line holds only
-if that artifact really shows the difference.
+**Comment.** A default moves for every user who never edits their config, and that
+user is not in the room. One line per artifact.
 
-**Good examples.** A plan that moves a shipped default names the preset and what
-a user who never edits a config now gets. A plan that renames a file names the
-documents and the stored paths that still use the old name. A plan that only
-moves code says it moves code.
+**Good examples.** A plan that moves a default names the preset and what a user who
+never edits a config now gets. A plan that renames a file names the documents and
+the stored paths that still use the old name.
 
-**Bad examples.** "This is additive, nothing else changes", while every command
-the new item reaches now gets a different answer. "The documentation is
-updated", which names an artifact but not what a reader will find different in
-it.
+**Bad examples.** "This is additive, nothing else changes", while every command the
+new item reaches now gets a different answer. "The documentation is updated",
+which names an artifact and no difference.
