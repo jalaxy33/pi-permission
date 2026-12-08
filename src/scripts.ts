@@ -7,10 +7,11 @@
  */
 
 import { createHash } from "node:crypto";
+import { parseArgs } from "./argv";
 import { optionValue, takesNextWord, valueFlags } from "./options";
 import { normalizeProgram, programFamily, SHELLS } from "./program";
 
-export { programFamily, SHELLS };
+export { programFamily };
 
 /** Programs whose first non-flag argument is source code. */
 const INTERPRETERS =
@@ -244,6 +245,38 @@ export function firstOperandIndex(program: string, argv: string[]): number {
     return i;
   }
   return -1;
+}
+
+/**
+ * Script text of `sh -c "..."`, so nested commands are checked too.
+ * Reads the token after `-c`, not the first positional: `bash -o pipefail -c '...'`.
+ * A `-c` after the script name is the script's own argument, not a shell option.
+ */
+export function scriptAfterC(argv: string[]): string | undefined {
+  const index = scriptOptionIndex(argv);
+  if (index < 0) return undefined;
+  const program = parseArgs(argv)?.program;
+  const option = program === undefined ? undefined : optionValue(program, argv[index] as string);
+  return option?.takesWord === false ? option.inline : argv[index + 1];
+}
+
+/** Index of the option that names inline code (`-c`, `-lc`), or -1. */
+export function scriptOptionIndex(argv: string[]): number {
+  const args = parseArgs(argv);
+  if (!args || !SHELLS.has(args.program)) return -1;
+  const index = argv.findIndex((token, position) => position > 0 && optionValue(args.program, token)?.flag === "-c");
+  if (index <= 0) return -1;
+  const firstOperand = firstOperandIndex(args.program, argv);
+  if (firstOperand !== -1 && index > firstOperand) return -1;
+  return index;
+}
+
+/** Whether a shell only parses its script (`-n`) instead of running it. */
+export function isSyntaxCheck(program: string, argv: string[]): boolean {
+  if (!SHELLS.has(program)) return false;
+  const firstOperand = firstOperandIndex(program, argv);
+  const options = firstOperand === -1 ? argv.slice(1) : argv.slice(1, firstOperand);
+  return options.includes("-n") || options.includes("--noexec");
 }
 
 /**

@@ -1,19 +1,23 @@
 import { isAbsolute, resolve } from "node:path";
 import { parseArgs, programWordIndex, type Args } from "./argv";
 import { matchRule } from "./match";
-import { cwdAfter, isSyntaxCheck, scriptAfterC, scriptOptionIndex, SHELLS } from "./ops";
+import { cwdAfter } from "./ops";
 import {
   commandConfigKey,
   commandInOption,
   isCodeRunner,
+  isSyntaxCheck,
   programFile,
   runsItsOperands,
+  scriptAfterC,
   scriptHash,
   scriptOperand,
+  scriptOptionIndex,
   STDIN_EXECUTORS,
   STDIN_FILES,
   tarMode,
 } from "./scripts";
+import { SHELLS } from "./program";
 import { tokenizeDetailed, type SimpleCommand, type WordMeta } from "./tokenize";
 import { unlayer } from "./unlayer";
 import type { Action, CompiledRule, FactKind, FactsSection, GateRules, Section, Trace, TraceEntry, Verdict } from "./types";
