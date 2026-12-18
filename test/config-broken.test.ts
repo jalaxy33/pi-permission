@@ -9,7 +9,7 @@ afterAll(() => cleanup(item));
 
 describe("a config file that cannot be read", () => {
   test("a truncated file is fatal, not a silent loss of its rules", () => {
-    writeFileSync(item.globalPath, '{"commands":{"deny":[{"id":"x","program":"mytool"}],"ask":[]},"preset":"paranoid"');
+    writeFileSync(item.globalPath, '{"commands":[{"id":"x","when":{"program":"mytool"},"action":"deny"}],"preset":"paranoid"');
     const config = item.load();
     expect(config.fatal).toBeDefined();
     expect(config.fatal).toContain("invalid JSON");

@@ -110,6 +110,28 @@ describe("prompt rendering", () => {
     expect(text).toContain("esc");
   });
 
+  test("a long list of requested paths stays scrollable beside the command", async () => {
+    let initial = "", last = "";
+    const detail = Array.from({ length: 50 }, (_, i) => `write "file-${i}.txt"`).join("\n");
+    await ask({
+      command: "demo *.txt",
+      reason: "review output",
+      detail,
+      hasUI: true,
+      abort: () => {},
+      custom: async (factory) => {
+        const component = factory({}, {}, {}, () => {});
+        initial = component.render(80).join("\n");
+        for (let i = 0; i < 55; i++) component.handleInput("j");
+        last = component.render(80).join("\n");
+        return "deny";
+      },
+    });
+    expect(initial).toContain("demo *.txt");
+    expect(initial).not.toContain("file-49.txt");
+    expect(last).toContain("file-49.txt");
+  });
+
   test("arrows do not deny by accident", async () => {
     let resolved: unknown = "unset";
     await ask({
@@ -478,6 +500,16 @@ describe("a local ask follows the turn's abort", () => {
 });
 
 describe("a local prompt expires without input", () => {
+  test("an unmounted or unresponsive UI cannot hold the call past its deadline", async () => {
+    const pending = () => new Promise<never>(() => {});
+    for (const ui of [{ custom: pending }, { select: pending }]) {
+      const outcome = await ask({
+        command: "example", reason: "confirm", hasUI: true, askTimeoutMs: 20, abort: () => {}, ...ui,
+      });
+      expect(outcome.block && outcome.reason).toContain("no answer within 20 milliseconds");
+    }
+  }, 1000);
+
   test("a select dialog with no answer fails at the deadline", async () => {
     // The dialog cannot report keystrokes, so the deadline is not restarted: a
     // prompt nobody answers must not wait forever.

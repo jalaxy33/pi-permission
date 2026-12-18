@@ -42,9 +42,11 @@ Without a UI, a call that would ask is blocked at once unless the session names 
 | Command | Action |
 |---|---|
 | `/permission` | active preset, rulesets, defaults, sources, session id, ask route, ask timeout, warnings |
-| `/permission:check <command>` | explain one decision: the rules that matched and the trace behind it |
+| `/permission:check <command>` | show the decision, matching rules and paths attributed to each command without executing it |
 | `/permission:rules [deny\|ask\|allow]` | list the rule ids of one section |
-| `/permission:reload` | re-read the config without restarting pi |
+| `/permission:reload` | reload the config and show rule counts, or report why the gate cannot use it |
+
+A bash confirmation always shows the full command, even when only a path needs approval. Details list the paths awaiting approval and preview up to four targets of commands that asked, unresolved names first. Scroll with `j`/`k` or the arrow keys. These are inferred targets, not an inventory of everything a program might touch.
 
 ## Configuration
 
@@ -53,23 +55,13 @@ Without a UI, a call that would ask is blocked at once unless the session names 
 | `~/.pi/agent/permission.json` | all projects |
 | `<project>/.pi/permission.json` | one project, after the project is trusted |
 
-An example configuration:
+A project can change `preset` without repeating global extras. Omit `include` to inherit them, use `[]` to clear them, or [change only selected extras](docs/configuration.md#include) with `"include": { "add": ["git-state"], "remove": ["record"] }`.
+
+For example, to ask about local commits on top of `cautious`:
 
 ```json
-{
-  "preset": { "id": "cautious", "remove": ["bulk-delete"] },
-  "include": ["git-state", { "id": "publish", "remove": ["publish"] }],
-  "defaultPermission": { "commands": "allow", "paths": "allow" },
-  "outsideCwd": { "mode": "ask", "allowPaths": ["~/work/shared/**"] },
-  "askTimeoutMs": 90000,
-  "rulesets": { "local": "./rules/local.json" },
-  "commands": {
-    "ask": [{ "id": "close-pr", "program": "gh", "subcommand": [["pr", "close"]] }]
-  },
-  "paths": [
-    { "id": "prod-config", "patterns": ["config/prod*.yml"], "action": "ask" }
-  ]
-}
+{ "preset": "cautious", "include": ["record"] }
+```
 ```
 
 ### Shipped defaults
@@ -86,6 +78,8 @@ When no config file overrides them:
 
 The shipped allow list (`/tmp/**`, `/dev/**`, `~/.pi/agent/**`, `~/.cache/**`, `~/.bun/**`, `~/.npm/**`, `~/.local/share/**`) applies when `outsideCwd` is `ask` or `block`. Reads outside the workspace are not gated.
 
+For custom rules, keep [matching conditions, action and examples](docs/configuration.md#rule-declarations) together. From a source checkout, `bun run audit` checks the shipped rules; `bun run audit --file /path/to/permission.json` checks your declarations without executing any sample command.
+
 Full reference: [`docs/configuration.md`](docs/configuration.md).
 
 ## Presets
@@ -99,7 +93,9 @@ Full reference: [`docs/configuration.md`](docs/configuration.md).
 
 Below `paranoid`, running a script file, piping code to a shell, using `eval` or building arguments with `xargs` does not by itself trigger a prompt. Other matching rules still apply. Otherwise the command follows `defaultPermission.commands` (shipped: `allow`). [Select individual checks](docs/configuration.md#execution-checks) with `include`.
 
-**Upgrading from 0.7.1:** the `powershell` tool now follows `defaultPermission.commands` below `paranoid` unless a fact rule covers it. [Keep the PowerShell prompt](docs/configuration.md#changes-to-shipped-command-rules) without enabling other script checks.
+A tool's own help is distinct from help passed to a program it runs. For example, `docker exec --help` follows the command default unless another rule matches, while `docker exec web app --help` runs a command in the container. [Queries and forwarded arguments](docs/configuration.md#queries-and-forwarded-arguments).
+
+The `powershell` tool is recorded as `unparsed-tool`. Only `paranoid` asks about it by default. [Configure it separately](docs/configuration.md#powershell).
 
 ## Rulesets
 
@@ -108,21 +104,19 @@ Below `paranoid`, running a script file, piping code to a shell, using `eval` or
 | `irreversible` | git history rewrites, `dd of=`, `mkfs`/`mkfs.*`, `wipefs`, `blkdiscard`, partition editors (not `fdisk -l`), `shred` |
 | `secrets` | `.env` files and private key files, matched by name |
 | `privilege` | `sudo`, `doas`, `pkexec`, privileged containers, recursive `chmod 777`/`chown` |
-| `bulk-delete` | `rm -r`, `find -delete`, `truncate -s 0`, `rsync --delete`, `git clean -f`, `git reset --hard`, stash drop, worktree remove |
-| `git-state` | `merge`, checkout/restore discard, branch delete (`-D`), tag delete, `rebase`/`revert`/`cherry-pick` |
+| `bulk-delete` | `rm -r`, `find -delete`, `truncate -s 0`, `rsync --delete`, `git clean -f`, `git reset --hard`, checkout/restore discards, stash drop, worktree remove |
+| `git-state` | `merge`, forced branch delete (`-D`), tag delete, `rebase`/`revert`/`cherry-pick` |
 | `remote-write` | `git push` (including `--force-with-lease`), `gh pr create`/`merge`, GitHub resource deletion |
 | `publish` | package publishing, `gh release create` |
-| `database` | `dropdb`, SQL `DROP`/`TRUNCATE`, Redis `FLUSH` |
-| `infra` | `terraform apply`/`destroy`, kubectl delete/drain, helm uninstall, docker prune |
+| `database` | `dropdb`, SQL `DROP`/`TRUNCATE`, Redis `FLUSH`, destructive SQLx, Prisma, Rails/Rake and Flyway operations |
+| `infra` | `terraform apply`/`destroy`, kubectl delete/drain and updates that can delete resources, Helm uninstall, container pruning and volume removal |
 | `unreadable` | separate checks for program names, runtime words, unparsed shells, and scripts supplied as files, inline code, heredocs, stdin or shell expansions |
 | `record` | `git add -f`, `git commit`, annotated tags |
-| `migrate` | a database migration: prisma, alembic, rails, goose, sqlx, flyway, knex, django |
-| `deploy` | `kubectl apply`/`patch`/`replace`/`set`/`scale`/`create`, rollout changes (not status or history), `helm install`/`upgrade`/`rollback` |
-| `dynamic-exec` | runs another command in a shape the gate cannot peel: `eval`, `source`, `timeout`, `busybox`, `bun x`, and `awk` calling `system()` |
+| `migrate` | routine migrations, schema updates and initialization; explicit drops and database resets belong to `database` |
+| `deploy` | ordinary kubectl updates and rollout changes, `helm install`/`upgrade`/`rollback`; [destructive updates](docs/configuration.md#infrastructure-and-migrations) belong to `infra` |
+| `dynamic-exec` | runs another command in a shape the gate cannot peel: `eval`, `source`, `timeout`, `busybox`, `bun x` / `bunx`, and `awk` calling `system()` |
 | `remote-exec` | runs a command on another machine or inside a container: `ssh`, `docker exec`, `kubectl exec`, `docker compose run` |
 | `runtime-args` | `xargs`, `parallel`, `find -exec` / `-execdir` / `-ok` / `-okdir` |
-| `opaque` | **opt-in**: refuses inline, streamed and shell-built code. Does not cover script files |
-| `no-inplace` | **opt-in**: refuses `sed -i`, `perl -i`, `vim -c`/`+cmd`, `ed`/`ex`, `awk -i`: they rewrite a file without showing what changed |
 
 ## Asks addressed to another session
 
@@ -138,14 +132,13 @@ By default, an ask is answered where it is raised: in this session's prompt, or 
 A guard, not a sandbox: it reads the command line, not what the program does.
 
 - **Unreadable code.**
-  - **The work behind a program.** `npx`, `uvx`, `make`, `npm run`, `docker run`, an alias, a command in an option, a variable or a git config write, and the paths an archive extraction writes. They are recorded and fall to `defaultPermission.commands` (allow in the shipped config); a fact rule can ask about one or refuse it. A program named by path (`./deploy`) is in this list only when its first line names no shell and the file is not readable as one: a shell script, and a file with no shebang at all, are judged like a command line.
+  - **The work behind a program.** `npx demo`, `uvx tool`, `make`, `npm run build`, `docker run image`, an alias, a command in an option, a variable or a git config write, and the paths an archive extraction writes. They are recorded and fall to `defaultPermission.commands` (allow in the shipped config); a fact rule can ask about one or refuse it. A program named by path (`./deploy`) is in this list only when its first line names no shell and the file is not readable as one: a shell script, and a file with no shebang at all, are judged like a command line.
   - **Schedulers.** `crontab` takes cron lines, recorded as `script-stdin` or `script-file`. `at` and `batch` take shell scripts, so the gate checks their commands when it can read them.
   - **Other languages.** The gate records `python -c '…'` as `script-inline`, `python -m …` as `script-module`, and `python job.py` or `sed -f rules.sed` as `script-file`. It checks the file path, not what the program does. When a file rule asks about a readable interpreter script, the prompt shows the first lines.
 - **Runtime values.** A path or command built from a variable with no literal part is recorded and falls to the default permission; a literal basename is matched by that basename. A line of assignments is allowed and leaves no trace.
 - **Built words.** A substitution keeps its place in the command, so the words after it are read where they are written (`git -C $(pwd) push` is a push). Where the gate reads that word — a flag or a subcommand, the value of an option it reads, a shell's script, a redirect target — the gate records a `runtime-word` fact. Where no rule reads it (`echo $(date)`), it is not part of the decision and leaves no trace. A substitution glued into a word (`cat /tmp/$(…)`) keeps its literal part, which is read as that path: a rule that names the part the shell builds does not match it, so a directory (`~/.ssh`) is what a rule can cover. `trap '…' EXIT` is a command line the shell runs, so its body is judged like one; a body the shell supplies from elsewhere (a function, a sourced file) is not in the text.
 - **Programs named by path.** A non-shell executable such as `./x.py` with a Python shebang produces `program-path`. Running it as `python3 x.py` produces `script-file`. Only the latter is covered by `unreadable`.
-- **Policy, not capability.** Reads outside the workspace pass; only a path rule stops them. `rm` without `-r` is not named (`rm -r` is `bulk-delete` in cautious and above). A fact with no fact rule falls to the default permission. Writes outside follow `outsideCwd` (see the shipped defaults); a path inside an option of a program whose options the gate does not read (`git archive --output=x`) is recorded as `option-path` and not itself followed, so a write it names is stopped only by a path rule or by binding that fact.
-- **Opt-in refusals.** Neither `opaque` nor `no-inplace` is in a preset. Add them with `"include": ["opaque", "no-inplace"]`.
+- **Policy, not capability.** Reads outside the workspace pass; only a path rule stops them. `rm` without `-r` is not named (`rm -r` is `bulk-delete` in cautious and above). A fact with no fact rule falls to the default permission. Writes outside follow `outsideCwd` (see the shipped defaults); a path inside an option of a program whose options the gate does not read (`other --output=x`) is recorded as `option-path` and not itself followed, so a write it names is stopped only by a path rule or by binding that fact.
 - **Config errors.** A config file that exists but cannot be read blocks every tool. An unreadable script is a fact, not a config error.
 - **Scope.** Only `bash`, `powershell` and the file tools are inspected. Every prompt the plugin shows is bounded by `askTimeoutMs`; Windows is not verified. A handler that runs after this one (an extension loaded later) can rewrite a command this gate already allowed before it executes, so the verdict covers the text that was judged, not the text that runs.
 

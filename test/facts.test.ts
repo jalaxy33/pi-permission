@@ -1,6 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { evaluate } from "../src/gate";
-import { coversFact } from "../src/types";
 import { defaultConfigPath, readJson } from "../src/rulesets";
 import type { TraceEntry } from "../src/types";
 import { cleanup, workspace } from "./support";
@@ -10,8 +9,6 @@ afterAll(() => {
   for (const item of created) cleanup(item);
 });
 
-// The preset's own members, not every shipped ruleset: a user ruleset that no preset
-// contains would warn when removed here.
 const shippedIds = readJson(defaultConfigPath(), [])!.presets!.paranoid!.include;
 
 /** A project with no shipped ruleset: only the facts this test declares are loaded. */
@@ -22,22 +19,32 @@ function project(extra: Record<string, unknown>) {
   return item;
 }
 
-const fact = (id: string, kind: string) => ({ id, fact: kind });
+const inputs: Record<string, string> = {
+  "program-name": '"$CMD"',
+  "script-file": "python job.py",
+  "script-heredoc": "python - <<'PY'\nprint(1)\nPY",
+  "path-variable": 'cat "$FILE"',
+  "option-path": "oddprogram --output=build/x.tar",
+  "script-inline": "python -c 'print(1)'",
+};
+const fact = (id: string, kind: string, action = "ask") => ({
+  id, when: { fact: kind }, action, examples: { match: [inputs[kind] ?? "invalid"] },
+});
 
 describe("facts are data like any other rule", () => {
   test("a ruleset file with only facts loads", () => {
     const item = project({ rulesets: { mine: "./rules/mine.json" }, include: ["mine"] });
-    item.file(".pi/rules/mine.json", JSON.stringify({ facts: { ask: [fact("mine-hazard", "program-name")] } }));
+    item.file(".pi/rules/mine.json", JSON.stringify({ facts: [fact("mine-hazard", "program-name")] }));
     const config = item.load();
     expect(config.fatal).toBeUndefined();
     expect(config.warnings).toEqual([]);
-    expect(config.facts.ask).toEqual([fact("mine-hazard", "program-name")]);
+    expect(config.facts.ask).toEqual([{ id: "mine-hazard", fact: "program-name" }]);
     expect(config.rulesets.find((entry) => entry.id === "mine")).toMatchObject({ rules: 0, paths: 0, facts: 1 });
   });
 
   test("an inline ruleset may carry facts", () => {
     const item = project({
-      rulesets: { mine: { facts: { ask: [fact("mine-fact", "script-file")] } } },
+      rulesets: { mine: { facts: [fact("mine-fact", "script-file")] } },
       include: ["mine"],
     });
     const config = item.load();
@@ -47,9 +54,9 @@ describe("facts are data like any other rule", () => {
 
   test("a config rule overrides a bundle rule by id", () => {
     const item = project({
-      rulesets: { mine: { facts: { ask: [{ id: "u", fact: "program-name", reason: "bundled" }] } } },
+      rulesets: { mine: { facts: [{ id: "u", when: { fact: "program-name" }, action: "ask", reason: "bundled", examples: { match: ["\"$CMD\""] } }] } },
       include: ["mine"],
-      facts: { ask: [{ id: "u", fact: "script-file", reason: "mine" }] },
+      facts: [{ id: "u", when: { fact: "script-file" }, action: "ask", reason: "mine", examples: { match: ["python job.py"] } }],
     });
     const config = item.load();
     expect(config.fatal).toBeUndefined();
@@ -58,7 +65,7 @@ describe("facts are data like any other rule", () => {
 
   test("an include entry removes one fact rule by id", () => {
     const item = project({
-      rulesets: { mine: { facts: { ask: [fact("keep", "program-name"), fact("drop", "script-file")] } } },
+      rulesets: { mine: { facts: [fact("keep", "program-name"), fact("drop", "script-file")] } },
       include: [{ id: "mine", remove: ["drop"] }],
     });
     const config = item.load();
@@ -74,18 +81,18 @@ describe("facts are data like any other rule", () => {
 
 describe("a fact rule the loader cannot honor is fatal", () => {
   test("an unknown fact kind", () => {
-    const item = project({ rulesets: { mine: { facts: { ask: [fact("u", "made-up")] } } }, include: ["mine"] });
+    const item = project({ rulesets: { mine: { facts: [fact("u", "made-up")] } }, include: ["mine"] });
     expect(item.load().fatal).toContain("unknown fact");
   });
 
   test("a missing id", () => {
-    const item = project({ rulesets: { mine: { facts: { ask: [{ fact: "program-name" }] } } }, include: ["mine"] });
+    const item = project({ rulesets: { mine: { facts: [{ when: { fact: "program-name" }, action: "ask", examples: { match: ["\"$CMD\""] } }] } }, include: ["mine"] });
     expect(item.load().fatal).toContain("a fact rule needs an id");
   });
 
   test("the same id twice in one ruleset", () => {
     const item = project({
-      rulesets: { mine: { facts: { ask: [fact("u", "program-name"), fact("u", "script-file")] } } },
+      rulesets: { mine: { facts: [fact("u", "program-name"), fact("u", "script-file")] } },
       include: ["mine"],
     });
     expect(item.load().fatal).toContain('defines rule "u" twice');
@@ -93,36 +100,36 @@ describe("a fact rule the loader cannot honor is fatal", () => {
 
   test("the same id in two selected rulesets", () => {
     const item = project({
-      rulesets: { a: { facts: { ask: [fact("u", "program-name")] } }, b: { facts: { ask: [fact("u", "script-file")] } } },
+      rulesets: { a: { facts: [fact("u", "program-name")] }, b: { facts: [fact("u", "script-file")] } },
       include: ["a", "b"],
     });
     expect(item.load().fatal).toContain('is defined by both "a" and "b"');
   });
 
-  test("a facts entry that is not an object", () => {
+  test("a facts entry that is not an array", () => {
     const item = project({ rulesets: { mine: "./rules/mine.json" }, include: ["mine"] });
-    item.file(".pi/rules/mine.json", JSON.stringify({ facts: [] }));
-    expect(item.load().fatal).toContain('"facts" must be an object');
+    item.file(".pi/rules/mine.json", JSON.stringify({ facts: { ask: [] } }));
+    expect(item.load().fatal).toContain('"facts" must be an array');
   });
 });
 
 describe("a fact can be refused", () => {
   test("a deny rule loads beside the ask list", () => {
     const item = project({
-      rulesets: { mine: { facts: { deny: [{ ...fact("mine-heredoc", "script-heredoc"), instead: "use codemode" }] } } },
+      rulesets: { mine: { facts: [fact("mine-heredoc", "script-heredoc", "deny")] } },
       include: ["mine"],
     });
     const config = item.load();
     expect(config.fatal).toBeUndefined();
-    expect(config.facts.deny).toEqual([{ id: "mine-heredoc", fact: "script-heredoc", instead: "use codemode" }]);
+    expect(config.facts.deny).toEqual([{ id: "mine-heredoc", fact: "script-heredoc" }]);
     expect(config.facts.ask).toEqual([]);
   });
 
   test("a config deny wins over a bundled ask with the same id", () => {
     const item = project({
-      rulesets: { mine: { facts: { ask: [fact("u", "script-heredoc")] } } },
+      rulesets: { mine: { facts: [fact("u", "script-heredoc")] } },
       include: ["mine"],
-      facts: { deny: [fact("u", "script-heredoc")] },
+      facts: [fact("u", "script-heredoc", "deny")],
     });
     const config = item.load();
     expect(config.fatal).toBeUndefined();
@@ -132,9 +139,9 @@ describe("a fact can be refused", () => {
 
   test("a config that turns a deny fact into an ask is reported", () => {
     const item = project({
-      rulesets: { mine: { facts: { deny: [fact("u", "script-heredoc")] } } },
+      rulesets: { mine: { facts: [fact("u", "script-heredoc", "deny")] } },
       include: ["mine"],
-      facts: { ask: [fact("u", "script-heredoc")] },
+      facts: [fact("u", "script-heredoc")],
     });
     const config = item.load();
     expect(config.warnings.some((warning) => warning.includes('fact rule "u" dropped from deny'))).toBe(true);
@@ -144,7 +151,7 @@ describe("a fact can be refused", () => {
 
 describe("a path fact is decided like any other fact", () => {
   test("a path built from a variable is asked when a rule names it", () => {
-    const item = project({ facts: { ask: [fact("ask-var", "path-variable")] } });
+    const item = project({ facts: [fact("ask-var", "path-variable")] });
     const config = item.load();
     const decide = (command: string) => evaluate(config, "bash", { command }, item.project);
     expect(decide(`cat "$F"`)).toMatchObject({ kind: "prompt", reason: "ask-var" });
@@ -171,7 +178,7 @@ describe("a path in an option the gate cannot classify", () => {
     (paths, expected) => {
       const item = project({ defaultPermission: { paths } });
       const config = item.load();
-      for (const input of [command, "git archive --output=build/x.tar"]) {
+      for (const input of [command, "git other --output=build/x.tar"]) {
         const seen: TraceEntry[] = [];
         const decision = evaluate(config, "bash", { command: input }, item.project, (entry) => seen.push(entry));
         expect(decision.kind).toBe(expected);
@@ -183,39 +190,42 @@ describe("a path in an option the gate cannot classify", () => {
   );
 
   test("a rule that names it asks where the path shows up", () => {
-    const item = project({ facts: { ask: [fact("ask-opt", "option-path")] } });
+    const item = project({ facts: [fact("ask-opt", "option-path")] });
     const config = item.load();
     expect(evaluate(config, "bash", { command }, item.project)).toMatchObject({ kind: "prompt", reason: "ask-opt" });
   });
 
   test("a rule written for one operation does not decide it", () => {
-    const item = project({ paths: [{ id: "reads-only", patterns: ["build/x.tar"], ops: ["read"], action: "deny" }] });
+    const item = project({ paths: [{ id: "reads-only", when: { patterns: ["build/x.tar"], ops: ["read"] }, action: "deny", examples: { match: [{ op: "read", path: "build/x.tar" }] } }] });
     const config = item.load();
     expect(evaluate(config, "bash", { command }, item.project)).toEqual({ kind: "allow" });
   });
 
   test("an all-operations denial wins even when the unknown option asks", () => {
     const item = project({
-      paths: [{ id: "all-ops", patterns: ["build/x.tar"], action: "deny" }],
-      facts: { ask: [fact("ask-opt", "option-path")] },
+      paths: [{ id: "all-ops", when: { patterns: ["build/x.tar"] }, action: "deny", examples: { match: [{ op: "read", path: "build/x.tar" }] } }],
+      facts: [fact("ask-opt", "option-path")],
     });
     expect(evaluate(item.load(), "bash", { command }, item.project)).toMatchObject({ kind: "block" });
   });
 });
 
-describe("a fact rule may name a group of facts", () => {
-  test("a group covers its members", () => {
-    expect(coversFact("opaque-code", "script-heredoc")).toBe(true);
-    expect(coversFact("opaque-code", "script-file")).toBe(true);
-    expect(coversFact("opaque-code", "runner-operand")).toBe(false);
-    expect(coversFact("script-heredoc", "script-heredoc")).toBe(true);
-    expect(coversFact("script-heredoc", "script-file")).toBe(false);
-    expect(coversFact("no-such-group", "script-file")).toBe(false);
+describe("individual unreadable facts", () => {
+  test("each fact follows the switch for the check that reads it", () => {
+    const item = project({
+      facts: [fact("var", "path-variable"), fact("option", "option-path"), fact("inline", "script-inline")],
+    });
+    const config = item.load();
+    for (const paths of [true, false]) {
+      const enabled = { paths, commands: !paths };
+      const run = (command: string) => evaluate({ ...config, enabled }, "bash", { command }, item.project).kind;
+      expect(run('cat "$INPUT"')).toBe(paths ? "prompt" : "allow");
+      expect(run("oddprogram --output=build/out.tar")).toBe(paths ? "prompt" : "allow");
+      expect(run("python -c 'print(1)'")).toBe(paths ? "allow" : "prompt");
+    }
   });
 
   test("a built word is recorded without unreadable and asks with it", () => {
-    expect(coversFact("opaque-code", "runtime-word")).toBe(true);
-    expect(coversFact("unread-work", "runtime-word")).toBe(false);
     const item = project({ preset: "standard" });
     const input = { command: "git $(printf status)" };
     const trace: TraceEntry[] = [];
@@ -233,26 +243,5 @@ describe("a fact rule may name a group of facts", () => {
     expect(run("python job.py")).toBe("allow");
     expect(run("python -c 'print(1)'")).toBe("prompt");
     expect(run("echo text | bash")).toBe("prompt");
-  });
-
-  test("one group rule replaces a rule per kind", () => {
-    const item = project({ facts: { ask: [fact("ask-opaque", "opaque-code")] } });
-    const config = item.load();
-    expect(config.fatal).toBeUndefined();
-    const decide = (command: string) => evaluate(config, "bash", { command }, item.project);
-    expect(decide("python3 /tmp/missing.py")).toMatchObject({ kind: "prompt", reason: "ask-opaque" });
-    expect(decide("python3 - <<'PY'\nprint(1)\nPY")).toMatchObject({ kind: "prompt", reason: "ask-opaque" });
-    // A group that names only the stream and command forms leaves the file form alone.
-    expect(decide("python3 /tmp/missing.py").kind).toBe("prompt");
-  });
-
-  test("a group deny beats a kind ask", () => {
-    const item = project({
-      facts: { deny: [fact("no-opaque", "opaque-code")], ask: [fact("ask-script", "script-file")] },
-    });
-    const config = item.load();
-    const decision = evaluate(config, "bash", { command: "python3 /tmp/missing.py" }, item.project);
-    expect(decision.kind).toBe("block");
-    expect(decision.kind === "block" && decision.reason).toContain("no-opaque");
   });
 });

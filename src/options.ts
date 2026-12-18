@@ -28,13 +28,95 @@ export interface OptionTable {
   /** Operations on files named by option values. */
   files?: Record<string, "read" | "write">;
   abbreviate?: boolean;
+  /** A wrapper's remaining words belong to the command it runs. */
+  stopAtOperand?: boolean;
+  /** find starts parsing its expression after paths, even with a leading --. */
+  expressionAfterSeparator?: boolean;
+  /** Aliases and equivalent positive spellings. The last switch wins. */
+  switches?: string[][];
+  /** Optional positional prefix before a verb, e.g. goose DRIVER DBSTRING. */
+  beforeVerb?: { first: string[]; count: number };
+  caseInsensitiveVerb?: boolean;
+  /** Shorthand options that set multiple options at once. */
+  implies?: Record<string, string[]>;
   /** A later option can cancel earlier spellings, including short aliases. */
   cancels?: Record<string, string[]>;
+  /** Leading options that select a verb instead of modifying the following one. */
+  verbFlags?: Record<string, string>;
   subcommands?: Record<string, OptionTable>;
 }
 
 const CANCEL_DRY_RUN = { "--no-dry-run": ["--dry-run", "-n"] };
 const DOCKER_VALUE_FLAGS = ["-H", "--host", "--context", "--config", "--log-level"];
+const DOCKER_EXEC = {
+  text: ["-e", "--env", "-u", "--user", "-w", "--workdir", "--detach-keys"],
+  files: { "--env-file": "read" },
+  attached: ["e", "u", "w"],
+  switches: [["--help"], ["--privileged"]],
+  stopAtOperand: true,
+} satisfies OptionTable;
+
+// The first operand is the image. Options after it belong to the container,
+// so a value before the image must not be mistaken for the image itself.
+const DOCKER_RUN: OptionTable = {
+  ...DOCKER_EXEC,
+  switches: [...DOCKER_EXEC.switches, ["--use-api-socket"]],
+  text: [
+    ...DOCKER_EXEC.text, "-a", "--attach", "-c", "--cpu-shares", "-h", "--hostname", "-l", "--label",
+    "-m", "--memory", "-p", "--publish", "--add-host", "--annotation", "--blkio-weight", "--blkio-weight-device",
+    "--cap-add", "--cap-drop", "--cgroup-parent", "--cgroupns", "--cpu-count", "--cpu-percent", "--cpu-period",
+    "--cpu-quota", "--cpu-rt-period", "--cpu-rt-runtime", "--cpus", "--cpuset-cpus", "--cpuset-mems",
+    "--device-cgroup-rule", "--dns", "--dns-option", "--dns-search", "--domainname", "--entrypoint", "--expose",
+    "--gpus", "--group-add", "--health-cmd", "--health-interval", "--health-retries", "--health-start-interval",
+    "--health-start-period", "--health-timeout", "--io-maxbandwidth", "--io-maxiops", "--ip", "--ip6", "--ipc",
+    "--isolation", "--link", "--link-local-ip", "--log-driver", "--log-opt", "--mac-address", "--memory-reservation",
+    "--memory-swap", "--memory-swappiness", "--name", "--net", "--network", "--network-alias", "--oom-score-adj",
+    "--pid", "--pids-limit", "--platform", "--pull", "--restart", "--runtime", "--security-opt", "--shm-size",
+    "--stop-signal", "--stop-timeout", "--storage-opt", "--sysctl", "--tmpfs", "--ulimit", "--umask", "--userns",
+    "--uts", "--volume-driver", "--volumes-from",
+  ],
+  value: ["-v", "--volume", "--mount", "--device", "--device-read-bps", "--device-read-iops",
+    "--device-write-bps", "--device-write-iops"],
+  files: { ...DOCKER_EXEC.files, "--label-file": "read", "--cidfile": "write" },
+  attached: [...DOCKER_EXEC.attached, "a", "c", "h", "l", "m", "p", "v"],
+};
+const COMPOSE_EXEC = {
+  ...DOCKER_EXEC,
+  text: [...DOCKER_EXEC.text, "--index"],
+  switches: [["--help"], ["--dry-run"]],
+};
+const COMPOSE: OptionTable = {
+  text: ["--ansi", "--parallel", "--profile", "--progress", "-p", "--project-name"],
+  files: { "-f": "read", "--file": "read", "--env-file": "read", "--project-directory": "read" },
+  attached: ["f", "p"],
+  switches: [["--help"], ["--dry-run"]],
+  subcommands: {
+    exec: COMPOSE_EXEC,
+    run: {
+      ...COMPOSE_EXEC,
+      text: [...COMPOSE_EXEC.text, "--cap-add", "--cap-drop", "--entrypoint", "-l", "--label",
+        "--name", "-p", "--publish", "--pull", "-v", "--volume"],
+      files: { "--env-from-file": "read" },
+      attached: ["e", "u", "w", "l", "p", "v"],
+    },
+    down: {
+      text: ["--rmi", "-t", "--timeout"],
+      switches: [["--help"], ["--dry-run"], ["-v", "--volumes"]],
+    },
+  },
+};
+const CONTAINER = { exec: DOCKER_EXEC, run: DOCKER_RUN, create: DOCKER_RUN };
+const DOCKER: OptionTable = {
+  value: DOCKER_VALUE_FLAGS,
+  switches: [["--help"]],
+  subcommands: { ...CONTAINER, container: { subcommands: CONTAINER, switches: [["--help"]] }, compose: COMPOSE },
+};
+const FIND: OptionTable = {
+  expressionAfterSeparator: true,
+  text: ["-name", "-iname", "-lname", "-ilname", "-path", "-ipath", "-wholename", "-iwholename",
+    "-regex", "-iregex", "-printf"],
+};
+const DRY_RUN_MODES = ["--dry-run", "--dry-run=client", "--dry-run=server"];
 const KUBECTL_VALUE_FLAGS = [
   "--context", "--kubeconfig", "-n", "--namespace", "--cluster", "--user", "-v", "--v",
   "--as", "--as-group", "--as-uid", "--as-user-extra", "--cache-dir", "--password", "--profile",
@@ -66,9 +148,67 @@ const SHELL_VALUE_FLAGS = ["-o", "+o", "-O", "+O", "-c", "--init-file", "--rcfil
 const SHELL_CLUSTER_LETTERS = ["o", "O", "c"];
 const PATTERN_VALUE_FLAGS = ["-e", "--regexp", "-f", "--file"];
 
+const PNPM_OPTIONS = {
+  value: ["-C", "--dir", "--filter", "-F"],
+  switches: [["--recursive", "-r"], ["--dry-run"], ["--help", "-h"]],
+};
+
 const TABLES: Record<string, OptionTable> = {
   shell: { value: SHELL_VALUE_FLAGS, cluster: SHELL_CLUSTER_LETTERS },
-  env: { value: ["-S", "--split-string"], attached: ["S"] },
+  env: {
+    value: ["-S", "--split-string"],
+    files: { "-C": "read", "--chdir": "read", "--env0-from": "read" },
+    text: ["-u", "--unset", "-a", "--argv0"],
+    attached: ["S", "C", "u", "a"],
+    stopAtOperand: true,
+  },
+  sudo: {
+    text: ["-u", "--user", "-g", "--group", "-p", "--prompt", "-h", "--host", "-C", "--close-from"],
+    attached: ["u", "g", "p", "h", "C"],
+    stopAtOperand: true,
+  },
+  doas: { value: ["-u", "-C"], stopAtOperand: true },
+  pkexec: { value: ["--user"], stopAtOperand: true },
+  rsync: {
+    text: ["-e", "--rsh", "-f", "--filter", "--exclude", "--include", "--suffix", "--out-format",
+      "--rsync-path", "--backup-dir", "--partial-dir", "-M", "--remote-option", "-B", "--block-size"],
+    files: { "--exclude-from": "read", "--include-from": "read", "--files-from": "read", "--log-file": "write" },
+    attached: ["e", "f", "M", "B"],
+  },
+  wipefs: { text: ["-o", "--offset", "-O", "--output", "-t", "--types"], attached: ["o", "O", "t"] },
+  sfdisk: { text: ["-o", "--output", "-X", "--label", "-Y", "--label-nested"], attached: ["o", "X", "Y"] },
+  "redis-cli": {
+    text: ["-h", "-p", "-a", "-u", "-n", "-r", "-i", "--user", "--sni", "--repeat", "--interval", "-d", "-D"],
+    files: { "-s": "read", "--cert": "read", "--key": "read", "--cacert": "read", "--cacertdir": "read" },
+    caseInsensitiveVerb: true,
+    stopAtOperand: true,
+  },
+  alembic: {
+    files: { "-c": "read", "--config": "read" },
+    text: ["-n", "--name", "-x"], attached: ["c", "n", "x"],
+  },
+  goose: {
+    beforeVerb: {
+      first: ["postgres", "mysql", "sqlite3", "spanner", "mssql", "azuresql", "redshift",
+        "tidb", "clickhouse", "ydb", "starrocks", "turso"],
+      count: 2,
+    },
+    files: {
+      "-dir": "read", "--dir": "read", "-env": "read", "--env": "read", "-certfile": "read", "--certfile": "read",
+      "-ssl-cert": "read", "--ssl-cert": "read", "-ssl-key": "read", "--ssl-key": "read",
+    },
+    text: ["-table", "--table", "-timeout", "--timeout"],
+  },
+  prisma: {
+    files: { "--schema": "read", "--config": "read" },
+    text: ["--name", "-n"],
+  },
+  rake: {
+    files: { "-f": "read", "--rakefile": "read" },
+    text: ["-I", "--libdir", "-r", "--require"],
+    attached: ["f", "I", "r"],
+  },
+  sqlx: { files: { "--source": "read" }, text: ["--database-url", "-D"] },
   // fish takes the value against the flag, the other shells only after it.
   fish: { value: SHELL_VALUE_FLAGS, cluster: SHELL_CLUSTER_LETTERS, attached: ["c"] },
   python: {
@@ -78,7 +218,10 @@ const TABLES: Record<string, OptionTable> = {
   },
   // `node -e'…'` is rejected by node itself, so no attached value here.
   node: { value: ["-r", "--require", "--loader", "--import", "-e", "--eval", "-p", "--print", "--inspect-port"] },
-  bun: { value: ["-e", "--eval", "-p", "--print"], attached: ["e"] },
+  bun: {
+    value: ["-e", "--eval", "-p", "--print"], attached: ["e"],
+    files: { "--cwd": "read", "--config": "read" },
+  },
   perl: { value: ["-I", "-M", "-e", "-E"], attached: ["I", "M", "e", "E"], cluster: ["I", "M", "e", "E"] },
   ruby: { value: ["-I", "-r", "-e"], attached: ["I", "r", "e"], cluster: ["I", "r", "e"] },
   php: { value: ["-r"], attached: ["r"], cluster: ["r"] },
@@ -86,11 +229,18 @@ const TABLES: Record<string, OptionTable> = {
   osascript: { value: ["-e"], attached: ["e"], cluster: ["e"] },
   pwsh: { value: ["-Command", "-EncodedCommand", "-File"] },
   powershell: { value: ["-Command", "-EncodedCommand", "-File"] },
+  find: FIND,
+  gfind: FIND,
+  shred: {
+    text: ["-n", "--iterations", "-s", "--size"], attached: ["n", "s"],
+    files: { "--random-source": "read" },
+  },
   fdisk: {
     value: ["-b", "-o", "-t", "-w", "-W", "-C", "-H", "-S"],
     attached: ["b", "o", "t", "w", "W", "C", "H", "S", "c", "L", "u"],
   },
   git: {
+    verbFlags: { "-h": "help", "--help": "help", "-v": "version", "--version": "version" },
     value: ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"],
     subcommands: {
       add: {
@@ -99,6 +249,21 @@ const TABLES: Record<string, OptionTable> = {
         abbreviate: true,
         attached: ["U"],
         cancels: CANCEL_DRY_RUN,
+      },
+      archive: {
+        text: ["--format", "--prefix", "--add-virtual-file", "--mtime", "--remote", "--exec"],
+        files: { "-o": "write", "--output": "write", "--add-file": "read" },
+        attached: ["o"], abbreviate: true,
+      },
+      branch: {
+        implies: { "-D": ["--delete", "--force"], "-d": ["--delete"], "-f": ["--force"] },
+        cancels: { "--no-force": ["-D", "-f", "--force"], "--no-delete": ["-D", "-d", "--delete"] },
+      },
+      checkout: {
+        text: ["-b", "-B", "--orphan", "--conflict", "-U", "--unified", "--inter-hunk-context"],
+        attached: ["b", "B", "U"],
+        files: { "--pathspec-from-file": "read" },
+        cancels: { "--no-patch": ["-p", "--patch"], "--no-force": ["-f", "--force"] },
       },
       clean: { text: ["-e", "--exclude"], attached: ["e"], abbreviate: true, cancels: CANCEL_DRY_RUN },
       commit: {
@@ -110,7 +275,10 @@ const TABLES: Record<string, OptionTable> = {
         abbreviate: true,
         attached: ["m", "c", "C", "F", "t", "U", "S", "u"],
         // Here -n skips hooks, it does not mean --dry-run.
-        cancels: { "--no-dry-run": ["--dry-run"] },
+        cancels: {
+          "--no-dry-run": ["--dry-run"], "--no-short": ["--short"], "--no-long": ["--long"],
+          "--no-porcelain": ["--porcelain"], "--no-null": ["-z", "--null"],
+        },
       },
       push: {
         text: ["-o", "--push-option", "--recurse-submodules"],
@@ -120,24 +288,58 @@ const TABLES: Record<string, OptionTable> = {
         cancels: CANCEL_DRY_RUN,
       },
       reflog: { text: ["--grep"], abbreviate: true, cancels: CANCEL_DRY_RUN },
+      restore: {
+        text: ["-s", "--source", "--conflict", "-U", "--unified", "--inter-hunk-context"],
+        attached: ["s", "U"],
+        files: { "--pathspec-from-file": "read" },
+        cancels: {
+          "--no-staged": ["--staged", "-S"], "--no-worktree": ["--worktree", "-W"],
+          "--no-patch": ["--patch", "-p"],
+        },
+      },
       stash: { text: ["-m", "--message"], attached: ["m"], abbreviate: true },
+      tag: {
+        text: ["-m", "--message", "-u", "--local-user", "--trailer", "--format", "--sort",
+          "--cleanup", "--points-at"],
+        files: { "-F": "read", "--file": "read" },
+        attached: ["F", "m", "u"], abbreviate: true,
+        cancels: {
+          "--no-annotate": ["-a", "--annotate"], "--no-sign": ["-s", "--sign"],
+          "--no-trailer": ["--trailer"], "--no-local-user": ["-u", "--local-user"],
+        },
+      },
+      "update-ref": { text: ["-m"], attached: ["m"] },
     },
   },
-  docker: { value: DOCKER_VALUE_FLAGS },
-  podman: { value: DOCKER_VALUE_FLAGS },
-  nerdctl: { value: DOCKER_VALUE_FLAGS },
+  docker: DOCKER,
+  podman: DOCKER,
+  nerdctl: DOCKER,
+  "docker-compose": COMPOSE,
   gh: { value: ["-R", "--repo"] },
   npm: { value: ["-w", "--workspace", "--prefix", "--registry", "--userconfig", "--cache"] },
-  pnpm: { value: ["-C", "--dir", "--filter", "-F"] },
+  pnpm: {
+    ...PNPM_OPTIONS,
+    subcommands: { run: { ...PNPM_OPTIONS, stopAtOperand: true } },
+  },
   yarn: { value: ["--cwd"] },
   kubectl: {
     value: KUBECTL_VALUE_FLAGS,
+    switches: [DRY_RUN_MODES, ["--help", "-h"], ["--force"], ["--prune"]],
+    text: ["-l", "--selector", "--field-selector", "-o", "--output", "--field-manager", "--patch", "-p",
+      "--timeout", "--grace-period", "--cascade", "--template", "--pod-selector"],
     files: {
+      "-f": "read", "--filename": "read", "-k": "read", "--kustomize": "read", "--patch-file": "read",
       "--certificate-authority": "read", "--client-certificate": "read", "--client-key": "read",
       "--kuberc": "read", "--profile-output": "write",
     },
   },
-  helm: { value: HELM_VALUE_FLAGS },
+  helm: {
+    value: HELM_VALUE_FLAGS,
+    switches: [DRY_RUN_MODES, ["-h", "--help"]],
+    text: ["--description", "--timeout", "--cascade", "--set", "--set-string", "--set-json",
+      "--set-literal", "--version", "--repo", "--username", "--password"],
+    files: { "-f": "read", "--values": "read", "--key-file": "read", "--cert-file": "read" },
+  },
   terraform: { value: ["-chdir"] },
   cargo: { value: ["--manifest-path"] },
   ssh: {
@@ -206,24 +408,15 @@ export interface OptionValue {
   letters: string[];
 }
 
-export function tableOf(program: string, subcommand?: string): OptionTable | undefined {
+export function tableOf(program: string): OptionTable | undefined {
   const name = normalizeProgram(program);
   const key = Object.hasOwn(TABLES, name) ? name : programFamily(name);
   if (!Object.hasOwn(TABLES, key)) return undefined;
-  const table = TABLES[key];
-  const commands = table?.subcommands;
-  if (commands && subcommand !== undefined && Object.hasOwn(commands, subcommand)) return commands[subcommand];
-  return table;
+  return TABLES[key];
 }
 
 function valueNames(table: OptionTable): string[] {
   return [...(table.value ?? []), ...(table.text ?? []), ...Object.keys(table.files ?? {})];
-}
-
-/** The options this program is known to take a value for. */
-export function valueFlags(program: string): Set<string> {
-  const table = tableOf(program);
-  return new Set(table && valueNames(table));
 }
 
 /**

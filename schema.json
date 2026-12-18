@@ -29,11 +29,11 @@
       "$ref": "#/$defs/presetRef"
     },
     "include": {
-      "description": "Extra rulesets. The last file that declares this list replaces it.",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/includeEntry"
-      }
+      "description": "Omit to inherit extra rulesets. An array replaces them; an object adds or removes entries by id.",
+      "oneOf": [
+        { "$ref": "#/$defs/includeList" },
+        { "$ref": "#/$defs/includeChanges" }
+      ]
     },
     "defaultPermission": {
       "$ref": "#/$defs/defaultPermission"
@@ -69,167 +69,117 @@
     }
   },
   "$defs": {
-    "commands": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "deny": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/commandRule"
-          }
-        },
-        "ask": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/commandRule"
-          }
-        },
-        "allow": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/commandRule"
-          }
-        }
-      }
-    },
+    "commands": { "type": "array", "items": { "$ref": "#/$defs/commandRule" } },
+    "facts": { "type": "array", "items": { "$ref": "#/$defs/factRule" } },
+    "pathRules": { "type": "array", "items": { "$ref": "#/$defs/pathRule" } },
     "commandRule": {
       "type": "object",
-      "required": [
-        "id",
-        "program"
-      ],
       "additionalProperties": false,
+      "required": ["id", "when", "action", "examples"],
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
+        "id": { "type": "string", "pattern": "\\S" },
+        "when": { "$ref": "#/$defs/commandCondition" },
+        "action": { "enum": ["allow", "ask", "deny"] },
+        "reason": { "type": "string" },
+        "terminate": { "type": "boolean" },
+        "examples": { "$ref": "#/$defs/commandExamples" }
+      }
+    },
+    "pathRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "when", "action", "examples"],
+      "properties": {
+        "id": { "type": "string", "pattern": "\\S" },
+        "when": { "$ref": "#/$defs/pathCondition" },
+        "action": { "enum": ["allow", "ask", "deny"] },
+        "reason": { "type": "string" },
+        "examples": { "$ref": "#/$defs/pathExamples" }
+      }
+    },
+    "factRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "when", "action", "examples"],
+      "properties": {
+        "id": { "type": "string", "pattern": "\\S" },
+        "when": { "$ref": "#/$defs/factCondition" },
+        "action": { "enum": ["ask", "deny"] },
+        "reason": { "type": "string" },
+        "examples": { "$ref": "#/$defs/factExamples" }
+      }
+    },
+    "commandCondition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["program"],
+      "properties": {
         "program": {
           "description": "Program name(s); `*` wildcard allowed (e.g. mkfs.*).",
           "oneOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "minItems": 1
-            }
+            { "type": "string", "pattern": "\\S" },
+            { "type": "array", "items": { "type": "string", "pattern": "\\S" }, "minItems": 1 }
           ]
         },
-        "args": {
-          "description": "Matches when any of these appears as a positional argument.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
+        "args": { "type": "array", "items": { "type": "string", "pattern": "\\S" }, "minItems": 1 },
         "subcommand": {
           "description": "Alternatives after options: a first positional (e.g. \"push\") or a sequence of leading positionals (e.g. [\"pr\", \"merge\"]).",
           "type": "array",
           "items": {
             "oneOf": [
-              { "type": "string" },
-              { "type": "array", "minItems": 2, "items": { "type": "string" } }
+              { "type": "string", "pattern": "\\S" },
+              { "type": "array", "items": { "type": "string", "pattern": "\\S" }, "minItems": 2 }
             ]
-          }
+          },
+          "minItems": 1
         },
-        "anyFlag": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "allFlags": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "unlessFlag": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
+        "anyFlag": { "type": "array", "items": { "type": "string", "pattern": "\\S" }, "minItems": 1 },
+        "allFlags": { "type": "array", "items": { "type": "string", "pattern": "\\S" }, "minItems": 1 },
+        "unlessFlag": { "type": "array", "items": { "type": "string", "pattern": "\\S" }, "minItems": 1 },
+        "unlessOnlyFlag": {
+          "description": "Exclude a single literal flag immediately after the program or matched subcommand, with no remaining arguments.",
+          "type": "array", "items": { "type": "string", "pattern": "\\S" }, "minItems": 1
         },
         "positionalCount": {
           "description": "Bounds the number of positional arguments, after global options that take a value.",
           "type": "object",
           "additionalProperties": false,
-          "properties": {
-            "min": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "max": {
-              "type": "integer",
-              "minimum": 0
-            }
-          }
+          "properties": { "min": { "type": "integer", "minimum": 0 }, "max": { "type": "integer", "minimum": 0 } },
+          "minProperties": 1
         },
         "argvRegex": {
           "description": "Regex over the joined argv of one simple command, with a built word written `$(…)`. A command in which the shell builds a word never matches: the text has a hole in it, and the loss is a `runtime-word` fact.",
-          "type": "string"
-        },
-        "reason": {
-          "type": "string"
-        },
-        "instead": {
-          "description": "What the model should do instead, appended to the block message. Empty text suppresses the default hint.",
-          "type": "string"
-        },
-        "terminate": {
-          "type": "boolean"
-        }
-      }
-    },
-    "pathRules": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/pathRule"
-      }
-    },
-    "facts": {
-      "description": "What the gate can see but not read. A deny rule refuses such a command; an ask rule asks about it; removing both stops the prompt.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "deny": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/factRule"
-          }
-        },
-        "ask": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/factRule"
-          }
-        }
-      }
-    },
-    "factRule": {
-      "type": "object",
-      "required": [
-        "id",
-        "fact"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "id": {
           "type": "string",
-          "minLength": 1
+          "pattern": "\\S"
+        }
+      }
+    },
+    "pathCondition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["patterns"],
+      "properties": {
+        "patterns": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "\\S" },
+          "minItems": 1,
+          "description": "Globs. No slash: basename anywhere. `~` or `/`: absolute. Otherwise relative to the project."
         },
+        "except": { "type": "array", "items": { "type": "string", "pattern": "\\S" }, "minItems": 1 },
+        "ops": { "type": "array", "items": { "enum": ["read", "write", "delete"] }, "minItems": 1 },
+        "onlyIfExists": { "description": "Only protect paths that already exist. Default false.", "type": "boolean" }
+      }
+    },
+    "factCondition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fact"],
+      "properties": {
         "fact": {
-          "description": "One value per code path that produces an unreadable fact, or one group of them.",
+          "description": "One fact kind, matched exactly.",
           "enum": [
             "alias-definition",
             "archive-extract",
-            "opaque-code",
-            "opaque-inline",
             "option-command",
             "option-path",
             "path-variable",
@@ -243,70 +193,73 @@
             "script-module",
             "script-stdin",
             "script-expansion",
-            "unparsed-tool",
-            "unread-work"
+            "unparsed-tool"
           ]
-        },
-        "reason": {
-          "type": "string"
-        },
-        "instead": {
-          "description": "What the model should do instead, appended to the block message. Empty text suppresses the default hint.",
-          "type": "string"
         }
       }
     },
-    "pathRule": {
+    "commandExample": { "type": "string", "pattern": "\\S" },
+    "pathExample": {
       "type": "object",
-      "required": [
-        "id",
-        "patterns"
-      ],
       "additionalProperties": false,
+      "required": ["op", "path"],
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "patterns": {
-          "description": "Globs. No slash: basename anywhere. `~` or `/`: absolute. Otherwise relative to the project.",
+        "op": { "enum": ["read", "write", "delete"] },
+        "path": { "type": "string", "pattern": "\\S" }
+      }
+    },
+    "factExample": {
+      "oneOf": [
+        { "type": "string", "pattern": "\\S" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tool", "command"],
+          "properties": { "tool": { "const": "powershell" }, "command": { "type": "string", "pattern": "\\S" } }
+        }
+      ]
+    },
+    "commandExamples": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["match"],
+      "properties": {
+        "match": {
           "type": "array",
-          "items": {
-            "type": "string"
-          },
+          "items": { "$ref": "#/$defs/commandExample" },
+          "uniqueItems": true,
           "minItems": 1
         },
-        "except": {
+        "noMatch": { "type": "array", "items": { "$ref": "#/$defs/commandExample" }, "uniqueItems": true },
+        "unknown": { "type": "array", "items": { "$ref": "#/$defs/commandExample" }, "uniqueItems": true }
+      }
+    },
+    "pathExamples": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["match"],
+      "properties": {
+        "match": {
           "type": "array",
-          "items": {
-            "type": "string"
-          }
+          "items": { "$ref": "#/$defs/pathExample" },
+          "uniqueItems": true,
+          "minItems": 1
         },
-        "action": {
-          "description": "What a match does. Default deny. deny beats allow and ask; allow beats ask.",
-          "enum": [
-            "allow",
-            "ask",
-            "deny"
-          ]
-        },
-        "ops": {
+        "noMatch": { "type": "array", "items": { "$ref": "#/$defs/pathExample" }, "uniqueItems": true }
+      }
+    },
+    "factExamples": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["match"],
+      "properties": {
+        "match": {
           "type": "array",
-          "items": {
-            "enum": [
-              "read",
-              "write",
-              "delete"
-            ]
-          }
+          "items": { "$ref": "#/$defs/factExample" },
+          "uniqueItems": true,
+          "minItems": 1
         },
-        "onlyIfExists": {
-          "description": "Only protect paths that already exist. Default false.",
-          "type": "boolean"
-        },
-        "message": {
-          "type": "string"
-        }
+        "noMatch": { "type": "array", "items": { "$ref": "#/$defs/factExample" }, "uniqueItems": true }
       }
     },
     "ruleSet": {
@@ -364,6 +317,26 @@
             "minLength": 1
           },
           "minItems": 1
+        }
+      }
+    },
+    "includeList": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/includeEntry" }
+    },
+    "includeChanges": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [{ "required": ["add"] }, { "required": ["remove"] }],
+      "properties": {
+        "add": {
+          "description": "Add rulesets or replace inherited entries with the same id.",
+          "$ref": "#/$defs/includeList"
+        },
+        "remove": {
+          "description": "Drop inherited extra rulesets by id without changing the preset.",
+          "type": "array",
+          "items": { "type": "string", "pattern": "\\S" }
         }
       }
     },

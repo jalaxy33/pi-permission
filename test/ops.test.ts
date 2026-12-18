@@ -2,8 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { collectTargets, cwdAfter, extractTargets, looksLikePath } from "../src/ops";
-import { tokenize } from "../src/tokenize";
+import { collectTargets, looksLikePath } from "../src/ops";
 
 const root = mkdtempSync(join(tmpdir(), "pi-permission-ops-"));
 const project = join(root, "project");
@@ -16,15 +15,7 @@ writeFileSync(join(project, "server.pem"), "key\n");
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-function targets(command: string, cwd = project) {
-  const found: Array<{ path: string; op: string }> = [];
-  let current = cwd;
-  for (const simple of tokenize(command)) {
-    found.push(...extractTargets(simple, current));
-    current = cwdAfter(simple, current);
-  }
-  return found;
-}
+const targets = (command: string) => collectTargets(command, project);
 
 describe("looksLikePath", () => {
   test("accepts paths and rejects plain words", () => {
@@ -37,7 +28,23 @@ describe("looksLikePath", () => {
   });
 });
 
-describe("extractTargets", () => {
+describe("collectTargets", () => {
+  test("Git reads message and input files, not messages, tag patterns or archive prefixes", () => {
+    for (const command of [
+      "git tag -F .env v1", "git tag -F.env v1", "git tag --file=.env v1",
+      "git tag -aF.env v1", "git archive --add-file=.env HEAD",
+    ]) {
+      expect([command, targets(command)]).toEqual([command, [{ path: ".env", op: "read" }]]);
+    }
+    for (const command of ["git archive --output=.env HEAD", "git archive -o.env HEAD", "git archive -o .env HEAD"]) {
+      expect([command, targets(command)]).toEqual([command, [{ path: ".env", op: "write" }]]);
+    }
+    for (const command of [
+      "git tag -m .env v1", "git tag --message=.env v1", "git tag --list .env", "git tag --format=.env -l",
+      "git archive --prefix=.env HEAD", "git update-ref -m .env refs/heads/topic HEAD",
+    ]) expect([command, targets(command)]).toEqual([command, []]);
+  });
+
   test("reads operands of read commands", () => {
     expect(targets("cat .env")).toEqual([{ path: ".env", op: "read" }]);
     expect(targets("grep -rn TODO src/app.ts")).toEqual([{ path: "src/app.ts", op: "read" }]);
@@ -81,11 +88,7 @@ describe("extractTargets", () => {
   });
 
   test("unknown programs fall back to treating operands as reads", () => {
-    expect(targets("mytool .env")).toEqual([{ path: ".env", op: "read" }]);
-  });
-
-  test("follows cd for later commands", () => {
-    expect(targets("cd build && cat ../.env")).toEqual([{ path: "../.env", op: "read" }]);
+    expect(targets("mytool .env")).toEqual([{ path: ".env", op: "read", inferred: true }]);
   });
 
   test("pins targets to the directory reached by cd", () => {
@@ -208,18 +211,10 @@ describe("gap fixes", () => {
   });
 });
 
-describe("cwdAfter", () => {
-  test("tracks relative and absolute cd", () => {
-    const [first] = tokenize("cd build");
-    expect(cwdAfter(first!, project)).toBe(join(project, "build"));
-    const [second] = tokenize(`cd ${root}`);
-    expect(cwdAfter(second!, project)).toBe(root);
-  });
-
-  test("leaves cwd alone for other commands", () => {
-    const [only] = tokenize("cat .env");
-    expect(cwdAfter(only!, project)).toBe(project);
-  });
+test("absolute cd replaces an earlier directory and ordinary commands preserve it", () => {
+  expect(targets(`cd src && cd ${root} && echo ok && cat notes`)).toEqual([
+    { op: "read", path: join(root, "notes") },
+  ]);
 });
 
 describe("a body or a program file the gate reads", () => {

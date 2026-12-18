@@ -15,7 +15,7 @@ item.config({ preset: "paranoid" });
 const config = item.load();
 
 function action(command: string): string {
-  return decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts }).action;
+  return decide(command, config.commands, config.defaultPermission.commands, { facts: config.facts }).action;
 }
 
 describe("program names from other shells", () => {

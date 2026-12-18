@@ -17,9 +17,7 @@
     "git-state": "./rulesets/git-state.json",
     "migrate": "./rulesets/migrate.json",
     "deploy": "./rulesets/deploy.json",
-    "remote-write": "./rulesets/remote-write.json",
-    "opaque": "./rulesets/opaque.json",
-    "no-inplace": "./rulesets/no-inplace.json"
+    "remote-write": "./rulesets/remote-write.json"
   },
   "presets": {
     "minimal": {
@@ -42,7 +40,7 @@
     },
     "cautious": {
       "level": 3,
-      "description": "Adds bulk deletes, database and infrastructure changes, remote writes and publishing.",
+      "description": "Adds bulk deletes, database drops and resets, infrastructure changes, remote writes and publishing.",
       "include": [
         "irreversible",
         "secrets",
@@ -57,7 +55,7 @@
     },
     "paranoid": {
       "level": 4,
-      "description": "Adds Git state changes, migrations, deployments, dynamic execution and unreadable code.",
+      "description": "Adds Git state changes, routine migrations and deployments, dynamic execution and unreadable code.",
       "include": [
         "irreversible",
         "secrets",

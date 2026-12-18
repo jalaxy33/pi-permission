@@ -9,6 +9,7 @@
 import { join } from "node:path";
 import { loadConfig } from "./config";
 import { evaluate, type GateDecision } from "./gate";
+import { formatTarget } from "./paths";
 import type { ResolvedConfig, TraceEntry, TraceSource } from "./types";
 
 export interface Composition {
@@ -31,15 +32,13 @@ export interface Explanation {
   composition: Composition;
 }
 
-/** Every trace source as one stable token: `rule:ask:git-push`, `code:hazard`, ... */
+/** Every trace source as one stable token: `rule:ask:git-push`, `fact:script-file`, ... */
 export function sourceLabel(source: TraceSource): string {
   switch (source.kind) {
     case "rule":
       return `rule:${source.section}:${source.id}`;
     case "default":
       return `default:${source.scope}`;
-    case "code":
-      return `code:${source.label}`;
     case "fact":
       return `fact:${source.fact}`;
     default:
@@ -77,6 +76,27 @@ export function explain(
   };
 }
 
+/** Keep the confirmation short even when a glob expands to many paths. */
+export function promptDetail(entries: TraceEntry[], preview?: string): string | undefined {
+  const uncertain = new Set<string>();
+  const known = new Set<string>();
+  for (const entry of entries) {
+    if (entry.where !== "command" || entry.action !== "ask") continue;
+    for (const target of entry.targets ?? []) {
+      if (target.inferred) continue;
+      const line = `${entry.subject}: ${formatTarget(target)}`;
+      if (target.unresolved || target.basenameOnly || target.unclassified) uncertain.add(line);
+      else known.add(line);
+    }
+  }
+  const lines = [...uncertain, ...known];
+  if (!lines.length) return preview;
+  const shown = lines.slice(0, 4).map((line) => (line.length > 160 ? `${line.slice(0, 159)}…` : line));
+  if (shown.length < lines.length) shown.push(`… ${lines.length - shown.length} more`);
+  if (preview) shown.push(preview);
+  return shown.join("\n");
+}
+
 export function formatExplanation(explanation: Explanation, command: string): string {
   const { composition } = explanation;
   const preset = composition.preset ? `${composition.preset.name} (level ${composition.preset.level})` : "none";
@@ -95,7 +115,10 @@ export function formatExplanation(explanation: Explanation, command: string): st
     ...(composition.fatal ? [`fatal: ${composition.fatal}`] : []),
     ...(composition.warnings.length > 0 ? [`warnings: ${composition.warnings.join("; ")}`] : []),
     "trace:",
-    ...explanation.trace.map((entry) => `  ${entry.where.padEnd(8)} ${entry.action.padEnd(5)} ${sourceLabel(entry.source).padEnd(28)} ${entry.subject}`),
+    ...explanation.trace.flatMap((entry) => [
+      `  ${entry.where.padEnd(8)} ${entry.action.padEnd(5)} ${sourceLabel(entry.source).padEnd(28)} ${entry.subject}`,
+      ...(entry.targets ?? []).map((target) => `    ${formatTarget(target)}`),
+    ]),
   ];
   return lines.join("\n");
 }

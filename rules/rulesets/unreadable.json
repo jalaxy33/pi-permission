@@ -1,48 +1,62 @@
 {
   "$schema": "../../schema.json",
   "description": "Ask separately about each form of code or command the gate cannot inspect.",
-  "facts": {
-    "ask": [
-      {
-        "id": "unreadable-program-name",
-        "fact": "program-name",
-        "reason": "the program name is not literal"
-      },
-      {
-        "id": "unreadable-runtime-word",
-        "fact": "runtime-word",
-        "reason": "the shell builds a word needed for the decision"
-      },
-      {
-        "id": "unreadable-unparsed-tool",
-        "fact": "unparsed-tool",
-        "reason": "the gate cannot parse this shell"
-      },
-      {
-        "id": "unreadable-script-expansion",
-        "fact": "script-expansion",
-        "reason": "the shell builds the script at runtime"
-      },
-      {
-        "id": "unreadable-script-stdin",
-        "fact": "script-stdin",
-        "reason": "the program reads a script from standard input"
-      },
-      {
-        "id": "unreadable-script-inline",
-        "fact": "script-inline",
-        "reason": "the command contains code the gate cannot parse"
-      },
-      {
-        "id": "unreadable-script-heredoc",
-        "fact": "script-heredoc",
-        "reason": "the heredoc contains code the gate cannot parse"
-      },
-      {
-        "id": "unreadable-script-file",
-        "fact": "script-file",
-        "reason": "the gate cannot inspect this script file"
-      }
-    ]
-  }
+  "facts": [
+    {
+      "id": "unreadable-program-name",
+      "when": { "fact": "program-name" },
+      "action": "ask",
+      "reason": "the program name is not literal",
+      "examples": { "match": ["\"$CMD\" x"], "noMatch": ["printf text"] }
+    },
+    {
+      "id": "unreadable-runtime-word",
+      "when": { "fact": "runtime-word" },
+      "action": "ask",
+      "reason": "the shell builds a word needed for the decision",
+      "examples": { "match": ["echo hello > $(printf out.txt)"], "noMatch": ["echo $(date)"] }
+    },
+    {
+      "id": "unreadable-unparsed-tool",
+      "when": { "fact": "unparsed-tool" },
+      "action": "ask",
+      "reason": "the gate cannot parse this shell",
+      "examples": { "match": [{ "tool": "powershell", "command": "Get-Date" }], "noMatch": ["date"] }
+    },
+    {
+      "id": "unreadable-script-expansion",
+      "when": { "fact": "script-expansion" },
+      "action": "ask",
+      "reason": "the shell builds the script at runtime",
+      "examples": { "match": ["bash -c \"$SCRIPT\"", "bash -c \"echo $MSG\""], "noMatch": ["bash -c 'echo ready'"] }
+    },
+    {
+      "id": "unreadable-script-stdin",
+      "when": { "fact": "script-stdin" },
+      "action": "ask",
+      "reason": "the program reads a script from standard input",
+      "examples": { "match": ["echo ready | bash"], "noMatch": ["echo ready | cat"] }
+    },
+    {
+      "id": "unreadable-script-inline",
+      "when": { "fact": "script-inline" },
+      "action": "ask",
+      "reason": "the command contains code the gate cannot parse",
+      "examples": { "match": ["python -c 'print(1)'"], "noMatch": ["python --version"] }
+    },
+    {
+      "id": "unreadable-script-heredoc",
+      "when": { "fact": "script-heredoc" },
+      "action": "ask",
+      "reason": "the heredoc contains code the gate cannot parse",
+      "examples": { "match": ["python - <<'PY'\nprint(1)\nPY"], "noMatch": ["cat <<'EOF'\nhello\nEOF"] }
+    },
+    {
+      "id": "unreadable-script-file",
+      "when": { "fact": "script-file" },
+      "action": "ask",
+      "reason": "the gate cannot inspect this script file",
+      "examples": { "match": ["python job.py"], "noMatch": ["python --version"] }
+    }
+  ]
 }

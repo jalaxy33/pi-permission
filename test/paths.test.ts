@@ -91,8 +91,8 @@ describe("checkPath", () => {
     expect(checkPath(rules, ".env", project, "read")?.rule).toBe("existing");
   });
 
-  test("uses the rule message when present", () => {
-    const rules = compile([{ id: "msg", patterns: [".env"], message: "hands off" }]);
+  test("uses the rule reason when present", () => {
+    const rules = compile([{ id: "msg", patterns: [".env"], reason: "hands off" }]);
     expect(checkPath(rules, ".env", project, "read")?.reason).toBe("hands off");
   });
 

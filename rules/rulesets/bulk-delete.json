@@ -1,71 +1,248 @@
 {
   "$schema": "../../schema.json",
-  "description": "Bulk or hard-to-recover deletes.",
-  "commands": {
-    "ask": [
-      {
-        "id": "rm-recursive",
+  "description": "Bulk deletes and hard-to-recover changes, including discarded working tree edits.",
+  "commands": [
+    {
+      "id": "rm-recursive",
+      "when": {
         "program": "rm",
-        "anyFlag": [
-          "-r",
-          "-R",
-          "--recursive"
+        "anyFlag": ["-r", "-R", "--recursive"],
+        "unlessFlag": ["--help", "--version"]
+      },
+      "action": "ask",
+      "reason": "recursive delete",
+      "examples": {
+        "match": ["rm -r build", "rm -r -- --help"],
+        "noMatch": ["rm notes.txt", "rm -rf --help", "rm --recursive --version"],
+        "unknown": ["rm $(printf -- -r) cache"]
+      }
+    },
+    {
+      "id": "find-delete",
+      "when": { "program": ["find", "gfind"], "anyFlag": ["-delete"] },
+      "action": "ask",
+      "reason": "deletes files while walking the tree",
+      "examples": {
+        "match": [
+          "find build -delete",
+          "gfind . -delete",
+          "find . -name \"*.tmp\" -delete",
+          "find -- . -delete",
+          "find . -name --help -delete",
+          "find . -exec echo --help {} \\; -delete"
         ],
-        "reason": "recursive delete"
-      },
-      {
-        "id": "find-delete",
-        "program": ["find", "gfind"],
-        "anyFlag": ["-delete"],
-        "reason": "deletes files while walking the tree"
-      },
-      {
-        "id": "truncate-zero",
-        "program": "truncate",
-        "argvRegex": "-s\\s*0|--size[= ]0",
-        "reason": "truncates a file"
-      },
-      {
-        "id": "rsync-delete",
+        "noMatch": [
+          "find build -print",
+          "find . -name -delete -print",
+          "gfind . -iname -delete",
+          "find . -printf -delete",
+          "find --help"
+        ]
+      }
+    },
+    {
+      "id": "truncate-zero",
+      "when": { "program": "truncate", "argvRegex": "(?:^|\\s)(?:-s\\s*|--size(?:=|\\s+))0+(?:\\s|$)" },
+      "action": "ask",
+      "reason": "truncates a file",
+      "examples": {
+        "match": ["truncate -s 0 report.txt", "truncate --size=0 report", "truncate -s0 report"],
+        "noMatch": ["truncate -s 1024 report.txt", "truncate -s 1024 report-s0.txt"]
+      }
+    },
+    {
+      "id": "rsync-delete",
+      "when": {
         "program": "rsync",
         "anyFlag": [
           "--delete",
-          "--delete-after"
+          "--delete-before",
+          "--delete-during",
+          "--del",
+          "--delete-delay",
+          "--delete-after",
+          "--delete-excluded",
+          "--delete-missing-args"
         ],
-        "reason": "deletes destination files"
+        "unlessFlag": ["-n", "--dry-run"]
       },
-      {
-        "id": "git-reset-hard",
+      "action": "ask",
+      "reason": "deletes destination files",
+      "examples": {
+        "match": [
+          "rsync -a --delete src/ dst/",
+          "rsync -a --delete-before src/ dst/",
+          "rsync -a --delete-during src/ dst/",
+          "rsync --delete-delay src/ dst/",
+          "rsync --del src/ dst/",
+          "rsync --delete-excluded src/ dst/",
+          "rsync --delete-missing-args src dst/",
+          "rsync --exclude -n --delete src/ dst/",
+          "rsync -e ssh --delete src/ dst/"
+        ],
+        "noMatch": [
+          "rsync -a src/ dst/",
+          "rsync -an --delete src/ dst/",
+          "rsync --dry-run --del src/ dst/",
+          "rsync -a --exclude --delete src/ dst/"
+        ]
+      }
+    },
+    {
+      "id": "git-reset-hard",
+      "when": {
         "program": "git",
         "subcommand": ["reset"],
         "allFlags": ["--hard"],
-        "reason": "discards uncommitted work"
+        "unlessFlag": ["--help", "-h"]
       },
-      {
-        "id": "git-clean",
+      "action": "ask",
+      "reason": "discards uncommitted work",
+      "examples": {
+        "match": ["git reset --hard HEAD"],
+        "noMatch": ["git reset --soft HEAD", "git reset --hard --help"]
+      }
+    },
+    {
+      "id": "git-discard",
+      "when": {
         "program": "git",
-        "anyFlag": [
-          "-f",
-          "--force"
-        ],
-        "unlessFlag": ["-n", "--dry-run"],
-        "reason": "deletes untracked files",
-        "subcommand": [
-          "clean"
-        ]
+        "subcommand": ["checkout"],
+        "argvRegex": "(?:^|\\s)checkout\\s+(?:.*\\s)?(?:--\\s+\\S|\\.(?:\\s|$))",
+        "unlessFlag": ["-p", "--patch", "-f", "--force", "--pathspec-from-file", "-h", "--help"]
       },
-      {
-        "id": "git-stash-drop",
+      "action": "ask",
+      "reason": "discards local changes",
+      "examples": {
+        "match": [
+          "git checkout -- notes.txt",
+          "git -C repo checkout -- file",
+          "git checkout -- \"$FILE\"",
+          "git checkout HEAD -- src/file"
+        ],
+        "noMatch": [
+          "git checkout main",
+          "git -C . checkout main",
+          "git checkout -p -- notes.txt",
+          "git checkout main --",
+          "git checkout -b topic",
+          "git checkout --help"
+        ]
+      }
+    },
+    {
+      "id": "git-restore",
+      "when": {
+        "program": "git",
+        "subcommand": ["restore"],
+        "unlessFlag": ["--staged", "-S", "--worktree", "-W", "--no-worktree", "--patch", "-p", "--help", "-h"]
+      },
+      "action": "ask",
+      "reason": "restores working tree files from the index or a tree",
+      "examples": {
+        "match": [
+          "git restore .",
+          "git restore notes.txt",
+          "git restore --source HEAD -- notes.txt",
+          "git restore --staged --no-staged file"
+        ],
+        "noMatch": [
+          "git restore --staged .",
+          "git restore -S .",
+          "git restore -p notes.txt",
+          "git restore -W notes.txt",
+          "git restore --help",
+          "git restore -p ."
+        ]
+      }
+    },
+    {
+      "id": "git-restore-worktree",
+      "when": {
+        "program": "git",
+        "subcommand": ["restore"],
+        "anyFlag": ["--worktree", "-W"],
+        "unlessFlag": ["--patch", "-p", "-h", "--help"]
+      },
+      "action": "ask",
+      "reason": "discards working tree changes",
+      "examples": {
+        "match": [
+          "git restore --staged --worktree .",
+          "git restore -SW .",
+          "git restore -W notes.txt",
+          "git restore -S -W src/file"
+        ],
+        "noMatch": [
+          "git restore --staged .",
+          "git restore -SW --no-worktree .",
+          "git restore -Wp .",
+          "git restore --worktree --no-worktree --staged file"
+        ]
+      }
+    },
+    {
+      "id": "git-checkout-force",
+      "when": {
+        "program": "git",
+        "subcommand": ["checkout"],
+        "anyFlag": ["-f", "--force", "--pathspec-from-file"],
+        "unlessFlag": ["--patch", "-p", "-h", "--help"]
+      },
+      "action": "ask",
+      "reason": "forces checkout or restores a list of paths",
+      "examples": {
+        "match": [
+          "git checkout -f main",
+          "git checkout -qf main",
+          "git checkout --pathspec-from-file=paths.txt"
+        ],
+        "noMatch": ["git checkout -f --no-force main", "git checkout -b feature", "git checkout main --"]
+      }
+    },
+    {
+      "id": "git-clean",
+      "when": {
+        "program": "git",
+        "anyFlag": ["-f", "--force"],
+        "unlessFlag": ["-n", "--dry-run", "--help", "-h"],
+        "subcommand": ["clean"]
+      },
+      "action": "ask",
+      "reason": "deletes untracked files",
+      "examples": {
+        "match": ["git clean -fd", "git clean --force", "git clean -f -e --help"],
+        "noMatch": ["git clean -nfd", "git clean -f --help"]
+      }
+    },
+    {
+      "id": "git-stash-drop",
+      "when": {
         "program": "git",
         "subcommand": [["stash", "drop"], ["stash", "clear"]],
-        "reason": "deletes a stash"
+        "unlessOnlyFlag": ["-h", "--help"]
       },
-      {
-        "id": "git-worktree-remove",
+      "action": "ask",
+      "reason": "deletes a stash",
+      "examples": {
+        "match": ["git stash drop"],
+        "noMatch": ["git stash push -m drop", "git stash drop --help", "git stash clear -h"],
+        "unknown": ["git stash $(printf drop)"]
+      }
+    },
+    {
+      "id": "git-worktree-remove",
+      "when": {
         "program": "git",
         "subcommand": [["worktree", "remove"]],
-        "reason": "removes a worktree"
+        "unlessOnlyFlag": ["-h", "--help"]
+      },
+      "action": "ask",
+      "reason": "removes a worktree",
+      "examples": {
+        "match": ["git worktree remove old-folder"],
+        "noMatch": ["git worktree list", "git worktree remove --help"]
       }
-    ]
-  }
+    }
+  ]
 }

@@ -1,96 +1,109 @@
 {
   "$schema": "../../schema.json",
   "description": "Moves or erases local history and refs.",
-  "commands": {
-    "ask": [
-      {
-        "id": "git-merge",
-        "program": "git",
-        "reason": "merges branches",
-        "subcommand": [
-          "merge"
-        ]
-      },
-      {
-        "id": "git-discard",
-        "program": "git",
-        "argvRegex": "(^|\\s)(--|\\.|-f|--force)(\\s|$)",
-        "unlessFlag": [
-          "--staged",
-          "-p",
-          "--patch"
-        ],
-        "reason": "discards local changes",
-        "subcommand": [
-          "checkout",
-          "restore"
-        ]
-      },
-      {
-        "id": "git-branch-delete",
-        "program": "git",
-        "anyFlag": [
-          "-D"
-        ],
-        "reason": "deletes a branch",
-        "subcommand": [
-          "branch"
-        ]
-      },
-      {
-        "id": "git-tag-delete",
-        "program": "git",
-        "anyFlag": [
-          "-d",
-          "--delete"
-        ],
-        "reason": "deletes a tag",
-        "subcommand": [
-          "tag"
-        ]
-      },
-      {
-        "id": "git-rebase",
-        "program": "git",
-        "subcommand": [
-          "rebase"
-        ],
-        "unlessFlag": [
-          "--continue",
-          "--abort",
-          "--skip",
-          "--quit"
-        ],
-        "reason": "rewrites local history"
-      },
-      {
-        "id": "git-revert",
-        "program": "git",
-        "subcommand": [
-          "revert"
-        ],
-        "unlessFlag": [
-          "--continue",
-          "--abort",
-          "--skip",
-          "--quit"
-        ],
-        "reason": "adds a commit that undoes another"
-      },
-      {
-        "id": "git-cherry-pick",
-        "program": "git",
-        "subcommand": [
-          "cherry-pick"
-        ],
-        "unlessFlag": [
-          "--continue",
-          "--abort",
-          "--skip",
-          "--quit"
-        ],
-        "reason": "copies commits onto this branch"
+  "commands": [
+    {
+      "id": "git-merge",
+      "when": { "program": "git", "subcommand": ["merge"], "unlessOnlyFlag": ["-h", "--help"] },
+      "action": "ask",
+      "reason": "merges branches",
+      "examples": {
+        "match": ["git merge topic", "git merge -m --help topic"],
+        "noMatch": ["git branch --list", "git merge --help", "git merge -h"]
       }
-    ]
-  }
+    },
+    {
+      "id": "git-branch-delete",
+      "when": {
+        "program": "git",
+        "subcommand": ["branch"],
+        "allFlags": ["--delete", "--force"],
+        "unlessFlag": ["--help", "-h"]
+      },
+      "action": "ask",
+      "reason": "deletes a branch",
+      "examples": {
+        "match": ["git branch -D topic", "git branch -df topic", "git branch --delete --force topic"],
+        "noMatch": [
+          "git branch --list topic",
+          "git branch -d topic",
+          "git branch --delete --force --no-force topic",
+          "git branch -D --help"
+        ]
+      }
+    },
+    {
+      "id": "git-tag-delete",
+      "when": {
+        "program": "git",
+        "anyFlag": ["-d", "--delete"],
+        "subcommand": ["tag"],
+        "unlessFlag": ["--help", "-h"]
+      },
+      "action": "ask",
+      "reason": "deletes a tag",
+      "examples": {
+        "match": ["git tag -d v1", "git tag --delete topic"],
+        "noMatch": [
+          "git tag --list v1",
+          "git tag -mdebug v1",
+          "git tag -m --delete v1",
+          "git tag --message -d v1",
+          "git tag -Fdelete v1",
+          "git tag -d --help"
+        ]
+      }
+    },
+    {
+      "id": "git-rebase",
+      "when": {
+        "program": "git",
+        "subcommand": ["rebase"],
+        "unlessFlag": ["--continue", "--abort", "--skip", "--quit", "--show-current-patch"],
+        "unlessOnlyFlag": ["-h", "--help"]
+      },
+      "action": "ask",
+      "reason": "rewrites local history",
+      "examples": {
+        "match": ["git rebase main", "git rebase --exec --help main"],
+        "noMatch": [
+          "git rebase --continue",
+          "git rebase --show-current-patch",
+          "git rebase --help",
+          "git rebase -h",
+          "git -h rebase"
+        ]
+      }
+    },
+    {
+      "id": "git-revert",
+      "when": {
+        "program": "git",
+        "subcommand": ["revert"],
+        "unlessFlag": ["--continue", "--abort", "--skip", "--quit"],
+        "unlessOnlyFlag": ["-h", "--help"]
+      },
+      "action": "ask",
+      "reason": "adds a commit that undoes another",
+      "examples": {
+        "match": ["git revert HEAD"],
+        "noMatch": ["git revert --continue", "git revert --help", "git revert -h"]
+      }
+    },
+    {
+      "id": "git-cherry-pick",
+      "when": {
+        "program": "git",
+        "subcommand": ["cherry-pick"],
+        "unlessFlag": ["--continue", "--abort", "--skip", "--quit"],
+        "unlessOnlyFlag": ["-h", "--help"]
+      },
+      "action": "ask",
+      "reason": "copies commits onto this branch",
+      "examples": {
+        "match": ["git cherry-pick HEAD"],
+        "noMatch": ["git cherry-pick --continue", "git cherry-pick --help", "git cherry-pick -h"]
+      }
+    }
+  ]
 }

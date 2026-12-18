@@ -41,8 +41,6 @@ describe("shipped index", () => {
       "migrate",
       "deploy",
       "remote-write",
-      "opaque",
-      "no-inplace",
     ]);
     expect(builtin.preset).toBe("standard");
   });
@@ -75,7 +73,30 @@ describe("shipped index", () => {
     for (const [command, first] of [
       ["docker exec app pwd", "standard"],
       ["git reset --hard", "cautious"],
+      ["git checkout -- src/a.ts", "cautious"],
+      ["git restore .", "cautious"],
+      ["git restore --staged --worktree src/a.ts", "cautious"],
       ["git merge topic", "paranoid"],
+      ["sqlx db drop", "cautious"],
+      ["sqlx database reset", "cautious"],
+      ["sqlx database create", "paranoid"],
+      ["prisma migrate reset", "cautious"],
+      ["prisma db push --force-reset", "cautious"],
+      ["prisma db push", "paranoid"],
+      ["prisma migrate deploy", "paranoid"],
+      ["rails db:drop", "cautious"],
+      ["rake db:reset", "cautious"],
+      ["rails db:migrate", "paranoid"],
+      ["flyway clean", "cautious"],
+      ["flyway migrate", "paranoid"],
+      ["kubectl replace --force -f pod.yaml", "cautious"],
+      ["kubectl apply --prune -f deploy/ -l app=demo", "cautious"],
+      ["kubectl apply --force -f app.yaml", "cautious"],
+      ["kubectl replace -f pod.yaml", "paranoid"],
+      ["kubectl apply --force-conflicts -f app.yaml", "paranoid"],
+      ["helm upgrade app chart", "paranoid"],
+      ["bun x tsx", "paranoid"],
+      ["bunx tsx", "paranoid"],
       ["git commit -m msg", "paranoid"],
       ["gh pr create --fill", "cautious"],
       ["gh pr merge 12", "cautious"],
@@ -88,9 +109,29 @@ describe("shipped index", () => {
       ["python job.py", "paranoid"],
       ["echo text | bash", "paranoid"],
     ] as const) {
-      const actions = configs.map((c) => decide(command, c.commands, "allow", 0, { facts: c.facts }).action);
+      const actions = configs.map((c) => decide(command, c.commands, "allow", { facts: c.facts }).action);
       const expected = levels.map((_, i) => (i < levels.indexOf(first) ? "allow" : "ask"));
       expect([command, ...actions]).toEqual([command, ...expected]);
+    }
+  });
+
+  test("removing the destructive checks leaves routine migration and deployment checks intact", () => {
+    const item = project();
+    item.config({ preset: { id: "paranoid", remove: ["database", "infra"] } });
+    const config = item.load();
+    expect(config.fatal).toBeUndefined();
+    for (const fallback of ["allow", "ask", "deny"] as const) {
+      for (const command of [
+        "sqlx db reset", "prisma migrate reset", "prisma db push --force-reset", "rails db:reset",
+        "flyway clean", "kubectl apply --prune -f app.yml", "kubectl replace --force -f pod.yml",
+      ]) {
+        const result = decide(command, config.commands, fallback);
+        expect([command, result.action, result.matched]).toEqual([command, fallback, false]);
+      }
+      for (const command of ["sqlx db setup", "prisma db push", "kubectl replace -f pod.yml", "kubectl apply -f app.yml"]) {
+        const result = decide(command, config.commands, fallback);
+        expect([command, result.action, result.matched]).toEqual([command, "ask", true]);
+      }
     }
   });
 
@@ -202,6 +243,66 @@ describe("composition", () => {
     expect(ids(config.commands.ask)).not.toContain("git-merge");
   });
 
+  test("changing the preset inherits extras unless an array replaces them", () => {
+    const item = project();
+    const extras = ["record", "unreadable", "migrate"];
+    item.global({ preset: "cautious", include: extras });
+    const standard = builtin.presets!.standard!.include;
+    item.config({ preset: "standard" });
+    expect(ids(item.load().rulesets)).toEqual([...standard, ...extras]);
+    item.config({ preset: "standard", include: [] });
+    expect(ids(item.load().rulesets)).toEqual(standard);
+  });
+
+  test("a trusted project changes only the named extras, including after a global update", () => {
+    const item = project();
+    const extras = ["record", "unreadable", "migrate"];
+    item.global({ preset: "cautious", include: extras });
+    item.config({ preset: "standard", include: { add: ["git-state"], remove: ["unreadable"] } });
+    const config = item.load();
+    expect(config.fatal).toBeUndefined();
+    expect(config.warnings).toEqual([]);
+    const standard = builtin.presets!.standard!.include;
+    expect(ids(config.rulesets)).toEqual([...standard, "record", "migrate", "git-state"]);
+    expect(ids(config.commands.ask)).toContain("git-merge");
+    expect(config.facts.ask).toEqual([]);
+    expect(ids(item.load(false).rulesets)).toEqual([...builtin.presets!.cautious!.include, ...extras]);
+
+    item.global({ preset: "cautious", include: [...extras, "deploy"] });
+    expect(ids(item.load().rulesets)).toEqual([...standard, "record", "migrate", "deploy", "git-state"]);
+  });
+
+  test("adding an inherited id replaces its entry, not the other extras", () => {
+    const item = project();
+    item.global({ include: { add: [{ id: "git-state", remove: ["git-merge"] }, "record"] } });
+    item.config({ include: { add: [{ id: "git-state", remove: ["git-rebase"] }] } });
+    const config = item.load();
+    expect(config.fatal).toBeUndefined();
+    expect(ids(config.rulesets).slice(-2)).toEqual(["git-state", "record"]);
+    expect(ids(config.commands.ask)).toContain("git-merge");
+    expect(ids(config.commands.ask)).not.toContain("git-rebase");
+  });
+
+  test("removing an extra restores a preset member and leaves defaults in charge otherwise", () => {
+    const item = project();
+    item.global({
+      preset: "cautious",
+      include: [{ id: "remote-write", remove: ["git-push"] }, "record"],
+      defaultPermission: { commands: "deny" },
+    });
+    item.config({ include: { remove: ["remote-write", "record", "privilege"] } });
+    const config = item.load();
+    expect(config.fatal).toBeUndefined();
+    expect(ids(config.rulesets)).toEqual(builtin.presets!.cautious!.include);
+    expect(config.warnings).toHaveLength(1);
+    expect(config.warnings[0]).toContain("privilege");
+    expect(decide("git push", config.commands, config.defaultPermission.commands).action).toBe("ask");
+    expect(decide("git commit", config.commands, config.defaultPermission.commands)).toMatchObject({
+      action: "deny",
+      matched: false,
+    });
+  });
+
   test("preset replaces the value from a lower scope", () => {
     const item = project();
     item.global({ preset: "cautious" });
@@ -234,8 +335,8 @@ describe("ruleset files and definitions", () => {
       rulesets: {
         mine: {
           description: "x",
-          commands: { ask: [{ id: "mine-ask", program: "x" }] },
-          paths: [{ id: "mine-path", patterns: [".env"] }],
+          commands: [{ id: "mine-ask", when: { program: "x" }, action: "ask", examples: { match: ["x"] } }],
+          paths: [{ id: "mine-path", when: { patterns: [".env"] }, action: "deny", examples: { match: [{ op: "read", path: ".env" }] } }],
         },
       },
       include: ["mine"],
@@ -248,7 +349,7 @@ describe("ruleset files and definitions", () => {
 
   test("a ruleset file resolves from the file that names it", () => {
     const item = project();
-    item.file(".pi/rules/mine.json", JSON.stringify({ commands: { ask: [{ id: "mine-ask", program: "x" }] } }));
+    item.file(".pi/rules/mine.json", JSON.stringify({ commands: [{ id: "mine-ask", when: { program: "x" }, action: "ask", examples: { match: ["x"] } }] }));
     item.config({
       preset: { id: "minimal", remove: ["irreversible", "secrets"] },
       rulesets: { mine: "./rules/mine.json" },
@@ -291,7 +392,7 @@ describe("ruleset files and definitions", () => {
   test("redefining a shipped ruleset warns and replaces it", () => {
     const item = project();
     item.config({
-      rulesets: { secrets: { paths: [{ id: "only-env", patterns: [".env"] }] } },
+      rulesets: { secrets: { paths: [{ id: "only-env", when: { patterns: [".env"] }, action: "deny", examples: { match: [{ op: "read", path: ".env" }] } }] } },
       include: ["secrets"],
     });
     const config = item.load();
@@ -326,12 +427,28 @@ describe("errors", () => {
     expect(item.load().fatal).toContain("listed twice");
   });
 
+  test("invalid or contradictory include changes are fatal", () => {
+    const item = project();
+    for (const [include, message] of [
+      [{}, "include"],
+      [{ add: "record" }, "include.add"],
+      [{ remove: [null] }, "include.remove"],
+      [{ add: [null] }, "include.add[0]"],
+      [{ add: ["missing"] }, 'unknown ruleset "missing"'],
+      [{ add: ["record", { id: "record" }] }, "listed twice"],
+      [{ add: ["record"], remove: ["record"] }, "both"],
+    ] as const) {
+      item.config({ include });
+      expect(item.load().fatal).toContain(message);
+    }
+  });
+
   test("one rule id in two selected rulesets is fatal", () => {
     const item = project();
     item.config({
       rulesets: {
-        a: { commands: { ask: [{ id: "same", program: "a" }] } },
-        b: { commands: { ask: [{ id: "same", program: "b" }] } },
+        a: { commands: [{ id: "same", when: { program: "a" }, action: "ask", examples: { match: ["a"] } }] },
+        b: { commands: [{ id: "same", when: { program: "b" }, action: "ask", examples: { match: ["b"] } }] },
       },
       include: ["a", "b"],
     });
@@ -343,10 +460,10 @@ describe("errors", () => {
     item.config({
       rulesets: {
         a: {
-          commands: {
-            ask: [{ id: "same", program: "a" }],
-            allow: [{ id: "same", program: "b" }],
-          },
+          commands: [
+            { id: "same", when: { program: "a" }, action: "ask" },
+            { id: "same", when: { program: "b" }, action: "allow" },
+          ],
         },
       },
       include: ["a"],
@@ -356,13 +473,16 @@ describe("errors", () => {
 
   test("one rule id twice in a config file is fatal", () => {
     const item = project();
-    item.config({ commands: { ask: [{ id: "same", program: "a" }], allow: [{ id: "same", program: "b" }] } });
+    item.config({ commands: [
+      { id: "same", when: { program: "a" }, action: "ask" },
+      { id: "same", when: { program: "b" }, action: "allow" },
+    ] });
     expect(item.load().fatal).toContain('defines rule "same" twice');
   });
 
   test("a fatal config still reports warnings", () => {
     const item = project();
-    item.config({ include: ["nope"], paths: [{ id: "x", patterns: [".env"], protect: true }] });
+    item.config({ include: ["nope"], paths: [{ id: "x", when: { patterns: [".env"] }, action: "deny", protect: true, examples: { match: [{ op: "read", path: ".env" }] } }] });
     const config = item.load();
     expect(config.fatal).toBeDefined();
     expect(config.warnings.some((warning) => warning.includes('unknown field "paths[0].protect"'))).toBe(true);
@@ -374,7 +494,7 @@ describe("config rules", () => {
     const item = project();
     item.config({
       preset: "cautious",
-      commands: { allow: [{ id: "git-push", program: "git", args: ["push"] }] },
+      commands: [{ id: "git-push", when: { program: "git", args: ["push"] }, action: "allow", examples: { match: ["git push"] } }],
     });
     const config = item.load();
     expect(ids(config.commands.ask)).not.toContain("git-push");
@@ -383,7 +503,7 @@ describe("config rules", () => {
 
   test("dropping a bundled deny rule to ask warns", () => {
     const item = project();
-    item.config({ commands: { ask: [{ id: "git-history", program: "git", args: ["filter-repo"] }] } });
+    item.config({ commands: [{ id: "git-history", when: { program: "git", args: ["filter-repo"] }, action: "ask", examples: { match: ["git filter-repo"] } }] });
     const config = item.load();
     expect(config.warnings).toContain(
       `rule "git-history" dropped from deny by ${join(item.project, ".pi", "permission.json")}`,
@@ -392,7 +512,7 @@ describe("config rules", () => {
 
   test("a config path rule overrides a bundled one by id", () => {
     const item = project();
-    item.config({ paths: [{ id: "secrets-env", patterns: [".env"], action: "ask" }] });
+    item.config({ paths: [{ id: "secrets-env", when: { patterns: [".env"] }, action: "ask", examples: { match: [{ op: "read", path: ".env" }] } }] });
     const config = item.load();
     expect(config.paths.map((rule) => rule.id)).toEqual(["secrets-env", "private-keys"]);
     expect(config.paths[0]?.action).toBe("ask");
@@ -400,49 +520,11 @@ describe("config rules", () => {
 
   test("a later config file wins by rule id", () => {
     const item = project();
-    item.global({ commands: { allow: [{ id: "sudo", program: "sudo" }] } });
-    item.config({ commands: { ask: [{ id: "sudo", program: "sudo" }] } });
+    item.global({ commands: [{ id: "sudo", when: { program: "sudo" }, action: "allow", examples: { match: ["sudo"] } }] });
+    item.config({ commands: [{ id: "sudo", when: { program: "sudo" }, action: "ask", examples: { match: ["sudo"] } }] });
     const config = item.load();
     expect(ids(config.commands.ask)).toContain("sudo");
     expect(ids(config.commands.allow)).not.toContain("sudo");
     expect(config.warnings).toEqual([]);
-  });
-});
-
-describe("the refusing rulesets are opt-in", () => {
-  test("opaque refuses code written into a command, and leaves a file alone", () => {
-    const bare = project();
-    bare.config({ preset: "paranoid" });
-    const before = bare.load();
-    const verdict = (config: ReturnType<typeof bare.load>, command: string) =>
-      decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts }).action;
-    expect(verdict(before, "python3 -c'print(1)'")).toBe("ask");
-    expect(verdict(before, "python3 job.py")).toBe("ask");
-
-    const strict = project();
-    strict.config({ preset: "paranoid", include: ["opaque"] });
-    const after = strict.load();
-    expect(after.warnings).toEqual([]);
-    expect(verdict(after, "python3 -c'print(1)'")).toBe("deny");
-    expect(verdict(after, "python3 - <<'PY'\nprint(1)\nPY")).toBe("deny");
-    // The file is still covered by paranoid's unreadable rules.
-    expect(verdict(after, "python3 job.py")).toBe("ask");
-    // Work behind a program has no readable form; it is not refused.
-    expect(verdict(after, "npx cowsay hi")).toBe("allow");
-  });
-
-  test("no-inplace refuses the tools that rewrite a file unseen", () => {
-    const item = project();
-    item.config({ preset: "paranoid", include: ["no-inplace"] });
-    const config = item.load();
-    expect(config.warnings).toEqual([]);
-    for (const command of ["sed -i 's/a/b/' f", "perl -i -pe 's/a/b/' f", "vim -c 'wq' f", "ed f"]) {
-      expect(decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts }).action).toBe(
-        "deny",
-      );
-    }
-    expect(decide("sed -n 'p' f", config.commands, config.defaultPermission.commands, 0, { facts: config.facts }).action).toBe(
-      "allow",
-    );
   });
 });

@@ -34,6 +34,7 @@ async function setup(options: { hasUI: boolean; keys?: string[]; mode?: string; 
   const commandHandlers: Record<string, Function> = {};
   const asked: string[] = [];
   const notes: string[] = [];
+  const levels: string[] = [];
   let aborted = 0;
 
   const stub: any = new Proxy(
@@ -61,7 +62,10 @@ async function setup(options: { hasUI: boolean; keys?: string[]; mode?: string; 
       aborted += 1;
     },
     ui: {
-      notify: (message: string) => notes.push(message),
+      notify: (message: string, level: string) => {
+        notes.push(message);
+        levels.push(level);
+      },
       select: async (title: string) => {
         asked.push(title);
         return undefined;
@@ -97,6 +101,11 @@ async function setup(options: { hasUI: boolean; keys?: string[]; mode?: string; 
     asked,
     notes,
     aborted: () => aborted,
+    levels,
+    reload: async (config: unknown) => {
+      writeFileSync(join(project, ".pi", "permission.json"), JSON.stringify(config));
+      await commandHandlers["permission:reload"]!("", ctx);
+    },
     showPermission: () => commandHandlers["permission"]?.("", ctx),
   };
 }
@@ -105,6 +114,35 @@ describe("extension", () => {
   test("registers commands", async () => {
     const env = await setup({ hasUI: false });
     expect(env.commands).toEqual(["permission", "permission:check", "permission:rules", "permission:reload"]);
+  });
+
+  test("reload reports a failure and only reports loaded counts on recovery", async () => {
+    const env = await setup({ hasUI: false });
+    await env.reload({ preset: "missing" });
+    expect(env.levels.at(-1)).toBe("error");
+    expect(env.notes.at(-1)).toContain("unknown preset");
+    expect(env.notes.at(-1)).not.toContain("loaded");
+    expect((await env.call("echo ok"))?.block).toBe(true);
+    expect((await env.callTool("read", { path: "notes.txt" }))?.block).toBe(true);
+    expect(await env.callTool("unrelated-tool", {})).toBeUndefined();
+    await env.reload({
+      commands: [{ id: "demo", when: { program: "demo" }, action: "allow", examples: { match: ["demo"] } }],
+    });
+    expect(env.levels.at(-1)).toBe("info");
+    expect(env.notes.at(-1)).toContain("1 allow");
+    expect(env.notes.at(-1)).toContain("2 path rules");
+    expect(await env.call("echo ok")).toBeUndefined();
+  });
+
+  test("a single path-only dialog identifies the whole call and both operations", async () => {
+    const env = await setup({ hasUI: true, mode: "rpc" });
+    await env.reload({ defaultPermission: { paths: "ask" } });
+    const command = "cat first.txt && echo ok > second.txt && echo done";
+    await env.call(command);
+    expect(env.asked).toHaveLength(1);
+    expect(env.asked[0]).toContain(command);
+    expect(env.asked[0]).toContain(`read "${join(env.project, "first.txt")}"`);
+    expect(env.asked[0]).toContain(`write "${join(env.project, "second.txt")}"`);
   });
 
   test("lets safe commands through without prompting", async () => {
@@ -141,6 +179,17 @@ describe("extension", () => {
     const env = await setup({ hasUI: true, mode: "rpc", keys: ["Deny"] });
     await env.call("kubectl delete pod x");
     expect(env.asked[0]).toContain("ask:kubectl-destructive");
+  });
+
+  test("the prompt shows the targets of the asking command and keeps the whole command visible", async () => {
+    const env = await setup({ hasUI: true, mode: "rpc" });
+    const command = "rm -r -- cache logs && rm -- notes";
+    await env.call(command);
+    expect(env.asked).toHaveLength(1);
+    expect(env.asked[0]).toContain(command);
+    expect(env.asked[0]).toContain(`rm: delete "${join(env.project, "cache")}"`);
+    expect(env.asked[0]).toContain(`rm: delete "${join(env.project, "logs")}"`);
+    expect(env.asked[0]).not.toContain(join(env.project, "notes"));
   });
 
   test("a block names the rule that denied", async () => {

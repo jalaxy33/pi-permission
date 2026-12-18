@@ -48,7 +48,7 @@ describe("an option's value, however it is written", () => {
   });
 
   test("a program with no table reads no values", () => {
-    expect(optionValue("find", "-name")).toBeUndefined();
+    expect(optionValue("other", "-name")).toBeUndefined();
     expect(optionValue("rm", "-rf")).toBeUndefined();
   });
 });

@@ -1,14 +1,32 @@
-export type Section = "deny" | "ask" | "allow";
-
-export const SECTIONS: Section[] = ["deny", "ask", "allow"];
-
 /** What a rule match does. Commands, path rules and defaults share the vocabulary. */
 export type Action = "allow" | "ask" | "deny";
 
-export type PathAction = Action;
+export const RULE_KINDS = ["commands", "paths", "facts"] as const;
+export type RuleKind = (typeof RULE_KINDS)[number];
 
-export interface Rule {
+export type MatchResult = "match" | "noMatch" | "unknown";
+
+export interface Examples<T> {
+  match: [T, ...T[]];
+  noMatch?: T[];
+}
+
+export interface CommandExamples extends Examples<string> {
+  unknown?: string[];
+}
+
+export type FactExample = string | { tool: "powershell"; command: string };
+export type PathExample = Pick<PathTarget, "op" | "path">;
+
+interface Declaration<Condition, Cases, A extends Action = Action> {
   id: string;
+  when: Condition;
+  action: A;
+  reason?: string;
+  examples: Cases;
+}
+
+export interface CommandCondition {
   /** Program name(s). A `*` wildcard is allowed (e.g. `mkfs.*`). */
   program: string | string[];
   /** Subcommand or operand: matches when any of these appears as a positional. */
@@ -21,13 +39,21 @@ export interface Rule {
   allFlags?: string[];
   /** Never matches when any of these flags is present. */
   unlessFlag?: string[];
+  /** A literal flag must be the only argument after the program or matched verb. */
+  unlessOnlyFlag?: string[];
   /** Bounds the number of positional arguments, after global value flags. */
   positionalCount?: { min?: number; max?: number };
   /** Last resort: regex over the joined argv of one simple command. */
   argvRegex?: string;
+}
+
+export interface CommandDeclaration extends Declaration<CommandCondition, CommandExamples> {
+  terminate?: boolean;
+}
+
+export interface Rule extends CommandCondition {
+  id: string;
   reason?: string;
-  /** What to do instead, shown in the block message. Empty text suppresses the hint. */
-  instead?: string;
   terminate?: boolean;
 }
 
@@ -50,8 +76,6 @@ export interface GateRules {
 export interface Verdict {
   action: Action;
   reasons: string[];
-  /** `instead` texts of the deny rules that matched. Empty when no rule set one. */
-  insteadds: string[];
   terminate: boolean;
   /** False when the verdict comes from `defaultPermission.commands` instead of a rule. */
   matched: boolean;
@@ -62,11 +86,9 @@ export interface Verdict {
 /** Where a traced decision came from. */
 export type TraceSource =
   /** A rule the config defines. */
-  | { kind: "rule"; section: Section; id: string }
+  | { kind: "rule"; section: Action; id: string }
   /** The config's own fallback. */
   | { kind: "default"; scope: "commands" | "paths" | "outside" }
-  /** A decision no rule asked for. `label` names the fact it is meant to become. */
-  | { kind: "code"; label: string }
   /** A fact the gate recorded: something it could not read. */
   | { kind: "fact"; fact: FactKind }
   /** The config could not be honored. */
@@ -82,39 +104,17 @@ export interface TraceEntry {
   source: TraceSource;
   /** What the decision was about: a program, a path, a content hash. */
   subject: string;
+  /** Direct path operands and redirects of this simple command, not its neighbours. */
+  targets?: readonly PathTarget[];
 }
 
 export type Trace = (entry: TraceEntry) => void;
-
-export interface CommandsSection {
-  deny?: Rule[];
-  ask?: Rule[];
-  allow?: Rule[];
-}
 
 /**
  * What the gate can see but not read. One value per code path that produces
  * such a fact, so a rule naming it means something exact.
  */
-export type FactKind =
-  | "alias-definition"
-  | "archive-extract"
-  | "option-command"
-  | "option-path"
-  | "path-variable"
-  | "program-name"
-  | "program-path"
-  | "runner-operand"
-  | "runtime-word"
-  | "script-file"
-  | "script-heredoc"
-  | "script-inline"
-  | "script-module"
-  | "script-stdin"
-  | "script-expansion"
-  | "unparsed-tool";
-
-export const FACT_KINDS: FactKind[] = [
+export const FACT_KINDS = [
   "alias-definition",
   "archive-extract",
   "option-command",
@@ -131,68 +131,17 @@ export const FACT_KINDS: FactKind[] = [
   "script-stdin",
   "script-expansion",
   "unparsed-tool",
-];
+] as const;
 
-/**
- * Groups of facts that share one reason to exist, so a rule can name the reason
- * instead of listing its members. A group is a word for kinds, like a preset is
- * a word for rulesets: it says which items a rule covers, never what to do.
- */
-export type FactGroup = "opaque-code" | "opaque-inline" | "unread-work";
+export type FactKind = (typeof FACT_KINDS)[number];
 
-export const FACT_GROUPS: Record<FactGroup, FactKind[]> = {
-  // Code the gate cannot read, whatever form it arrives in.
-  "opaque-code": [
-    "script-heredoc",
-    "script-inline",
-    "script-stdin",
-    "script-file",
-    "script-expansion",
-    "program-name",
-    "runtime-word",
-    "unparsed-tool",
-  ],
-  // The forms with no file to review: written into the command or the stream.
-  "opaque-inline": ["script-heredoc", "script-inline", "script-stdin", "script-expansion"],
-  // The work behind a program: recorded, and whichever default permission decides.
-  "unread-work": [
-    "runner-operand",
-    "program-path",
-    "script-module",
-    "option-command",
-    "alias-definition",
-    "archive-extract",
-    "option-path",
-    "path-variable",
-  ],
-};
-
-/** What a fact rule may name: one kind, or one group of them. */
-export type FactSelector = FactKind | FactGroup;
-
-export const FACT_SELECTORS: FactSelector[] = [...FACT_KINDS, ...(Object.keys(FACT_GROUPS) as FactGroup[])];
-
-/** Whether a rule that names `selector` covers the fact `kind`. */
-export function coversFact(selector: string, kind: FactKind): boolean {
-  if (selector === kind) return true;
-  const members = FACT_GROUPS[selector as FactGroup];
-  return members !== undefined && members.includes(kind);
-}
-
-/** A rule about a fact. It names a kind or a group; it never carries an action. */
 export interface FactRule {
   id: string;
   fact: FactKind;
   reason?: string;
-  /** What to do instead, shown in the block message. Empty text suppresses the hint. */
-  instead?: string;
 }
 
-/** The two actions a fact can have. A fact the gate cannot read is asked about or refused. */
-export type FactSection = "deny" | "ask";
-
-/** Deny first: a fact both lists name is refused, not asked. */
-export const FACT_SECTIONS: FactSection[] = ["deny", "ask"];
+export type FactDeclaration = Declaration<{ fact: FactKind }, Examples<FactExample>, "ask" | "deny">;
 
 export interface FactsSection {
   deny?: FactRule[];
@@ -202,9 +151,9 @@ export interface FactsSection {
 /** A leaf: rules only, never a reference to another ruleset. */
 export interface RuleSet {
   description?: string;
-  commands?: CommandsSection;
-  paths?: PathRule[];
-  facts?: FactsSection;
+  commands?: CommandDeclaration[];
+  paths?: PathDeclaration[];
+  facts?: FactDeclaration[];
 }
 
 /** A permission level. Only the shipped index defines presets. */
@@ -216,7 +165,7 @@ export interface Preset {
   include: string[];
 }
 
-/** `{ "id": "git-local", "remove": ["git-commit"] }` */
+/** `{ "id": "git-state", "remove": ["git-merge"] }` */
 export interface IncludeEntry {
   id: string;
   /** Rule ids to drop from the referenced ruleset. */
@@ -224,6 +173,13 @@ export interface IncludeEntry {
 }
 
 export type IncludeRef = string | IncludeEntry;
+
+export interface IncludeChanges {
+  add?: IncludeRef[];
+  /** Extra ruleset ids, not preset members or individual rules. */
+  remove?: string[];
+}
+
 export type PresetRef = string | IncludeEntry;
 
 export interface DefaultPermission {
@@ -261,8 +217,8 @@ export interface ConfigFile extends RuleSet {
   presets?: Record<string, Preset>;
   /** The active level. The last scope that declares it wins. */
   preset?: PresetRef;
-  /** Extra rulesets. The last scope that declares it replaces the list. */
-  include?: IncludeRef[];
+  /** Arrays replace the extras; an object changes the inherited list by id. */
+  include?: IncludeRef[] | IncludeChanges;
   defaultPermission?: DefaultPermission;
   outsideCwd?: OutsideCwdConfig;
   /** How long a confirmation waits, in milliseconds. */
@@ -272,19 +228,40 @@ export interface ConfigFile extends RuleSet {
 
 export type PathOp = "read" | "write" | "delete";
 
-export interface PathRule {
-  id: string;
+export interface PathTarget {
+  path: string;
+  op: PathOp;
+  /** Set when only the literal basename is known (e.g. `${HOME}/.env`). */
+  basenameOnly?: boolean;
+  /** The path cannot be resolved. A trace can also report an unexpanded operand here. */
+  unresolved?: boolean;
+  /**
+   * Set when the operation is not known either: an option value of a program
+   * whose options the gate does not read (`other --output=x`). `op` is
+   * then only the guess a rule must not rely on.
+   */
+  unclassified?: boolean;
+  /** An operand looks like a path but the program has no known file grammar. */
+  inferred?: boolean;
+}
+
+export interface PathCondition {
   /** Globs. No slash: matches the basename. `~`/`/`: absolute. Else relative to cwd. */
   patterns: string[];
   /** Patterns that cancel the rule. */
   except?: string[];
-  /** Default: deny. A deny rule on the same path wins over ask and allow. */
-  action?: PathAction;
   /** Default: all operations. */
   ops?: PathOp[];
   /** Only protect paths that already exist. Default false. */
   onlyIfExists?: boolean;
-  message?: string;
+}
+
+export type PathDeclaration = Declaration<PathCondition, Examples<PathExample>>;
+
+export interface PathRule extends PathCondition {
+  id: string;
+  action: Action;
+  reason?: string;
 }
 
 export interface CompiledPathRule extends PathRule {

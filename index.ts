@@ -1,6 +1,6 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { loadConfig } from "./src/config";
-import { explain, formatExplanation } from "./src/explain";
+import { explain, formatExplanation, promptDetail } from "./src/explain";
 import { evaluate } from "./src/gate";
 import { ask, routeAsk, showLocal } from "./src/prompt";
 import { startWatch } from "./src/watch";
@@ -17,12 +17,19 @@ function ruleLabels(entries: TraceEntry[]): string[] {
   return labels;
 }
 
+function ruleCounts(config: ResolvedConfig): string {
+  const { deny, ask, allow } = config.commands;
+  const facts = config.facts.deny.length + config.facts.ask.length;
+  return `${deny.length} deny / ${ask.length} ask / ${allow.length} allow rules, ${config.paths.length} path rules, ${facts} fact rules`;
+}
+
 export default async function permission(pi: ExtensionAPI) {
   let config: ResolvedConfig = loadConfig(process.cwd(), false);
 
-  const reload = (cwd: string, trusted: boolean, notify: (message: string) => void) => {
-    config = loadConfig(cwd, trusted);
-    for (const warning of config.warnings) notify(`pi-permission: ${warning}`);
+  const reload = (ctx: ExtensionContext) => {
+    config = loadConfig(ctx.cwd, ctx.isProjectTrusted());
+    for (const warning of config.warnings) ctx.ui.notify(`pi-permission: ${warning}`, "warning");
+    if (config.fatal) ctx.ui.notify(config.fatal, "error");
   };
 
   let stopWatch: (() => void) | undefined;
@@ -38,7 +45,7 @@ export default async function permission(pi: ExtensionAPI) {
   });
 
   pi.on("session_start", (_event, ctx) => {
-    reload(ctx.cwd, ctx.isProjectTrusted(), (message) => ctx.ui.notify(message, "warning"));
+    reload(ctx);
 
     // A session that can show a prompt answers the questions that name it.
     stopWatch?.();
@@ -102,7 +109,7 @@ export default async function permission(pi: ExtensionAPI) {
       title: decision.title,
       reason: decision.reason,
       rules,
-      detail: decision.detail,
+      detail: promptDetail(entries, decision.detail),
     });
     return outcome.block ? { block: true, reason: outcome.reason } : undefined;
   });
@@ -110,7 +117,6 @@ export default async function permission(pi: ExtensionAPI) {
   pi.registerCommand("permission", {
     description: "Show pi-permission config and composition",
     handler: async (_args, ctx) => {
-      const { deny, ask: askRules, allow } = config.commands;
       const preset = config.preset ? `${config.preset.name} (level ${config.preset.level})` : "none";
       const session = ctx.sessionManager?.getSessionId?.() ?? "";
       const route = routeAsk({ to: process.env.PI_PERMISSION_ASK_TO, ownSession: session });
@@ -123,7 +129,7 @@ export default async function permission(pi: ExtensionAPI) {
         .join(", ");
       ctx.ui.notify(
         [
-          `pi-permission: preset ${preset} · ${deny.length} deny / ${askRules.length} ask / ${allow.length} allow rules, ${config.paths.length} path rules, ${config.facts.deny.length + config.facts.ask.length} fact rules`,
+          `pi-permission: preset ${preset} · ${ruleCounts(config)}`,
           `defaults: commands=${config.defaultPermission.commands}, paths=${config.defaultPermission.paths}`,
           `rulesets: ${rulesets || "none"}`,
           ...(removed.length > 0 ? [`removed: ${removed.join(", ")}`] : []),
@@ -169,11 +175,8 @@ export default async function permission(pi: ExtensionAPI) {
   pi.registerCommand("permission:reload", {
     description: "Reload permission.json from disk",
     handler: async (_args, ctx) => {
-      reload(ctx.cwd, ctx.isProjectTrusted(), (message) => ctx.ui.notify(message, "warning"));
-      ctx.ui.notify(
-        `pi-permission: ${config.commands.deny.length + config.commands.ask.length} rules loaded, ${config.facts.deny.length + config.facts.ask.length} fact rules`,
-        "info",
-      );
+      reload(ctx);
+      if (!config.fatal) ctx.ui.notify(`pi-permission: loaded ${ruleCounts(config)}`, "info");
     },
   });
 }

@@ -2,24 +2,15 @@
 
 import { existsSync } from "node:fs";
 import * as fs from "node:fs";
-import { basename, isAbsolute, resolve } from "node:path";
-import { parseArgs, programWordIndex, type Args } from "./argv";
+import { isAbsolute, resolve } from "node:path";
+import type { Args } from "./argv";
+import { parseCommands, type ParsedCommand, type ScriptReader } from "./commands";
 import { expandTilde } from "./paths";
-import {
-  firstOperandIndex,
-  isSyntaxCheck,
-  programFile,
-  scriptAfterC,
-  scriptHash,
-  scriptOperand,
-  STDIN_EXECUTORS,
-  tarMode,
-  trapBody,
-} from "./scripts";
+import { tarMode } from "./scripts";
 import { SHELLS } from "./program";
-import { type SimpleCommand, isRuntimeWord, tokenize } from "./tokenize";
-import { unlayer } from "./unlayer";
-import type { PathOp } from "./types";
+import { type SimpleCommand, isRuntimeWord } from "./tokenize";
+import type { PathOp, PathTarget } from "./types";
+export type { PathTarget } from "./types";
 
 /** Programs whose first operand is a pattern, not a path. */
 const PATTERN_PROGRAMS = new Set(["grep", "egrep", "rg", "ag", "awk"]);
@@ -79,7 +70,7 @@ const COPY = new Set(["cp", "mv", "rsync", "scp", "dd"]);
 
 /** Subcommands whose words are not paths at all. */
 const NO_PATH_OPERANDS: Record<string, Set<string>> = {
-  git: new Set(["config"]),
+  git: new Set(["config", "help", "version", "tag", "update-ref"]),
 };
 
 /** The sed options that name the script, so every positional is a file. */
@@ -119,7 +110,7 @@ function expandGlob(value: string, cwd: string): string[] {
   const fn = (fs as { globSync?: (pattern: string, options?: { cwd?: string }) => string[] }).globSync;
   if (typeof fn !== "function") return [];
   try {
-    return fn(expandTilde(value), { cwd }).slice(0, MAX_GLOB_MATCHES);
+    return fn(expandTilde(value), { cwd });
   } catch {
     return [];
   }
@@ -136,48 +127,23 @@ function unresolvedBasename(value: string): string | undefined {
   return suffix;
 }
 
-function cwdAfterArgs(args: Args, cwd: string): string {
-  if (args.program !== "cd" && args.program !== "pushd") return cwd;
-  const target = args.positional[0];
-  if (!target || target === "-") return cwd;
-  const expanded = expandTilde(target);
-  return isAbsolute(expanded) ? expanded : resolve(cwd, expanded);
-}
-
-/** cwd for the next command in the chain (`cd dir`, `pushd dir`). */
-export function cwdAfter(simple: SimpleCommand, cwd: string): string {
-  const args = parseArgs(simple.argv);
-  return args ? cwdAfterArgs(args, cwd) : cwd;
-}
-
-export interface PathTarget {
-  path: string;
-  op: PathOp;
-  /** Set when only the literal basename is known (e.g. `${HOME}/.env`). */
-  basenameOnly?: boolean;
-  /** Set when nothing about the path is known: it is a variable and no literal remains. */
-  unresolved?: boolean;
-  /**
-   * Set when the operation is not known either: an option value of a program
-   * whose options the gate does not read (`git archive --output=x`). `op` is
-   * then only the guess a rule must not rely on.
-   */
-  unclassified?: boolean;
-}
-
-export function extractTargets(simple: SimpleCommand, cwd: string): PathTarget[] {
-  const args = parseArgs(simple.argv);
-  return args ? targetsOf(args, simple, cwd) : [];
-}
-
 /** A path by grammar, so no "looks like a path" guess is needed. */
-function resolveTarget(value: string, op: PathOp, cwd: string, alwaysPath: boolean): PathTarget[] {
+function resolveTarget(value: string, op: PathOp, cwd: string, alwaysPath: boolean, omitted?: PathTarget[]): PathTarget[] {
   if (!value) return [];
   // A word the shell builds has no path to record; the runtime-word fact covers
   // the command that names it.
-  if (isRuntimeWord(value)) return [];
+  if (isRuntimeWord(value)) {
+    if (alwaysPath) omitted?.push({ path: "$(…)", op, unresolved: true });
+    return [];
+  }
 
-  if (hasGlobChars(value)) return expandGlob(value, cwd).map((path) => ({ path, op }));
+  if (hasGlobChars(value)) {
+    const matches = expandGlob(value, cwd);
+    if (alwaysPath && (!matches.length || matches.length > MAX_GLOB_MATCHES)) {
+      omitted?.push({ path: value, op, unresolved: true });
+    }
+    return matches.slice(0, MAX_GLOB_MATCHES).map((path) => ({ path, op }));
+  }
 
   if (value.includes("$")) {
     const basename = unresolvedBasename(value);
@@ -192,11 +158,11 @@ function resolveTarget(value: string, op: PathOp, cwd: string, alwaysPath: boole
 }
 
 /** Redirect targets are paths by grammar, also in a segment with no program word. */
-export function redirectTargets(simple: SimpleCommand, cwd: string): PathTarget[] {
+export function redirectTargets(simple: SimpleCommand, cwd: string, omitted?: PathTarget[]): PathTarget[] {
   const targets: PathTarget[] = [];
   for (const redirect of simple.redirects) {
     const op: PathOp = redirect.op === "<" ? "read" : "write";
-    for (const target of resolveTarget(redirect.target, op, cwd, true)) targets.push(target);
+    for (const target of resolveTarget(redirect.target, op, cwd, true, omitted)) targets.push(target);
   }
   return targets;
 }
@@ -254,15 +220,27 @@ function tarTargets(argv: string[], cwd: string): PathTarget[] {
   return targets;
 }
 
-function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[] {
+/** Operation shared by all positional words, even if a name is missing. */
+function operandOp(args: Args): PathOp | undefined {
+  if (DELETE.has(args.program)) return "delete";
+  if (WRITE.has(args.program)) return "write";
+  if (!READ.has(args.program)) return undefined;
+  if (!PATTERN_PROGRAMS.has(args.program) || PATTERN_FLAGS.some((flag) => args.flags.has(flag))) return "read";
+  return undefined;
+}
+
+function targetsOf(call: ParsedCommand, args: Args, omitted: PathTarget[]): PathTarget[] {
+  const { pathWords: simple, cwd } = call;
   const targets: PathTarget[] = [];
   const add = (value: string | undefined, op: PathOp, alwaysPath = false) => {
     if (!value) return;
-    for (const target of resolveTarget(value, op, cwd, alwaysPath)) targets.push(target);
+    for (const target of resolveTarget(value, op, cwd, alwaysPath, omitted)) {
+      targets.push(alwaysPath ? target : { ...target, inferred: true });
+    }
   };
 
   // Redirections: `> file` writes, `>> file` writes, `< file` reads.
-  targets.push(...redirectTargets(simple, cwd));
+  targets.push(...redirectTargets(simple, cwd, omitted));
 
   // `trap 'cmd' SIGNAL`: the body is walked by collectTargets, and the signal
   // names are not paths.
@@ -270,17 +248,16 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
 
   // A program file named by an option is read whatever the program does with
   // it, so a path rule on it still decides: `sed -f rules.sed`, `at -f job.sh`.
-  const script = programFile(args.program, simple.argv, args.positional);
+  const script = call.programFile;
   if (script !== undefined) add(script, "read", true);
 
-  if (NO_PATH_OPERANDS[args.program]?.has(args.positional[0] ?? "")) return targets;
-
   if (args.program === "tar") {
-    for (const target of tarTargets(simple.argv, cwd)) targets.push(target);
+    for (const target of tarTargets(simple.argv.filter((word) => !isRuntimeWord(word)), cwd)) targets.push(target);
     return targets;
   }
 
   for (const file of args.files) add(file.path, file.op, true);
+  if (NO_PATH_OPERANDS[args.program]?.has(args.positional[0] ?? "")) return targets;
   const positionalParams = POSITIONAL_PARAMS[args.program];
   if (positionalParams) {
     for (const spec of positionalParams) {
@@ -307,15 +284,15 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
 
   // The `-c` script is walked by collectTargets; its text is not an operand.
   if (SHELLS.has(args.program)) {
-    const script = scriptAfterC(simple.argv);
-    for (const operand of args.positional) if (operand !== script) add(operand, "read");
+    for (const operand of args.positional) if (operand !== call.inline) add(operand, "read");
     return targets;
   }
 
   // These programs take paths as operands: the word is a path whatever it looks
   // like, so a bare name in a protected directory cannot slip past a rule.
-  if (DELETE.has(args.program)) {
-    for (const operand of args.positional) add(operand, "delete", true);
+  const op = operandOp(args);
+  if (op) {
+    for (const operand of args.positional) add(operand, op, true);
     return targets;
   }
 
@@ -338,17 +315,9 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
     return targets;
   }
 
-  if (WRITE.has(args.program)) {
-    for (const operand of args.positional) add(operand, "write", true);
-    return targets;
-  }
-
-  if (READ.has(args.program)) {
-    // grep and awk take a pattern first, unless the pattern came in by flag.
-    const patternFirst =
-      PATTERN_PROGRAMS.has(args.program) && !PATTERN_FLAGS.some((flag) => args.flags.has(flag));
-    const operands = patternFirst ? args.positional.slice(1) : args.positional;
-    for (const operand of operands) add(operand, "read", true);
+  if (PATTERN_PROGRAMS.has(args.program)) {
+    // Without a pattern flag, the first positional is the pattern itself.
+    for (const operand of args.positional.slice(1)) add(operand, "read", true);
     return targets;
   }
 
@@ -369,112 +338,50 @@ function pin(target: PathTarget, current: string, cwd: string): PathTarget {
   return { ...target, path: resolve(current, target.path) };
 }
 
-export interface TargetOptions {
-  /** Reads a script file named by a command. Undefined when it cannot be read. */
-  readScript?: (path: string) => string | undefined;
-  /** Whether a bare operand names a file, so `bash build` reads `build`. */
-  isFile?: (path: string) => boolean;
-  /** Script texts already judged, keyed by directory and content, so a cycle stops. */
-  seen?: Set<string>;
-}
-
-/** All path targets of a command string, including `cd` tracking and `sh -c`. */
-/** `$NAME` and `${NAME}` replaced by a value assigned in the same command text. */
-function substitute(value: string, vars: Map<string, string>): string {
-  if (!value.includes("$") || vars.size === 0) return value;
-  return value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (whole, braced, bare) => {
-    const found = vars.get((braced ?? bare) as string);
-    return found === undefined ? whole : found;
-  });
-}
-
-/** Builtins that keep an assignment for the rest of the command text. */
-const ASSIGNMENT_BUILTINS = new Set(["export", "declare", "typeset", "readonly", "local"]);
-
-/** `X=value` words, which stay valid for the rest of the command string. */
-function assignments(argv: string[]): Array<[string, string]> {
-  const found: Array<[string, string]> = [];
-  for (const word of argv) {
-    const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(word);
-    if (match) found.push([match[1] as string, match[2] as string]);
+function recordTargets(
+  call: ParsedCommand,
+  args: Args,
+  direct: PathTarget[],
+  omitted: PathTarget[],
+): void {
+  // Substitutions inside quotes or attached to a word leave only the literal part.
+  const { simple, cwd } = call;
+  const fragments = new Set(simple.argv.filter((word, i) =>
+    simple.words[i]?.expansion && !word.includes("$") && !isRuntimeWord(word)
+  ));
+  if (args.dynamic.length > args.runtimeOptions.length || fragments.has("")) {
+    const op = operandOp(args);
+    if (op) omitted.push({ path: "$(…)", op, unresolved: true });
   }
-  return found;
+  if (!direct.length && !omitted.length) return;
+  const observed: PathTarget[] = [];
+  call.targets = observed;
+  for (const target of omitted) observed.push(target);
+  for (const target of direct) {
+    if (target.unresolved || target.basenameOnly) observed.push(target);
+    else if (fragments.has(target.path)) observed.push({ ...target, unresolved: true });
+    else {
+      const path = resolve(cwd, expandTilde(target.path));
+      observed.push(path.includes("$") ? { ...target, path, unresolved: true } : { ...target, path });
+    }
+  }
 }
 
-export function collectTargets(command: string, cwd: string, options: TargetOptions = {}): PathTarget[] {
+export function collectTargets(
+  input: string | ParsedCommand[],
+  cwd: string,
+  files: ScriptReader = {},
+): PathTarget[] {
+  const calls = typeof input === "string" ? parseCommands(input, cwd, files) : input;
   const targets: PathTarget[] = [];
-  const seen = options.seen ?? new Set<string>();
-  const vars = new Map<string, string>();
-  let current = cwd;
-
-  for (const simple of tokenize(command)) {
-    // `X=v` on its own, or through `export`, is visible to later segments. A
-    // prefix assignment is not: the shell expands `$X` before it applies.
-    const program = programWordIndex(simple.argv);
-    const keeps = program === -1 || ASSIGNMENT_BUILTINS.has((simple.argv[program] as string).toLowerCase());
-    if (keeps) for (const [name, value] of assignments(simple.argv)) vars.set(name, value);
-    // A word the shell expands carries the value assigned above; a quoted literal
-    // stays literal, which is what the word metadata records.
-    const expand = (word: string, index: number) =>
-      simple.words[index]?.expansion === true ? substitute(word, vars) : word;
-    const expanded: typeof simple = {
-      ...simple,
-      argv: simple.argv.map(expand),
-      redirects: simple.redirects.map((redirect) => ({ ...redirect, target: substitute(redirect.target, vars) })),
-    };
-    const argv = unlayer(expanded.argv);
-    const args = argv === undefined ? undefined : parseArgs(argv);
-    if (argv === undefined || args === undefined) {
-      // A segment with no program word can still write: `> .env`.
-      for (const target of redirectTargets(expanded, current)) targets.push(pin(target, current, cwd));
-      continue;
-    }
-    const peeled: SimpleCommand = {
-      ...expanded,
-      // Nothing names a path where the shell builds the word; the command layer
-      // records it as a runtime word.
-      argv: argv.filter((word) => !isRuntimeWord(word)),
-    };
-    // `trap 'cmd' SIGNAL` runs the body, so the paths it touches are reached
-    // through the body, not through the signal names.
-    if (args.program === "trap") {
-      const body = trapBody(simple.argv);
-      if (body !== undefined) {
-        const key = `${current}\u0000${scriptHash(body)}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          for (const target of collectTargets(body, current, { ...options, seen })) {
-            targets.push(pin(target, current, cwd));
-          }
-        }
-      }
-    }
-    for (const target of targetsOf(args, peeled, current)) targets.push(pin(target, current, cwd));
-    const script = scriptAfterC(argv);
-    const scriptKey = script === undefined ? "" : `${current}\u0000${scriptHash(script)}`;
-    if (script !== undefined && !seen.has(scriptKey)) {
-      seen.add(scriptKey);
-      for (const target of collectTargets(script, current, { ...options, seen })) targets.push(pin(target, current, cwd));
-    }
-
-    // A program's script input touches paths too; read it when the gate can. The
-    // command layer judges the same text, so both layers read the same words.
-    if (!isSyntaxCheck(args.program, argv) && (SHELLS.has(args.program) || STDIN_EXECUTORS.has(args.program))) {
-      const bodies = simple.heredocs ?? [];
-      // The reader resolves against the session directory, so hand it the path
-      // this command actually runs: `cd sub && bash build` reads sub/build.
-      const here = (path: string) => (isAbsolute(path) || path.startsWith("~") ? path : resolve(current, path));
-      const operand = scriptOperand(args.program, argv, (path) => options.isFile?.(here(path)) === true);
-      const file = operand === undefined ? undefined : options.readScript?.(here(operand));
-      for (const text of file === undefined ? bodies : [...bodies, file]) {
-        const key = `${current}\u0000${scriptHash(text)}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        for (const target of collectTargets(text, current, { ...options, seen })) targets.push(pin(target, current, cwd));
-      }
-    }
-    current = cwdAfterArgs(args, current);
+  for (const call of calls) {
+    const omitted: PathTarget[] = [];
+    const direct = call.pathArgs
+      ? targetsOf(call, call.pathArgs, omitted)
+      : redirectTargets(call.pathWords, call.cwd);
+    // Missing operands belong in the explanation, never in the path checks.
+    if (call.pathArgs) recordTargets(call, call.pathArgs, direct, omitted);
+    for (const target of direct) targets.push(pin(target, call.cwd, cwd));
   }
-
   return targets;
 }

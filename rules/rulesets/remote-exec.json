@@ -1,79 +1,96 @@
 {
   "$schema": "../../schema.json",
   "description": "Runs a command on another machine or inside a container.",
-  "commands": {
-    "ask": [
-      {
-        "id": "exec-remote",
-        "program": "ssh",
-        "positionalCount": {
-          "min": 2
-        },
-        "reason": "runs a command on another machine"
-      },
-      {
-        "id": "exec-remote-channel",
-        "program": "ssh",
-        "argvRegex": "(^|\\s)-[A-Za-z0-9]*(o|F|S|J)",
-        "reason": "ssh options can carry a command or another host"
-      },
-      {
-        "id": "exec-container",
-        "program": [
-          "docker",
-          "podman",
-          "nerdctl"
-        ],
-        "subcommand": [
-          "exec"
-        ],
-        "reason": "runs a command inside a container"
-      },
-      {
-        "id": "exec-container-namespace",
-        "program": [
-          "docker",
-          "podman",
-          "nerdctl"
-        ],
-        "subcommand": [
-          "container"
-        ],
-        "args": [
-          "exec"
-        ],
-        "reason": "runs a command inside a container"
-      },
-      {
-        "id": "exec-kubectl",
-        "program": "kubectl",
-        "subcommand": [
-          "exec"
-        ],
-        "reason": "runs a command inside a pod"
-      },
-      {
-        "id": "exec-compose",
-        "program": [
-          "docker",
-          "podman",
-          "nerdctl"
-        ],
-        "subcommand": [
-          "compose"
-        ],
-        "argvRegex": "(^|\\s)compose\\s+(?:-\\S+\\s+\\S+\\s+)*(?:exec|run)\\b",
-        "reason": "runs a command inside a container"
-      },
-      {
-        "id": "exec-docker-compose",
-        "program": "docker-compose",
-        "subcommand": [
-          "run",
-          "exec"
-        ],
-        "reason": "runs a command inside a container"
+  "commands": [
+    {
+      "id": "exec-remote",
+      "when": { "program": "ssh", "positionalCount": { "min": 2 } },
+      "action": "ask",
+      "reason": "runs a command on another machine",
+      "examples": {
+        "match": ["ssh example.org uptime"],
+        "noMatch": ["ssh example.org"],
+        "unknown": ["ssh host $(printf uptime)"]
       }
-    ]
-  }
+    },
+    {
+      "id": "exec-remote-channel",
+      "when": { "program": "ssh", "argvRegex": "(^|\\s)-[A-Za-z0-9]*(o|F|S|J)" },
+      "action": "ask",
+      "reason": "ssh options can carry a command or another host",
+      "examples": {
+        "match": ["ssh -F config example.org", "ssh -o ProxyCommand=x example.org"],
+        "noMatch": ["ssh -V"]
+      }
+    },
+    {
+      "id": "exec-container",
+      "when": {
+        "program": ["docker", "podman", "nerdctl"],
+        "subcommand": ["exec", ["container", "exec"]],
+        "unlessFlag": ["--help"]
+      },
+      "action": "ask",
+      "reason": "runs a command inside a container",
+      "examples": {
+        "match": [
+          "docker exec web pwd",
+          "docker exec app tool --help",
+          "docker exec -u root app --help",
+          "docker container exec web pwd",
+          "docker container exec app tool --help"
+        ],
+        "noMatch": [
+          "docker inspect exec",
+          "docker exec --help",
+          "docker container inspect web",
+          "docker container inspect exec",
+          "docker container exec --help"
+        ]
+      }
+    },
+    {
+      "id": "exec-kubectl",
+      "when": { "program": "kubectl", "subcommand": ["exec"], "unlessFlag": ["--help"] },
+      "action": "ask",
+      "reason": "runs a command inside a pod",
+      "examples": {
+        "match": ["kubectl exec pod/app -- pwd", "kubectl exec pod -- tool --help"],
+        "noMatch": ["kubectl get pod exec", "kubectl exec --help", "kubectl -n dev exec -h"]
+      }
+    },
+    {
+      "id": "exec-compose",
+      "when": {
+        "program": ["docker", "podman", "nerdctl"],
+        "subcommand": [["compose", "exec"], ["compose", "run"]],
+        "unlessFlag": ["--help", "--dry-run"]
+      },
+      "action": "ask",
+      "reason": "runs a command inside a container",
+      "examples": {
+        "match": [
+          "docker compose exec web pwd",
+          "docker compose --profile dev run web echo ok",
+          "docker compose --profile=dev run web echo ok",
+          "docker compose -f compose.yml exec web pwd",
+          "docker compose exec web echo --dry-run",
+          "docker compose run web tool --help"
+        ],
+        "noMatch": [
+          "docker compose ps run",
+          "docker compose -f compose.yml ps run",
+          "docker compose exec --help",
+          "docker compose --dry-run exec web echo ok"
+        ]
+      }
+    },
+    {
+      "id": "exec-docker-compose",
+      "when": { "program": "docker-compose", "subcommand": ["run", "exec"], "unlessFlag": ["--help"] },
+      "action": "ask",
+      "reason": "runs a command inside a container",
+      "examples": { "match": ["docker-compose run web pwd"], "noMatch": ["docker-compose logs run"] }
+    }
+  ]
 }

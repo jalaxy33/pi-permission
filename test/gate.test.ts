@@ -25,6 +25,29 @@ const withConfig = (patch: Partial<ResolvedConfig>): ResolvedConfig => ({ ...con
 const pathRules = (rules: PathRule[]) => compilePathRules(rules).rules;
 
 describe("command gate", () => {
+  test("query flags do not authorize other commands or their file accesses", () => {
+    for (const command of [
+      "git commit --help > .env", "docker compose -f .env run --help",
+      "docker exec --help && cat .env", "git push --help; git filter-repo --path src",
+    ]) {
+      expect([command, run("bash", { command }).kind]).toEqual([command, "block"]);
+    }
+    expect(run("bash", { command: "docker exec --help && git push" }).kind).toBe("prompt");
+    expect(run("bash", { command: "git --help .env" }).kind).toBe("allow");
+  });
+
+  test("Git file arguments obey path rules independently of the tag action", () => {
+    for (const command of [
+      "git tag -F .env v1", "git tag -F.env v1", "git tag --file=.env v1",
+      "git archive --output=.env HEAD", "git archive -o.env HEAD", "git archive --add-file=.env HEAD",
+    ]) {
+      expect([command, run("bash", { command }).kind]).toEqual([command, "block"]);
+    }
+    for (const command of ["git tag -m .env v1", "git tag --message=.env v1", "git tag --list .env"]) {
+      expect([command, run("bash", { command }).kind]).toEqual([command, "allow"]);
+    }
+  });
+
   test("allows safe commands", () => {
     expect(run("bash", { command: "git status" })).toEqual({ kind: "allow" });
   });
@@ -44,7 +67,7 @@ describe("command gate", () => {
 
   test("a deny rule on cd fires", () => {
     const cdItem = workspace("pi-permission-cd-");
-    cdItem.config({ commands: { deny: [{ id: "no-cd", program: "cd" }] } });
+    cdItem.config({ commands: [{ id: "no-cd", when: { program: "cd" }, action: "deny", examples: { match: ["cd sub"] } }] });
     const cdConfig = cdItem.load();
     expect(evaluate(cdConfig, "bash", { command: "cd /tmp" }, cdItem.project).kind).toBe("block");
     cleanup(cdItem);
@@ -59,7 +82,7 @@ describe("command gate", () => {
   test("prompts for ask-tier commands", () => {
     expect(run("bash", { command: "git push origin main" })).toMatchObject({
       kind: "prompt",
-      title: "Dangerous command",
+      title: "Confirm command",
       label: "git push origin main",
     });
   });
@@ -117,7 +140,7 @@ describe("command fallback", () => {
     });
     expect(evaluate(ask, "bash", { command: "git push" }, item.project)).toMatchObject({
       kind: "prompt",
-      title: "Dangerous command",
+      title: "Confirm command",
     });
   });
 });
@@ -157,6 +180,24 @@ describe("path rules", () => {
       paths: pathRules([{ id: "env-ask", patterns: [".env"], action: "ask" }]),
     });
     expect(evaluate(ask, "bash", { command: "echo x >> .env" }, item.project)).toMatchObject({ kind: "prompt" });
+  });
+
+  test("a path refusal is independent of its display text", () => {
+    for (const reason of [undefined, "", "  ", "no changes"]) {
+      const c = withConfig({
+        paths: pathRules([
+          { id: "notes", patterns: ["notes.txt"], action: "deny", reason },
+          { id: "other", patterns: ["other.txt"], action: "ask" },
+        ]),
+      });
+      for (const [tool, input] of [
+        ["read", { path: "notes.txt" }], ["bash", { command: "cat notes.txt other.txt" }],
+      ] as const) {
+        const result = evaluate(c, tool, input, item.project);
+        expect(result.kind).toBe("block");
+        if (result.kind === "block") expect(result.reason).toContain(reason?.trim() || "notes");
+      }
+    }
   });
 
   test("a deny rule wins over an allow rule", () => {
@@ -294,6 +335,58 @@ describe("order", () => {
     expect(evaluate(settings, "write", { path: outside }, item.project).kind).toBe("block");
   });
 
+  test("a blocked path is not read just to prepare an interpreter preview", () => {
+    const c = withConfig({
+      paths: pathRules([{ id: "private", patterns: ["private.py"], action: "deny" }]),
+      facts: { deny: [], ask: [{ id: "script", fact: "script-file" }] },
+    });
+    const reads: string[] = [];
+    const result = evaluate(c, "bash", { command: "python private.py" }, item.project, undefined, {
+      readScript: (path) => { reads.push(path); return "print(1)"; },
+      isScriptFile: () => true,
+    });
+    expect(result.kind).toBe("block");
+    expect(reads).toEqual([]);
+  });
+
+  test("a command prompt retains pending path details and the script preview", () => {
+    item.file("job.py", "print(123)");
+    const c = withConfig({
+      paths: pathRules([{ id: "output", patterns: ["out.txt"], action: "ask" }]),
+      facts: { deny: [], ask: [{ id: "script", fact: "script-file" }] },
+    });
+    const command = "python job.py > out.txt";
+    const result = evaluate(c, "bash", { command }, item.project);
+    if (result.kind !== "prompt") throw new Error("expected a prompt");
+    expect(result.label).toBe(command);
+    expect(result.detail).toContain(join(item.project, "out.txt"));
+    expect(result.detail).toContain("print(123)");
+  });
+
+  test("a path-only approval covers the original command and every requested target", () => {
+    const c = withConfig({ paths: pathRules([
+      { id: "first", patterns: ["first.txt"], action: "ask", reason: "review input" },
+      { id: "second", patterns: ["second.txt"], action: "ask", reason: "review output" },
+    ]) });
+    const command = "cat first.txt && echo ok > second.txt && echo done";
+    const result = evaluate(c, "bash", { command }, item.project);
+    expect(result).toMatchObject({ kind: "prompt", label: command });
+    if (result.kind !== "prompt") throw new Error("expected a prompt");
+    expect(result.reason).toContain("review input");
+    expect(result.reason).toContain("review output");
+    expect(result.detail).toContain(join(item.project, "first.txt"));
+    expect(result.detail).toContain(join(item.project, "second.txt"));
+  });
+
+  test("outside checks do not stop reporting after the first requested write", () => {
+    const command = "echo a > ../a.txt && echo b > ../b.txt";
+    const result = evaluate(withConfig({ outside: { mode: "ask", allow: [] } }), "bash", { command }, item.project);
+    expect(result).toMatchObject({ kind: "prompt", label: command });
+    if (result.kind !== "prompt") throw new Error("expected a prompt");
+    expect(result.reason).toContain("a.txt");
+    expect(result.reason).toContain("b.txt");
+  });
+
   test("one prompt covers the whole command and the pending checks", () => {
     const settings = withConfig({ defaultPermission: { commands: "allow", paths: "ask" } });
     const command = `git push > ${outside}`;
@@ -311,26 +404,15 @@ describe("order", () => {
   });
 });
 
-describe("a deny message says what to do next", () => {
+describe("fact refusals", () => {
   const heredoc = "python3 - <<'PY'\nprint(1)\nPY";
-  const refusing = (rule: { instead?: string }) =>
-    withConfig({
-      facts: { deny: [{ id: "no-inline", fact: "script-heredoc", reason: "inline code", ...rule }], ask: [] },
+
+  test("a block explains the rule and asks the agent not to retry", () => {
+    const refusing = withConfig({
+      facts: { deny: [{ id: "no-inline", fact: "script-heredoc", reason: "inline code" }], ask: [] },
     });
-
-  test("the rule's own text replaces the default hint", () => {
-    const decision = evaluate(refusing({ instead: "Put the logic in codemode." }), "bash", { command: heredoc }, item.project);
-    expect(decision).toEqual({ kind: "block", reason: "pi-permission: inline code. Put the logic in codemode.", terminate: false });
-  });
-
-  test("without one it keeps the default hint", () => {
-    const decision = evaluate(refusing({}), "bash", { command: heredoc }, item.project);
+    const decision = evaluate(refusing, "bash", { command: heredoc }, item.project);
     expect(decision).toEqual({ kind: "block", reason: "pi-permission: inline code. Ask the user instead of retrying.", terminate: false });
-  });
-
-  test("empty text says nothing more", () => {
-    const decision = evaluate(refusing({ instead: "" }), "bash", { command: heredoc }, item.project);
-    expect(decision).toEqual({ kind: "block", reason: "pi-permission: inline code.", terminate: false });
   });
 
   test("a deny fact wins over an ask fact for the same item", () => {

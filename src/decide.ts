@@ -1,42 +1,19 @@
-import { isAbsolute, resolve } from "node:path";
-import { parseArgs, programWordIndex, type Args } from "./argv";
-import { matchRule, matchesProgram, matchSubcommand } from "./match";
-import { cwdAfter } from "./ops";
+import { parseArgs, type Args } from "./argv";
+import { parseCommands, type ParsedCommand, type ScriptReader } from "./commands";
+import { matchCommands, type ObserveMatch } from "./match";
 import {
-  commandConfigKey,
-  commandInOption,
-  isCodeRunner,
-  isSyntaxCheck,
-  inlineCode,
-  looksBinary,
-  optionValueIsRead,
-  programFile,
-  readsFirstOperand,
-  runsItsOperands,
-  scriptAfterC,
-  scriptHash,
-  scriptOperand,
-  scriptOptionIndex,
-  scriptPreview,
-  shebangProgram,
-  SHELL_FILE_PROGRAMS,
-  STDIN_EXECUTORS,
-  STDIN_FILES,
-  tarMode,
-  trapBody,
+  commandConfigKey, commandInOption, optionValueIsRead, readsFirstOperand,
+  runsItsOperands, scriptHash, scriptPreview, tarMode,
 } from "./scripts";
-import { SHELLS } from "./program";
-import { tokenizeDetailed, isRuntimeWord, RUNTIME_WORD, visible, type SimpleCommand, type WordMeta } from "./tokenize";
-import { unlayer } from "./unlayer";
-import { coversFact } from "./types";
-import type { Action, CompiledRule, FactKind, FactsSection, GateRules, Section, Trace, TraceEntry, Verdict } from "./types";
+import { isRuntimeWord, RUNTIME_WORD, visible, type SimpleCommand, type WordMeta } from "./tokenize";
+import type { Action, FactKind, FactsSection, GateRules, Trace, TraceEntry, Verdict } from "./types";
 
 const RANK: Record<Action, number> = { allow: 0, ask: 1, deny: 2 };
 
 /** Records a decision a rule made, next to the code that read it. */
 function ruleTrace(
   trace: Trace | undefined,
-  section: Section,
+  section: Action,
   id: string,
   subject: string,
   where: TraceEntry["where"] = "command",
@@ -57,15 +34,15 @@ export function decideFact(
   kind: FactKind,
   subject: string,
   trace?: Trace,
-  fallback: Action | undefined = "allow",
+  fallback: Action = "allow",
   where: TraceEntry["where"] = "command",
 ): Verdict | undefined {
-  const deny = (facts.deny ?? []).filter((rule) => coversFact(rule.fact, kind));
-  const ask = deny.length > 0 ? [] : (facts.ask ?? []).filter((rule) => coversFact(rule.fact, kind));
+  const deny = (facts.deny ?? []).filter((rule) => rule.fact === kind);
+  const ask = deny.length > 0 ? [] : (facts.ask ?? []).filter((rule) => rule.fact === kind);
   if (deny.length === 0 && ask.length === 0) {
     // The item exists whether or not a rule acts on it, so it is recorded. That
     // is what tells "unread" apart from "no rule names this command".
-    if (fallback !== undefined) trace?.({ where, action: fallback, source: { kind: "fact", fact: kind }, subject });
+    trace?.({ where, action: fallback, source: { kind: "fact", fact: kind }, subject });
     return undefined;
   }
   const action: Action = deny.length > 0 ? "deny" : "ask";
@@ -73,38 +50,16 @@ export function decideFact(
   const result = verdict(action, true);
   for (const rule of rules) {
     ruleTrace(trace, action, rule.id, subject, where);
-    const reason = rule.reason ?? rule.id;
+    const reason = rule.reason?.trim() || rule.id;
     if (!result.reasons.includes(reason)) result.reasons.push(reason);
-    if (rule.instead !== undefined) result.insteadds.push(rule.instead);
   }
   return result;
 }
 
 function verdict(action: Action, matched: boolean): Verdict {
-  return { action, reasons: [], insteadds: [], terminate: false, matched };
+  return { action, reasons: [], terminate: false, matched };
 }
 
-/**
- * A relative path resolved against the directory the command runs in. `~` is
- * left alone: the reader expands it, and resolving it here would make it
- * relative to the wrong directory.
- */
-function pinned(path: string, base: string | undefined): string {
-  if (!base || isAbsolute(path) || path.startsWith("~")) return path;
-  return resolve(base, path);
-}
-
-/** A `-c` script that reads a variable runs code this gate never sees. */
-function hasRuntimeExpansion(script: string): boolean {
-  return /\$(?!\()/.test(script);
-}
-
-/** A program word that names a file, not a name the shell looks up on PATH. */
-function isPathProgram(word: string): boolean {
-  return word.includes("/") || word.startsWith(".");
-}
-
-/** `git config` fields that read instead of writing the setting. */
 const CONFIG_QUERY_FLAGS = new Set([
   "--get",
   "--get-all",
@@ -150,228 +105,54 @@ function isLiteralProgram(meta: WordMeta | undefined): boolean {
   return !(meta.expansion || meta.escape || meta.glob);
 }
 
-/** Whether the `-c` word itself was built by the shell, so the text is not the script. */
-function scriptWordExpands(simple: SimpleCommand, argv: string[]): boolean {
-  const index = scriptOptionIndex(argv);
-  if (index < 0) return false;
+/** Only the matcher needs gaps for variable operands. Script and path readers
+ * still need the original spellings, e.g. the file in `python "$SCRIPT"`. */
+function selectorArgs(simple: SimpleCommand, argv: string[], args: Args, index: number): Args {
   const offset = simple.argv.length - argv.length;
-  return simple.words[offset + index + 1]?.expansion === true;
+  let words: string[] | undefined;
+  for (let i = index + 1; i < argv.length; i++) {
+    if (!simple.words[offset + i]?.expansion) continue;
+    const word = argv[i];
+    // A built option value cannot supply another flag or displace the verb.
+    const option = /^(-{1,2}[^=]+=)(?:\$.*)?$/.exec(word);
+    if (!option && word !== "" && !word.startsWith("$")) continue;
+    words ??= argv.slice();
+    words[i] = (option?.[1] ?? "") + RUNTIME_WORD;
+  }
+  return words ? parseArgs(words)! : args;
 }
 
 /** An unknown option value cannot stand in for a flag or a subcommand. */
-function readsRuntimeWord(args: Args, rules: GateRules): boolean {
-  const { program, positional, prefix, dynamic, runtimeOptions } = args;
+function readsRuntimeWord(args: Args): boolean {
+  const { program, prefix, dynamic, runtimeOptions } = args;
   if (dynamic.length === 0) return false;
   if (runtimeOptions.some((flag) => optionValueIsRead(program, flag)) || args.files.some((file) => isRuntimeWord(file.path))) {
     return true;
   }
-  const onlyValues = runtimeOptions.length === dynamic.length;
-  for (const section of [rules.deny, rules.ask, rules.allow]) {
-    for (const rule of section) {
-      if (!matchesProgram(rule, program)) continue;
-      const subcommand = matchSubcommand(rule, args);
-      if (subcommand === "mismatch") continue;
-      if (subcommand === "match" && rule.argvRegex) return true;
-      if (onlyValues) continue;
-      if (subcommand === "incomplete" || rule.args || rule.positionalCount) return true;
-      if (args.couldBeFlag && (rule.anyFlag || rule.allFlags || rule.unlessFlag)) return true;
-    }
-  }
-  if (onlyValues) return false;
-  return runsItsOperands(program, positional) || (prefix[0] === RUNTIME_WORD && readsFirstOperand(program, positional));
+  if (runtimeOptions.length === dynamic.length) return false;
+  return runsItsOperands(args) || (prefix[0] === RUNTIME_WORD && readsFirstOperand(program));
 }
 
-/** Records every word the shell builds where the gate reads it. */
-function runtimeWordFacts(
-  simple: SimpleCommand,
-  args: Args | undefined,
-  argv: string[],
-  rules: GateRules,
-  facts: FactsSection,
-  fallback: Action,
-  trace: Trace | undefined,
-): Verdict[] {
-  const found: Verdict[] = [];
-  let read = args !== undefined && readsRuntimeWord(args, rules);
-  // A redirect target the shell builds is the same loss: the write goes where
-  // the gate cannot see.
-  if (!read && simple.redirects.some((redirect) => isRuntimeWord(redirect.target))) read = true;
-  if (!read) return found;
-  const decided = decideFact(facts, "runtime-word", visible(argv).join(" "), trace, fallback);
-  if (decided !== undefined) found.push(decided);
-  return found;
-}
-
-/**
- * The text a command feeds on stdin, when the command holds it: a here-string, a
- * heredoc, or a file it redirects. A pipe carries no text here, so it gets no
- * subject and cannot be approved.
- */
-function stdinSubject(simple: SimpleCommand, options: DecideOptions): string {
-  if (simple.stdinText !== undefined) return scriptHash(simple.stdinText);
-  const redirect = simple.redirects.find((candidate) => candidate.op === "<");
-  if (redirect) {
-    const text = options.readScript?.(pinned(redirect.target, options.cwd));
-    return text === undefined ? "" : scriptHash(text);
-  }
-  const heredocs = simple.heredocs ?? [];
-  return heredocs.length === 0 ? "" : scriptHash(heredocs.join("\n"));
-}
-
-/** The script a command runs, when it comes from somewhere other than `-c`. */
-export function decideInput(
-  simple: SimpleCommand,
-  argv: string[],
-  rules: GateRules,
-  fallback: Action,
-  depth: number,
-  options: DecideOptions,
-): Verdict | undefined {
-  const args = parseArgs(argv);
-  if (!args) return undefined;
-  const shell = SHELLS.has(args.program);
-  const stdinRunner = STDIN_EXECUTORS.has(args.program);
-  const stdinFile = STDIN_FILES.has(args.program);
-  if (!shell && !stdinRunner && !stdinFile && !isCodeRunner(args.program)) return undefined;
-  // `-n` only parses; `-c` names code inline. An option after the script name
-  // belongs to the script, not to the shell.
-  if (isSyntaxCheck(args.program, argv)) return undefined;
-
-  const seen = options.seen ?? new Set<string>();
-  // A here-string replaces stdin, so a heredoc on the same command is not what
-  // the program reads.
-  const heredocs = simple.stdinText === undefined ? (simple.heredocs ?? []) : [];
-  const stdinFed =
-    simple.stdinPiped === true ||
-    simple.processSubstitution === true ||
-    simple.stdinText !== undefined ||
-    heredocs.length > 0 ||
-    args.flags.has("-") ||
-    (shell && args.flags.has("-s")) ||
-    simple.redirects.some((redirect) => redirect.op === "<");
-
-  if (stdinFile) {
-    // The text is a file in another syntax (a crontab), so it is recorded and
-    // left to the default permission instead of being judged as a command line.
-    if (!stdinFed) return undefined;
-    return decideFact(options.facts ?? {}, "script-stdin", stdinSubject(simple, options), options.trace, fallback);
-  }
-
-  if (scriptAfterC(argv) !== undefined) {
-    // The inline code is judged by the caller. Its stdin is not.
-    if (heredocs.length > 0 || stdinFed) {
-      return decideFact(options.facts ?? {}, "script-stdin", stdinSubject(simple, options), options.trace, fallback);
-    }
-    return undefined;
-  }
-
-  if (stdinRunner) {
-    if (!stdinFed) return undefined;
-    // The program runs what it reads on stdin, so judge that text when it is at
-    // hand: a here-string was on screen, a redirect target may be readable.
-    const redirect = simple.redirects.find((candidate) => candidate.op === "<");
-    const text =
-      simple.stdinText ??
-      (redirect ? options.readScript?.(pinned(redirect.target, options.cwd)) : undefined) ??
-      (heredocs.length > 0 ? heredocs.join("\n") : undefined);
-    if (text === undefined) {
-      return decideFact(options.facts ?? {}, "script-stdin", stdinSubject(simple, options), options.trace, fallback);
-    }
-    const key = scriptHash(text);
-    if (seen.has(key)) return undefined;
-    seen.add(key);
-    return decide(text, rules, fallback, depth + 1, options);
-  }
-
-  let merged: Verdict | undefined;
-  const collect = (verdict: Verdict | undefined) => {
-    if (!verdict) return;
-    merged = merged === undefined ? verdict : mergeVerdicts(merged, verdict);
-  };
-  // Code the runner wrote into its own arguments, or loaded from a module, is an
-  // unread item of its own. It does not replace the file the runner may also
-  // name: `node --require ./p.js app.js` carries both.
-  const code = inlineCode(args.program, argv);
-  for (const item of code) {
-    const kind = item.kind === "inline" ? "script-inline" : "script-module";
-    const subject = item.kind === "inline" ? scriptHash(item.text) : item.text;
-    collect(decideFact(options.facts ?? {}, kind, subject, options.trace, fallback));
-  }
-  if (shell) {
-    for (const body of heredocs) {
-      const key = scriptHash(body);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      collect(decide(body, rules, fallback, depth + 1, options));
-    }
-  }
-
-  const isFile = options.isFile
-    ? (path: string) => options.isFile?.(pinned(path, options.cwd)) === true
-    : undefined;
-  const operand = scriptOperand(args.program, argv, isFile);
-  if (operand !== undefined) {
-    const file = pinned(operand, options.cwd);
-    // The file is keyed by its name: a script that names itself is read once.
-    const fileKey = `file:${file}`;
-    if (!seen.has(fileKey)) {
-      seen.add(fileKey);
-      const text = options.readScript?.(file);
-      if (text === undefined) {
-        collect(decideFact(options.facts ?? {}, "script-file", file, options.trace, fallback));
-      } else if (shell) {
-        const key = scriptHash(text);
-        if (!seen.has(key)) {
-          seen.add(key);
-          collect(decide(text, rules, fallback, depth + 1, { ...options, seen }));
-        }
-      } else {
-        const recorded = decideFact(options.facts ?? {}, "script-file", scriptHash(text), options.trace, fallback);
-        if (recorded) recorded.detail = scriptPreview(text);
-        collect(recorded);
-      }
-    }
-  }
-  if (merged) return merged;
-  if (operand !== undefined) return undefined;
-
-  // A heredoc is source code written into the command, so it can be approved:
-  // the text was on screen. A pipe or a redirect is not, so it cannot.
-  if (heredocs.length > 0) {
-    return decideFact(options.facts ?? {}, "script-heredoc", scriptHash(heredocs.join("\n")), options.trace, fallback);
-  }
-
-  if (stdinFed) {
-    return decideFact(options.facts ?? {}, "script-stdin", stdinSubject(simple, options), options.trace, fallback);
-  }
-  return undefined;
-}
-
-function decideOne(args: Args | undefined, rules: GateRules, fallback: Action, trace?: Trace): Verdict {
-  // A line of assignments has no program; there is nothing to ask about.
-  if (!args) return verdict("allow", true);
-
-  const deny = rules.deny.filter((rule) => matchRule(rule, args));
+function decideOne(args: Args, hits: GateRules, fallback: Action, trace?: Trace): Verdict {
+  const { deny, ask } = hits;
   if (deny.length > 0) {
     for (const rule of deny) ruleTrace(trace, "deny", rule.id, args.program);
     const result = verdict("deny", true);
-    result.reasons = deny.map((rule) => rule.reason ?? rule.id);
-    result.insteadds = deny.flatMap((rule) => (rule.instead === undefined ? [] : [rule.instead]));
+    result.reasons = deny.map((rule) => rule.reason?.trim() || rule.id);
     result.terminate = deny.some((rule) => rule.terminate === true);
     return result;
   }
 
-  const allow = rules.allow.find((rule) => matchRule(rule, args));
+  const allow = hits.allow[0];
   if (allow) {
     ruleTrace(trace, "allow", allow.id, args.program);
     return verdict("allow", true);
   }
 
-  const ask = rules.ask.filter((rule) => matchRule(rule, args));
   if (ask.length > 0) {
     for (const rule of ask) ruleTrace(trace, "ask", rule.id, args.program);
     const result = verdict("ask", true);
-    result.reasons = ask.map((rule) => rule.reason ?? rule.id);
+    result.reasons = ask.map((rule) => rule.reason?.trim() || rule.id);
     return result;
   }
 
@@ -383,185 +164,74 @@ function decideOne(args: Args | undefined, rules: GateRules, fallback: Action, t
   return result;
 }
 
-export function mergeVerdicts(left: Verdict, right: Verdict): Verdict {
-  const merged: Verdict = { ...left, reasons: [...left.reasons], insteadds: [...left.insteadds] };
-  mergeInto(merged, right);
-  return merged;
-}
-
 function mergeInto(target: Verdict, source: Verdict): void {
   for (const reason of source.reasons) {
     if (!target.reasons.includes(reason)) target.reasons.push(reason);
   }
-  for (const instead of source.insteadds) {
-    if (!target.insteadds.includes(instead)) target.insteadds.push(instead);
+  if (RANK[source.action] > RANK[target.action]) {
+    target.action = source.action;
+    target.matched = source.matched;
+  } else if (source.action === target.action && source.matched) {
+    target.matched = true;
   }
-  if (RANK[source.action] > RANK[target.action]) target.action = source.action;
   if (source.terminate) target.terminate = true;
-  if (source.matched) target.matched = true;
-  // The ask shows what it would run; the first detail wins, since one command
-  // rarely carries two scripts.
-  if (target.detail === undefined && source.detail !== undefined) target.detail = source.detail;
 }
 
-/**
- * Strictest verdict across every simple command, including `sh -c` scripts.
- * `fallback` is `defaultPermission.commands`: what an unmatched program does.
- */
-export interface DecideOptions {
-  /** Reads a script file named by a command. Undefined when it cannot be read. */
-  readScript?: (path: string) => string | undefined;
-  /** Whether a bare operand names a file, so `bash build` reads `build`. */
-  isFile?: (path: string) => boolean;
-  /** The config's fact rules: what an unreadable fact does. */
+export interface DecideOptions extends ScriptReader {
   facts?: FactsSection;
-  /** Directory the command runs in, so `cd sub && bash deploy.sh` reads sub's file. */
   cwd?: string;
-  /** Script texts already judged in this call, so a cycle stops instead of repeating. */
-  seen?: Set<string>;
-  /** Receives every decision as it is made. Never read back. */
+  /** Rule-level observations for audits, independent of the winning action. */
+  observeMatch?: ObserveMatch;
   trace?: Trace;
 }
 
+/** Fold all commands, including nested scripts, into the strictest verdict. */
 export function decide(
-  command: string,
+  input: string | ParsedCommand[],
   rules: GateRules,
   fallback: Action = "allow",
-  depth = 0,
   options: DecideOptions = {},
 ): Verdict {
-  const merged: Verdict = { action: "allow", reasons: [], insteadds: [], terminate: false, matched: false };
+  const calls = typeof input === "string" ? parseCommands(input, options.cwd ?? "", options) : input;
+  const merged = verdict("allow", false);
+  const { facts = {}, trace, observeMatch } = options;
+  const previews = new Map<string, string>();
+  const record = (kind: FactKind, subject: string, text?: string) => {
+    const decision = decideFact(facts, kind, text === undefined ? subject : scriptHash(text), trace, fallback);
+    if (!decision) return;
+    if (text !== undefined && decision.action === "ask" && !previews.has(subject)) {
+      previews.set(subject, `${JSON.stringify(subject)}\n${scriptPreview(text)}`);
+    }
+    mergeInto(merged, decision);
+  };
 
-  // A fresh set per top-level call, shared down the recursion: a script that
-  // names itself stops instead of repeating, and a repeated verdict adds
-  // nothing.
-  const seen = options.seen ?? new Set<string>();
-  const facts = options.facts ?? {};
-  const split = tokenizeDetailed(command);
-  let current = options.cwd ?? "";
-
-  for (const simple of split.commands) {
-    const inner: DecideOptions = { ...options, seen, cwd: current === "" ? undefined : current };
-    const argv = unlayer(simple.argv);
+  for (const { simple, argv, args, targets, inputs } of calls) {
     if (!argv) continue;
-    // `FOO=1 "$CMD" x` puts the program one word later than the segment start.
-    const wordIndex = programWordIndex(argv);
-    const meta = wordIndex === -1 ? undefined : simple.words[simple.argv.length - argv.length + wordIndex];
-    const rawProgram =
-      wordIndex === -1 ? undefined : simple.argv[simple.argv.length - argv.length + wordIndex];
-    if (rawProgram !== undefined && isPathProgram(rawProgram)) {
-      // `./deploy.sh` names a file the shell would run, so the file decides:
-      // a shell script (or no shebang, which the shell runs itself) is judged
-      // like the command line it is; anything else stays an unread program.
-      const file = pinned(rawProgram, options.cwd);
-      const text = options.readScript?.(file);
-      const interpreter = text === undefined || looksBinary(text) ? undefined : shebangProgram(text);
-      const runAsShell = text !== undefined && !looksBinary(text) && (interpreter === undefined || SHELLS.has(interpreter));
-      if (runAsShell) {
-        const key = scriptHash(text as string);
-        if (!seen.has(key)) {
-          seen.add(key);
-          mergeInto(merged, decide(text as string, rules, fallback, depth + 1, { ...options, seen }));
-        }
-      } else {
-        mergeInto(
-          merged,
-          decideFact(facts, "program-path", rawProgram, options.trace, fallback) ?? verdict("allow", false),
-        );
-      }
+    const index = args?.programIndex ?? -1;
+    const meta = index < 0 ? undefined : simple.words[simple.argv.length - argv.length + index];
+    if (!isLiteralProgram(meta)) record("program-name", visible(argv.slice(0, 2)).join(" "));
+
+    // An unknown parent directory does not hide a literal program basename.
+    const unknownProgram = !!(meta?.glob || (meta?.expansion && (!args?.program ||
+      args.program.includes("$") || isRuntimeWord(args.program))));
+    const matches = args && matchCommands(rules, args, unknownProgram, selectorArgs(simple, argv, args, index), observeMatch);
+    if (matches?.unread || (args && readsRuntimeWord(args)) || simple.redirects.some((r) => isRuntimeWord(r.target))) {
+      record("runtime-word", visible(argv).join(" "));
     }
-    if (!isLiteralProgram(meta)) {
-      mergeInto(
-        merged,
-        decideFact(facts, "program-name", visible(argv.slice(0, 2)).join(" "), options.trace, fallback) ?? verdict("allow", false),
-      );
-    }
-    const args = parseArgs(argv);
-    for (const decided of runtimeWordFacts(simple, args, argv, rules, facts, fallback, options.trace)) {
-      mergeInto(merged, decided);
-    }
-    if (args && runsItsOperands(args.program, args.positional)) {
-      mergeInto(
-        merged,
-        decideFact(facts, "runner-operand", visible(argv).join(" "), options.trace, fallback) ?? verdict("allow", false),
-      );
-    }
+    if (args && runsItsOperands(args)) record("runner-operand", args.joined);
     const alias = aliasDefinition(simple, args);
-    if (alias !== undefined) {
-      mergeInto(
-        merged,
-        decideFact(facts, "alias-definition", alias, options.trace, fallback) ?? verdict("allow", false),
-      );
-    }
-    if (args) {
-      const optionCommand = commandInOption(args.program, simple.argv) ?? configCommand(args);
-      if (optionCommand !== undefined) {
-        mergeInto(
-          merged,
-          decideFact(facts, "option-command", optionCommand, options.trace, fallback) ?? verdict("allow", false),
-        );
-      }
-      if (args.program === "tar" && tarMode(simple.argv) === "extract") {
-        mergeInto(
-          merged,
-          decideFact(facts, "archive-extract", visible(simple.argv).join(" "), options.trace, fallback) ?? verdict("allow", false),
-        );
-      }
-      const file = programFile(args.program, simple.argv, args.positional);
-      if (file !== undefined) {
-        // A scheduler runs the file it names as a shell script, so the text is
-        // read and judged; an unreadable file is recorded as script-file.
-        const text = SHELL_FILE_PROGRAMS.has(args.program)
-          ? options.readScript?.(pinned(file, options.cwd))
-          : undefined;
-        if (text !== undefined && !looksBinary(text)) {
-          const key = scriptHash(text);
-          if (!seen.has(key)) {
-            seen.add(key);
-            mergeInto(merged, decide(text, rules, fallback, depth + 1, { ...options, seen }));
-          }
-        } else {
-          mergeInto(
-            merged,
-            decideFact(facts, "script-file", pinned(file, options.cwd), options.trace, fallback) ?? verdict("allow", false),
-          );
-        }
-      }
-      // `trap 'body' SIGNAL` runs the body when the shell leaves. The body is a
-      // command line the gate can read, so it is judged like one.
-      const body = args.program === "trap" ? trapBody(simple.argv) : undefined;
-      if (body !== undefined) {
-        const key = scriptHash(body);
-        if (!seen.has(key)) {
-          seen.add(key);
-          mergeInto(merged, decide(body, rules, fallback, depth + 1, { ...options, seen }));
-        }
-      }
-    }
-    mergeInto(merged, decideOne(args, rules, fallback, options.trace));
+    if (alias !== undefined) record("alias-definition", alias);
+    if (!args || !matches) continue;
+    const option = commandInOption(args.program, simple.argv) ?? configCommand(args);
+    if (option !== undefined) record("option-command", option);
+    if (args.program === "tar" && tarMode(argv) === "extract") record("archive-extract", args.joined);
 
-    const input = decideInput(simple, argv, rules, fallback, depth, inner);
-    if (input) mergeInto(merged, input);
-
-    if (current !== "") current = cwdAfter(simple, current);
-    const script = scriptAfterC(argv);
-    if (script === undefined) continue;
-    // An empty `-c` value is a script the shell built: `bash -c "$(cat p.sh)"`.
-    // Arithmetic and variables keep their text, so they are read below instead.
-    const built = script === "" && scriptWordExpands(simple, argv);
-    const text = built ? argv.join(" ") : script;
-    const key = scriptHash(script);
-    if (script !== "" && !seen.has(key)) {
-      seen.add(key);
-      mergeInto(merged, decide(script, rules, fallback, depth + 1, inner));
-    }
-    if (built || hasRuntimeExpansion(script)) {
-      mergeInto(
-        merged,
-        decideFact(facts, "script-expansion", scriptHash(text), options.trace, fallback) ?? verdict("allow", false),
-      );
-    }
+    const commandTrace: Trace | undefined = trace && targets
+      ? (entry) => trace({ ...entry, targets })
+      : trace;
+    mergeInto(merged, decideOne(args, matches.hits, fallback, commandTrace));
+    for (const { kind, subject, readText } of inputs) record(kind, subject, readText?.());
   }
-
+  if (previews.size && merged.action === "ask") merged.detail = [...previews.values()].join("\n");
   return merged;
 }

@@ -102,7 +102,7 @@ function createPromptComponent(
   done: Done,
 ): PromptComponent {
   const { command, reason } = request;
-  const title = request.title ?? "Dangerous command";
+  const title = request.title ?? "Confirm command";
   const rules = request.rules ?? [];
   const source = request.source;
   const { fg, bold } = paint(theme);
@@ -120,18 +120,13 @@ function createPromptComponent(
   container.addChild(new DynamicBorder((text: string) => fg("error", text)));
   container.addChild(new Text(fg("error", bold(`pi-permission · ${title}`)), 1, 0));
   container.addChild(new Spacer(1));
-  container.addChild(new Text(fg("warning", `Reason: ${reason}`), 1, 0));
+  const reasonLine = new Text("", 1, 0);
+  container.addChild(reasonLine);
   if (source !== undefined) {
     const where = [source.session, source.cwd, source.mode].filter((part) => part && part !== "").join(" · ");
     container.addChild(new Text(fg("dim", `From: ${where}`), 1, 0));
   }
   if (rules.length > 0) container.addChild(new Text(fg("dim", `Rules: ${rules.join(", ")}`), 1, 0));
-  if (request.detail !== undefined && request.detail !== "") {
-    container.addChild(new Spacer(1));
-    for (const line of request.detail.split("\n")) {
-      container.addChild(new Text(fg("dim", ` ${line}`), 0, 0));
-    }
-  }
   container.addChild(new Spacer(1));
   container.addChild(topBorder);
   container.addChild(body);
@@ -154,6 +149,14 @@ function createPromptComponent(
       const w = Math.max(28, width || terminalWidth());
       const inner = Math.max(10, w - 4);
       const rows = numberedRows(command, inner, dim);
+      // Long path lists must not push the command and consent controls off screen.
+      const reasons = wrapTextWithAnsi(`Reason: ${reason}`, inner);
+      reasonLine.setText(fg("warning", reasons.length > 2 ? "Reason: see details below" : `Reason: ${reason}`));
+      if (reasons.length > 2) rows.push("", ...reasons.map(dim));
+      if (request.detail) {
+        rows.push(dim("Details:"));
+        for (const line of request.detail.split("\n")) rows.push(...wrapTextWithAnsi(line, inner).map(dim));
+      }
       const viewport = expanded ? EXPANDED_ROWS : VIEWPORT_ROWS;
       const maxScroll = Math.max(0, rows.length - viewport);
       if (scroll > maxScroll) scroll = maxScroll;
@@ -230,11 +233,11 @@ const FORWARDED_CHOICES: Choice[] = ["allow", "deny"];
 export interface ShowRequest {
   command: string;
   reason: string;
-  /** Heading line; defaults to "Dangerous command". */
+  /** Heading line; defaults to "Confirm command". */
   title?: string;
   /** Rule ids that produced the decision, shown so the config entry is visible. */
   rules?: string[];
-  /** What the command would run, when the gate can show it: a script preview. */
+  /** Recognized targets and any script preview. */
   detail?: string;
   /** Set when this session is answering a question that named it. */
   source?: { session: string; cwd: string; mode: string };
@@ -294,7 +297,6 @@ function sourceLine(source: ShowRequest["source"]): string {
 /** Shows the question in this session, or returns undefined when it cannot. */
 export function showLocal(request: ShowRequest): LocalPrompt | undefined {
   const { command, reason } = request;
-  const title = request.title ?? "Dangerous command";
   const rules = request.rules ?? [];
 
   if (request.custom) {
@@ -383,7 +385,7 @@ export async function ask(request: PromptRequest): Promise<Outcome> {
       to: route.to,
       from,
       command,
-      title: title ?? "Dangerous command",
+      title: title ?? "Confirm command",
       reason,
       rules,
       detail: request.detail,
@@ -416,52 +418,46 @@ export async function ask(request: PromptRequest): Promise<Outcome> {
   }
 
   const timeoutMs = request.localTimeoutMs ?? configured;
-  // A dialog is bounded wherever the plugin can show one. The custom prompt
-  // reports keystrokes, so its clock restarts; a `select` dialog does not, so
-  // its clock is the deadline and nothing extends it.
-  const timed = request.hasUI;
-  const restartable = request.custom !== undefined;
+  // Never depend on the UI mounting or acknowledging cancellation to settle the gate.
+  const interrupted = Promise.withResolvers<undefined>();
   let finished = false;
   let settledBy: "timeout" | "abort" | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let local: LocalPrompt | undefined;
   const keepOpen = () => {
     if (finished || settledBy !== undefined) return;
     if (timer !== undefined) clearTimeout(timer);
     timer = setTimeout(() => {
       if (finished || settledBy !== undefined) return;
       settledBy = "timeout";
-      local?.cancel();
+      interrupted.resolve(undefined);
     }, timeoutMs);
   };
-  const expiry = timed && restartable
+  const expiry = request.custom
     ? {
         notice: `No input for ${timeoutText(timeoutMs)} fails; any key restarts it.`,
         onMount: keepOpen,
         keepOpen,
       }
     : undefined;
-  local = request.hasUI ? showLocal({ ...request, expiry }) : undefined;
+  const local = request.hasUI ? showLocal({ ...request, expiry }) : undefined;
   if (!local) {
     return { block: true, reason: `pi-permission (no UI to confirm): ${reason}. Ask the user to run it.` };
   }
-  // The select dialog cannot report input, so the deadline is started here.
-  if (timed && !restartable) keepOpen();
-  const active = local;
+  keepOpen();
   const onAbort = () => {
-    if (finished) return;
-    if (settledBy === undefined) settledBy = "abort";
-    active.cancel();
+    settledBy = "abort";
+    interrupted.resolve(undefined);
   };
   request.signal?.addEventListener("abort", onAbort, { once: true });
-  if (aborted()) active.cancel();
+  if (aborted()) onAbort();
   let choice: Choice | undefined;
   try {
-    choice = await active.choice;
+    choice = await Promise.race([local.choice, interrupted.promise]);
   } finally {
     finished = true;
     if (timer !== undefined) clearTimeout(timer);
     request.signal?.removeEventListener("abort", onAbort);
+    if (settledBy) local.cancel();
   }
   if (aborted()) {
     return { block: true, reason: `pi-permission: aborted (${reason}).` };

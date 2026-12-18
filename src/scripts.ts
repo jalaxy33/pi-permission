@@ -6,8 +6,8 @@
  */
 
 import { createHash } from "node:crypto";
-import { parseArgs } from "./argv";
-import { optionValue, takesNextWord, valueFlags } from "./options";
+import { onlyFlag, type Args } from "./argv";
+import { optionValue, takesNextWord } from "./options";
 import { normalizeProgram, programFamily, SHELLS } from "./program";
 import { isRuntimeWord } from "./tokenize";
 
@@ -42,12 +42,11 @@ export function optionValueIsRead(program: string, flag: string): boolean {
  * Whether the first operand is something the gate reads: a script, code, the
  * entrypoint of a runner, tar's mode.
  */
-export function readsFirstOperand(program: string, operands: string[]): boolean {
+export function readsFirstOperand(program: string): boolean {
   const name = normalizeProgram(program).toLowerCase();
   if (SHELLS.has(name) || isCodeRunner(name)) return true;
   if (RUNNERS.has(name) || RUNNER_ARGS[name] !== undefined) return true;
-  if (name === "tar") return true;
-  return runsItsOperands(name, operands);
+  return name === "tar";
 }
 
 /** Options whose value is code written into the command, by family or program. */
@@ -154,7 +153,7 @@ const RUNNERS = new Set([
 ]);
 
 const RUNNER_ARGS: Record<string, Set<string>> = {
-  npm: new Set(["run", "exec", "x"]),
+  npm: new Set(["run", "run-script", "exec", "x"]),
   pnpm: new Set(["run", "exec", "dlx"]),
   yarn: new Set(["run", "exec", "dlx"]),
   bun: new Set(["run", "exec", "x"]),
@@ -170,12 +169,9 @@ const RUNNER_ARGS: Record<string, Set<string>> = {
   "docker-compose": new Set(["run", "exec"]),
 };
 
-/** Object words that sit between a container program and its verb. */
-const OBJECT_WORDS: Record<string, Set<string>> = {
-  docker: new Set(["container", "image", "volume", "system", "network", "builder"]),
-  podman: new Set(["container", "image", "volume", "system", "network", "pod"]),
-  nerdctl: new Set(["container", "image", "volume", "system", "network"]),
-};
+const CONTAINER_PROGRAMS = new Set(["docker", "podman", "nerdctl"]);
+const RUNNER_QUERIES = new Set(["--help", "--version", "-h"]);
+const LIST_SCRIPTS = new Set(["npm", "pnpm", "yarn", "bun"]);
 
 /** Programs that run the code arriving on stdin: a shell is one of them. */
 export const STDIN_EXECUTORS = new Set(["ssh", "mosh", "at", "batch"]);
@@ -361,36 +357,52 @@ export function commandInOption(program: string, argv: string[]): string | undef
 }
 
 /** Whether this program runs code that came from its own arguments. */
-export function runsItsOperands(program: string, positionals: string[]): boolean {
-  const name = normalizeProgram(program).toLowerCase();
-  if (RUNNERS.has(name)) return true;
-  const subcommands = RUNNER_ARGS[name];
-  if (subcommands === undefined) return false;
-  const words = OBJECT_WORDS[name];
-  let index = 0;
-  while (words?.has(positionals[index] ?? "")) index += 1;
-  const verb = positionals[index];
-  if (verb !== undefined && subcommands.has(verb)) return true;
-  // `docker compose run` and its siblings: the verb is one word deeper.
-  return verb === "compose" && positionals[index + 1] !== undefined && subcommands.has(positionals[index + 1]);
+export function runsItsOperands(args: Args): boolean {
+  const name = args.program.toLowerCase();
+  const { prefix, positional, flags } = args;
+  if (RUNNERS.has(name)) {
+    const flag = onlyFlag(args, 0);
+    if (flag === "-v" && (name === "npx" || name === "make")) return false;
+    return flag === undefined || !RUNNER_QUERIES.has(flag);
+  }
+
+  const verbs = RUNNER_ARGS[name];
+  if (!verbs) return false;
+  const container = CONTAINER_PROGRAMS.has(name);
+  const compose = name === "docker-compose" || (container && prefix[0] === "compose");
+  const index = container && (prefix[0] === "container" || compose) ? 1 : 0;
+  const verb = prefix[index];
+  if (!verbs.has(verb)) return false;
+
+  const noTarget = positional.length === index + 1 && args.dynamic.length === args.runtimeOptions.length;
+  // Container option parsing stops at the image, service or container.
+  // A forwarded --help is therefore not a query to the outer program.
+  if (container || compose || name === "kubectl") {
+    return !noTarget && !flags.has("--help") && !(compose && flags.has("--dry-run"));
+  }
+
+  const flag = onlyFlag(args, 1);
+  if (flag === "--help" || flag === "-h") return false;
+  if (name === "bun" && verb === "x" && flag === "--version") return false;
+  if (name === "pnpm" && verb === "run" && flags.has("--recursive") && flags.has("--dry-run")) return false;
+
+  // Listing scripts runs nothing. npm exec and cargo run, in contrast,
+  // can run a shell or the default binary even without a target.
+  if (noTarget && LIST_SCRIPTS.has(name) && (verb === "run" || verb === "run-script")) return false;
+  return true;
 }
 
 const SCRIPT_NAME = /\.(sh|bash|zsh|ksh|dash|fish|py|pyw|js|mjs|cjs|ts|pl|rb|php|lua|ps1|tcl)$/i;
 
-/** Whether this flag's value is code, so a rule matched on it is line-specific. */
-export function flagCarriesCode(program: string, flag: string): boolean {
-  return valueFlags(program).has(flag);
-}
-
 /** Whether this option consumes the word after it. */
-export function optionTakesValue(program: string, token: string): boolean {
+function optionTakesValue(program: string, token: string): boolean {
   if (token === "--" || !token.startsWith("-") || token === "-") return false;
   if (token.includes("=")) return false;
   return takesNextWord(program, token);
 }
 
 /** Index of the first word that is not the program and not an option. */
-export function firstOperandIndex(program: string, argv: string[]): number {
+function firstOperandIndex(program: string, argv: string[]): number {
   for (let i = 1; i < argv.length; i += 1) {
     const token = argv[i] as string;
     if (token === "--") continue;
@@ -409,26 +421,19 @@ export function firstOperandIndex(program: string, argv: string[]): number {
  * Reads the token after `-c`, not the first positional: `bash -o pipefail -c '...'`.
  * A `-c` after the script name is the script's own argument, not a shell option.
  */
-export function scriptAfterC(argv: string[]): string | undefined {
-  const index = scriptOptionIndex(argv);
-  if (index < 0) return undefined;
-  const program = parseArgs(argv)?.program;
-  const option = program === undefined ? undefined : optionValue(program, argv[index] as string);
-  const script = option?.takesWord === false ? option.inline : argv[index + 1];
-  // A script the shell builds at runtime has no text to read; the runtime-word
-  // fact covers it.
-  return script === undefined || isRuntimeWord(script) ? undefined : script;
-}
-
-/** Index of the option that names inline code (`-c`, `-lc`), or -1. */
-export function scriptOptionIndex(argv: string[]): number {
-  const args = parseArgs(argv);
-  if (!args || !SHELLS.has(args.program)) return -1;
-  const index = argv.findIndex((token, position) => position > 0 && optionValue(args.program, token)?.flag === "-c");
-  if (index <= 0) return -1;
-  const firstOperand = firstOperandIndex(args.program, argv);
-  if (firstOperand !== -1 && index > firstOperand) return -1;
-  return index;
+export function shellCommand(program: string, argv: string[]): { text: string; index: number } | undefined {
+  for (let i = 1; i < argv.length; i++) {
+    const token = argv[i];
+    if (!token.startsWith("-") || token === "-" || token === "--") break;
+    const option = optionValue(program, token);
+    if (option?.flag === "-c") {
+      const index = option.takesWord ? i + 1 : i;
+      const text = option.takesWord ? argv[index] : option.inline;
+      return text === undefined || isRuntimeWord(text) ? undefined : { text, index };
+    }
+    if (option?.takesWord) i++;
+  }
+  return undefined;
 }
 
 /** Whether a shell only parses its script (`-n`) instead of running it. */

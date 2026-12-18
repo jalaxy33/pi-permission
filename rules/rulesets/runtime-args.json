@@ -1,30 +1,26 @@
 {
   "$schema": "../../schema.json",
   "description": "Builds the command it runs at runtime.",
-  "commands": {
-    "ask": [
-      {
-        "id": "exec-runtime-args",
-        "program": [
-          "xargs",
-          "parallel"
-        ],
-        "reason": "builds the command's arguments at runtime"
-      },
-      {
-        "id": "exec-tree",
-        "program": [
-          "find",
-          "gfind"
-        ],
-        "anyFlag": [
-          "-exec",
-          "-execdir",
-          "-ok",
-          "-okdir"
-        ],
-        "reason": "runs commands while walking the tree"
+  "commands": [
+    {
+      "id": "exec-runtime-args",
+      "when": { "program": ["xargs", "parallel"], "unlessOnlyFlag": ["--help", "--version"] },
+      "action": "ask",
+      "reason": "builds the command's arguments at runtime",
+      "examples": {
+        "match": ["xargs echo", "xargs tool --help", "parallel echo --version"],
+        "noMatch": ["printf xargs", "xargs --help", "xargs --version", "parallel --help"]
       }
-    ]
-  }
+    },
+    {
+      "id": "exec-tree",
+      "when": { "program": ["find", "gfind"], "anyFlag": ["-exec", "-execdir", "-ok", "-okdir"] },
+      "action": "ask",
+      "reason": "runs commands while walking the tree",
+      "examples": {
+        "match": ["find . -exec echo {} \\;", "find . -name -exec -exec echo {} \\;"],
+        "noMatch": ["find . -name sample -print", "find . -name -exec -print", "find . -path -execdir"]
+      }
+    }
+  ]
 }

@@ -86,20 +86,25 @@ describe("a script the command feeds to an interpreter", () => {
     ["allow", "allow"],
     ["ask", "prompt"],
     ["deny", "block"],
-  ] as const)("ordinary scripts follow the %s command default, not an implicit grant", (commands, expected) => {
+  ] as const)("unmatched scripts and in-place edits follow the %s command default", (commands, expected) => {
     const ws = workspace("pi-permission-script-default-");
     try {
-      ws.config({ preset: "cautious", include: ["opaque"], defaultPermission: { commands } });
+      ws.config({ preset: "cautious", defaultPermission: { commands } });
       ws.file("job.py", "print(1)\n");
       ws.file("job.js", "console.log(1)\n");
       const policy = ws.load();
-      for (const command of ["python job.py", "node job.js"]) {
+      for (const [command, fact] of [
+        ["python job.py", "script-file"],
+        ["node job.js", "script-file"],
+        ["python -c 'print(1)'", "script-inline"],
+        ["python - <<'PY'\nprint(1)\nPY", "script-heredoc"],
+      ] as const) {
         const trace: TraceEntry[] = [];
         const decision = evaluate(policy, "bash", { command }, ws.project, (entry) => trace.push(entry));
         expect(decision.kind).toBe(expected);
-        expect(trace).toContainEqual(expect.objectContaining({ source: { kind: "fact", fact: "script-file" } }));
+        expect(trace).toContainEqual(expect.objectContaining({ source: { kind: "fact", fact } }));
       }
-      expect(evaluate(policy, "bash", { command: "python -c 'print(1)'" }, ws.project).kind).toBe("block");
+      expect(evaluate(policy, "bash", { command: "sed -i 's/a/b/' f" }, ws.project).kind).toBe(expected);
     } finally {
       cleanup(ws);
     }
@@ -148,7 +153,7 @@ describe("a script is found even when its name says nothing", () => {
 
   test("a script that names itself stops instead of repeating", () => {
     let reads = 0;
-    const verdict = decide("bash self.sh", config.commands, "allow", 0, {
+    const verdict = decide("bash self.sh", config.commands, "allow", {
       facts: config.facts,
       readScript: (path) => {
         reads += 1;
@@ -181,6 +186,62 @@ describe("a command runs in the directory it reached", () => {
     expect(action("cd sub && bash deploy.sh")).toBe("prompt");
   });
 
+  test("direct executables, schedulers and shell operands use the same current directory", () => {
+    for (const command of ["./deploy.sh", "at -f deploy.sh now", "bash deploy.sh"]) {
+      expect([command, action(command)]).toEqual([command, "allow"]);
+      expect([command, action("cd sub && " + command)]).toEqual([command, "prompt"]);
+      expect(action('D=sub; cd "$D" && ' + command)).toBe("prompt");
+    }
+  });
+
+  test("identical script text resolves its children separately in each working directory", () => {
+    item.file("a/job.sh", "bash child.sh");
+    item.file("b/job.sh", "bash child.sh");
+    item.file("a/child.sh", "echo one");
+    item.file("b/child.sh", "git push");
+    item.file("shared.sh", "bash child.sh");
+    for (const run of ["bash job.sh", "./job.sh", "bash ../shared.sh", "bash -c 'bash child.sh'", "at -f job.sh now"]) {
+      expect([run, action(`cd a && ${run} && cd ../b && ${run}`)]).toEqual([run, "prompt"]);
+    }
+  });
+
+  test("relative paths in executable and scheduled scripts reach path checks too", () => {
+    item.file("sub/read.sh", "cat .env");
+    for (const entry of ["./read.sh", "at -f read.sh now", "bash read.sh"]) {
+      expect(action("cd sub && " + entry)).toBe("block");
+    }
+  });
+
+  test("assigned file names and script strings are resolved for both checks", () => {
+    expect(action('S=sub/deploy.sh; bash "$S"')).toBe("prompt");
+    expect(action('S=sub/read.sh; bash "$S"')).toBe("block");
+    expect(action('S="cat .env"; bash -c "$S"')).toBe("block");
+    expect(action("S=sub/deploy.sh; bash '$S'")).toBe("allow");
+  });
+
+  test("the same file is read once but can run in two directories", () => {
+    const reads: string[] = [];
+    const result = decide("cd a && bash ../shared.sh && cd ../b && bash ../shared.sh", config.commands, "allow", {
+      cwd: item.project,
+      readScript: (file) => {
+        reads.push(file);
+        if (file === join(item.project, "shared.sh")) return "bash child.sh";
+        return file === join(item.project, "b/child.sh") ? "git push" : "echo ok";
+      },
+    });
+    expect(result.action).toBe("ask");
+    expect(reads).toEqual(["shared.sh", "a/child.sh", "b/child.sh"].map((file) => join(item.project, file)));
+  });
+
+  test("a recursive script cannot restart itself indefinitely by changing directories", () => {
+    const file = join(item.project, "loop.sh");
+    const result = decide("bash loop.sh", config.commands, "allow", {
+      cwd: item.project,
+      readScript: () => `cd sub && bash "${file}" && git push`,
+    });
+    expect(result.action).toBe("ask");
+  });
+
   test("a bare operand that is a file is looked for in the same directory", () => {
     expect(action("cd sub && bash deploy")).toBe("prompt");
     // There is no `deploy` at the root, so this is not a script.
@@ -189,7 +250,7 @@ describe("a command runs in the directory it reached", () => {
 
   test("a home path is left for the reader to expand", () => {
     const seen: string[] = [];
-    decide("bash ~/deploy.sh", config.commands, "allow", 0, {
+    decide("bash ~/deploy.sh", config.commands, "allow", {
       cwd: "/tmp/elsewhere",
       facts: config.facts,
       readScript: (path) => {
@@ -256,14 +317,22 @@ describe("code the runner wrote into its own command", () => {
     expect(facts).toContain("unreadable-script-inline");
   });
 
-  test("a group rule covers both new kinds", () => {
+  test("a custom inline denial leaves files, heredocs and modules to their own rules", () => {
     const bound = workspace("pi-permission-inline-");
     afterAll(() => cleanup(bound));
-    bound.config({ preset: "paranoid", facts: { ask: [{ id: "ask-opaque", fact: "opaque-code" }, { id: "ask-work", fact: "unread-work" }] } });
+    bound.config({
+      preset: "paranoid",
+      facts: [{
+        id: "no-inline", when: { fact: "script-inline" }, action: "deny", examples: { match: ["python -c 'print(1)'"] },
+      }],
+    });
     const guarded = bound.load();
+    expect(guarded.fatal).toBeUndefined();
     const verdict = (command: string) => evaluate(guarded, "bash", { command }, bound.project).kind;
-    expect(verdict("python3 -c'print(1)'")).toBe("prompt");
-    expect(verdict("python3 -m http.server 8000")).toBe("prompt");
+    expect(verdict("python3 -c'print(1)'")).toBe("block");
+    expect(verdict("python3 job.py")).toBe("prompt");
+    expect(verdict("python3 - <<'PY'\nprint(1)\nPY")).toBe("prompt");
+    expect(verdict("python3 -m http.server 8000")).toBe("allow");
   });
 });
 
@@ -305,6 +374,14 @@ describe("an ask that runs a script shows it", () => {
     expect(detail).toContain("os.system");
   });
 
+  test("a combined prompt names both files and retains both previews", () => {
+    item.file("first.py", "print(101)");
+    item.file("second.py", "print(202)");
+    const result = gate("python first.py && python second.py");
+    if (result.kind !== "prompt") throw new Error("expected a prompt");
+    for (const part of ["first.py", "print(101)", "second.py", "print(202)"]) expect(result.detail).toContain(part);
+  });
+
   test("a long script says how much it did not show", () => {
     item.file("long.py", Array.from({ length: 30 }, (_, i) => `print(${i})`).join("\n"));
     const decision = gate("python3 long.py");
@@ -316,7 +393,13 @@ describe("an ask that runs a script shows it", () => {
 describe("a fact rule that refuses an unparsed shell", () => {  test("the shell is blocked, not asked", () => {
     const guarded = workspace("pi-permission-pwsh-");
     afterAll(() => cleanup(guarded));
-    guarded.config({ preset: "paranoid", facts: { deny: [{ id: "no-shell", fact: "unparsed-tool" }] } });
+    guarded.config({
+      preset: "paranoid",
+      facts: [{
+        id: "no-shell", when: { fact: "unparsed-tool" }, action: "deny",
+        examples: { match: [{ tool: "powershell", command: "Get-Date" }] },
+      }],
+    });
     const config = guarded.load();
     const decision = evaluate(config, "powershell", { command: "Remove-Item x" }, guarded.project);
     expect(decision.kind).toBe("block");

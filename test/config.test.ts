@@ -15,6 +15,28 @@ function project(prefix = "pi-permission-config-") {
 }
 
 describe("config", () => {
+  test("malformed switches and workspace guards fail at load time, not during evaluation", () => {
+    const item = project();
+    for (const [data, field] of [
+      [{ enabled: [] }, "enabled"],
+      [{ enabled: { commands: "false" } }, "enabled.commands"],
+      [{ enabled: { paths: 0 } }, "enabled.paths"],
+      [{ enabled: { commands: null } }, "enabled.commands"],
+      [{ outsideCwd: null }, "outsideCwd"],
+      [{ outsideCwd: { mode: "deny" } }, "outsideCwd.mode"],
+      [{ outsideCwd: { allowPaths: "tmp" } }, "outsideCwd.allowPaths"],
+      [{ outsideCwd: { allowPaths: ["tmp", null] } }, "outsideCwd.allowPaths"],
+      [{ defaultPermission: "ask" }, "defaultPermission"],
+    ] as const) {
+      item.config(data);
+      const config = item.load();
+      expect(config.fatal).toContain(item.projectPath);
+      expect(config.fatal).toContain(field);
+    }
+    item.config({ enabled: { commands: false }, outsideCwd: { mode: "block", allowPaths: [] } });
+    expect(item.load().fatal).toBeUndefined();
+  });
+
   test("loads the shipped defaults for a project with no config", () => {
     const item = project();
     const config = item.load();

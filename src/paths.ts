@@ -3,7 +3,7 @@
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
-import type { CompiledPathRule, PathAction, PathOp, PathRule } from "./types";
+import type { Action, CompiledPathRule, PathOp, PathRule, PathTarget } from "./types";
 
 const ALL_OPS: PathOp[] = ["read", "write", "delete"];
 
@@ -163,11 +163,17 @@ function patternMatches(
   return paths.some((value) => pattern.re.test(value));
 }
 
+export function formatTarget(target: PathTarget): string {
+  const op = target.inferred ? "possible path" : target.unclassified ? "unknown operation" : target.op;
+  const qualifier = target.unresolved ? " (unresolved)" : target.basenameOnly ? " (basename only)" : "";
+  return `${op}${qualifier} ${JSON.stringify(target.path)}`;
+}
+
 export interface PathHit {
   rule: string;
   reason: string;
   path: string;
-  action: PathAction;
+  action: Action;
 }
 
 /** All matching rules for the operation, in rule order. */
@@ -195,7 +201,7 @@ export function matchPath(
       rule: rule.id,
       path: candidate.abs,
       action: rule.action ?? "deny",
-      reason: rule.message ?? `pi-permission: ${rule.id} protects ${candidate.abs}`,
+      reason: rule.reason?.trim() || `pi-permission: ${rule.id} protects ${candidate.abs}`,
     });
   }
 

@@ -77,7 +77,7 @@ const ids = (rules: Array<{ id: string }>) => rules.map((rule) => rule.id);
   check("minimal still blocks secrets", ids(config.paths).includes("secrets-env"), ids(config.paths));
 }
 
-// Include replaces, it does not append across scopes.
+// An include array replaces the inherited list.
 {
   const p = project("includes");
   p.global({ include: ["git-state"] });
@@ -105,7 +105,13 @@ const ids = (rules: Array<{ id: string }>) => rules.map((rule) => rule.id);
 // User rulesets: inline and files.
 {
   const p = project("rulesets");
-  p.file(".pi/rules/mine.json", JSON.stringify({ commands: { ask: [{ id: "mine-ask", program: "x" }] }, paths: [{ id: "mine-path", patterns: ["*.secret"] }] }));
+  p.file(".pi/rules/mine.json", JSON.stringify({
+    commands: [{ id: "mine-ask", when: { program: "x" }, action: "ask", examples: { match: ["x"] } }],
+    paths: [{
+      id: "mine-path", when: { patterns: ["*.secret"] }, action: "deny",
+      examples: { match: [{ op: "read", path: "demo.secret" }] },
+    }],
+  }));
   p.config({ rulesets: { mine: "./rules/mine.json" }, include: ["mine"] });
   const config = p.load();
   check("ruleset file loads", ids(config.commands.ask).includes("mine-ask"), ids(config.commands.ask));
@@ -116,7 +122,7 @@ const ids = (rules: Array<{ id: string }>) => rules.map((rule) => rule.id);
 // Config rules override bundled ones by id.
 {
   const p = project("override");
-  p.config({ preset: "cautious", commands: { allow: [{ id: "git-push", program: "git", args: ["push"] }] } });
+  p.config({ preset: "cautious", commands: [{ id: "git-push", when: { program: "git", args: ["push"] }, action: "allow", examples: { match: ["git push"] } }] });
   const config = p.load();
   check("override moves the rule", ids(config.commands.allow).includes("git-push") && !ids(config.commands.ask).includes("git-push"), config);
 }
@@ -151,8 +157,8 @@ const ids = (rules: Array<{ id: string }>) => rules.map((rule) => rule.id);
   const p = project("fatal-collision");
   p.config({
     rulesets: {
-      a: { commands: { ask: [{ id: "same", program: "a" }] } },
-      b: { commands: { ask: [{ id: "same", program: "b" }] } },
+      a: { commands: [{ id: "same", when: { program: "a" }, action: "ask", examples: { match: ["a"] } }] },
+      b: { commands: [{ id: "same", when: { program: "b" }, action: "ask", examples: { match: ["b"] } }] },
     },
     include: ["a", "b"],
   });
@@ -167,7 +173,7 @@ const ids = (rules: Array<{ id: string }>) => rules.map((rule) => rule.id);
 // Shadowing a shipped ruleset is allowed but reported.
 {
   const p = project("shadow");
-  p.config({ rulesets: { secrets: { paths: [{ id: "only-env", patterns: [".env"] }] } }, include: ["secrets"] });
+  p.config({ rulesets: { secrets: { paths: [{ id: "only-env", when: { patterns: [".env"] }, action: "deny", examples: { match: [{ op: "read", path: ".env" }] } }] } }, include: ["secrets"] });
   const config = p.load();
   check("shadow replaces the ruleset", ids(config.paths).join(",") === "only-env", ids(config.paths));
   check("shadow warns", config.warnings.some((warning) => warning.includes('ruleset "secrets" redefines')), config.warnings);

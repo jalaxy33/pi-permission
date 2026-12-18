@@ -9,7 +9,7 @@ item.config({ preset: "paranoid" });
 const config = item.load();
 
 function action(command: string): string {
-  return decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts }).action;
+  return decide(command, config.commands, config.defaultPermission.commands, { facts: config.facts }).action;
 }
 
 describe("wrappers no longer hide the real program", () => {
@@ -66,10 +66,11 @@ describe("inline code the gate cannot read", () => {
     expect(action("python3 -c'import os'")).toBe("ask");
     expect(action("perl -e'print 1'")).toBe("ask");
     expect(action("ruby -e'puts 1'")).toBe("ask");
-    expect(action("fish -c'git filter-repo --help'")).toBe("deny");
+    expect(action("fish -c'git filter-repo --path src'")).toBe("deny");
+    expect(action("fish -c'git filter-repo --help'")).toBe("allow");
     // `bash -c'…'` is not a command bash runs, and `node -e'…'` is not one node
     // runs either: the gate does not invent a command the program rejects.
-    expect(action("bash -c'git filter-repo --help'")).toBe("allow");
+    expect(action("bash -c'git filter-repo --path src'")).toBe("allow");
     expect(action("node -e'1'")).toBe("allow");
   });
 
@@ -119,14 +120,14 @@ describe("here strings are data, their substitutions are not", () => {
 
 describe("command relays that only report", () => {
   test.each(["allow", "ask", "deny"] as const)("queries use the %s default, not a grant", (fallback) => {
-    for (const command of ["env", "env -i", "env | grep PATH", "command -v git", "command -V git"]) {
-      const result = decide(command, config.commands, fallback, 0, { facts: config.facts });
+    for (const command of ["env", "env -i", "env -u FOO", "env | grep PATH", "command -v git", "command -V git"]) {
+      const result = decide(command, config.commands, fallback, { facts: config.facts });
       expect([command, result.action, result.matched]).toEqual([command, fallback, false]);
     }
   });
 
   test("a relay that runs something still asks", () => {
-    expect(action("env -u FOO")).toBe("ask");
+    expect(action("env -u FOO ls")).toBe("ask");
     expect(action("env FOO=1 git push")).toBe("ask");
     expect(action("command git push")).toBe("ask");
   });

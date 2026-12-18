@@ -10,7 +10,7 @@ item.config({ preset: "paranoid" });
 const config = item.load();
 
 function run(command: string) {
-  return decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts });
+  return decide(command, config.commands, config.defaultPermission.commands, { facts: config.facts });
 }
 const action = (command: string) => run(command).action;
 

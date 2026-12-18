@@ -1,31 +1,45 @@
 {
   "$schema": "../../schema.json",
   "description": "Publishes a package or a GitHub release.",
-  "commands": {
-    "ask": [
-      {
-        "id": "gh-release",
+  "commands": [
+    {
+      "id": "gh-release",
+      "when": {
         "program": "gh",
         "subcommand": [["release", "create"], ["release", "new"]],
-        "reason": "publishes a release"
+        "unlessOnlyFlag": ["-h", "--help"]
       },
-      {
-        "id": "publish",
-        "program": [
-          "npm",
-          "bun",
-          "pnpm",
-          "yarn",
-          "cargo",
-          "gem"
-        ],
-        "subcommand": [
-          "publish",
-          "unpublish",
-          "push"
-        ],
-        "reason": "publishes a package"
+      "action": "ask",
+      "reason": "publishes a release",
+      "examples": {
+        "match": ["gh release create v1.0"],
+        "noMatch": ["gh release view create", "gh release create --help"]
       }
-    ]
-  }
+    },
+    {
+      "id": "publish",
+      "when": {
+        "program": ["npm", "bun", "pnpm", "yarn", "cargo", "gem"],
+        "subcommand": ["publish", "unpublish", "push"],
+        "unlessOnlyFlag": ["-h", "--help"]
+      },
+      "action": "ask",
+      "reason": "publishes a package",
+      "examples": {
+        "match": [
+          "npm publish",
+          "npm publish --dry-run",
+          "npm publish --tag --help",
+          "cargo publish --dry-run"
+        ],
+        "noMatch": [
+          "npm run publish",
+          "npm publish --help",
+          "npm --workspace pkg publish -h",
+          "cargo publish --help",
+          "pnpm publish --help"
+        ]
+      }
+    }
+  ]
 }

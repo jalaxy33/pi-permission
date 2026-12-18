@@ -1,94 +1,232 @@
 {
   "$schema": "../../schema.json",
   "description": "Damage that cannot be undone.",
-  "commands": {
-    "deny": [
-      {
-        "id": "git-history",
+  "commands": [
+    {
+      "id": "git-history",
+      "when": {
         "program": "git",
-        "reason": "rewrites history",
-        "terminate": true,
-        "subcommand": [
-          "filter-branch",
-          "filter-repo"
-        ]
+        "subcommand": ["filter-branch", "filter-repo"],
+        "unlessOnlyFlag": ["-h", "--help"]
       },
-      {
-        "id": "git-update-ref",
-        "program": "git",
-        "anyFlag": [
-          "-d",
-          "--delete"
+      "action": "deny",
+      "reason": "rewrites history",
+      "terminate": true,
+      "examples": {
+        "match": [
+          "git filter-branch -- --all",
+          "git filter-repo --path src",
+          "git filter-repo --path --help",
+          "git filter-branch -- --help"
         ],
-        "reason": "deletes refs",
-        "terminate": true,
-        "subcommand": [
-          "update-ref"
+        "noMatch": [
+          "git log --all",
+          "git filter-branch --help",
+          "git filter-repo --help",
+          "git -C repo filter-repo -h"
         ]
+      }
+    },
+    {
+      "id": "git-update-ref",
+      "when": {
+        "program": "git",
+        "anyFlag": ["-d", "--delete"],
+        "subcommand": ["update-ref"],
+        "unlessFlag": ["--help", "-h"]
       },
-      {
-        "id": "git-reflog",
+      "action": "deny",
+      "reason": "deletes refs",
+      "terminate": true,
+      "examples": {
+        "match": ["git update-ref -d refs/heads/topic", "git update-ref -m reason -d refs/heads/topic"],
+        "noMatch": [
+          "git update-ref refs/heads/topic HEAD",
+          "git update-ref -m -d refs/heads/topic HEAD",
+          "git update-ref -mdelete refs/heads/topic HEAD",
+          "git update-ref -d --help"
+        ]
+      }
+    },
+    {
+      "id": "git-reflog",
+      "when": {
         "program": "git",
         "subcommand": [["reflog", "expire"], ["reflog", "delete"], ["reflog", "drop"]],
         "unlessFlag": ["-n", "--dry-run"],
-        "reason": "removes the recovery log",
-        "terminate": true
+        "unlessOnlyFlag": ["-h", "--help"]
       },
-      {
-        "id": "git-gc-prune",
+      "action": "deny",
+      "reason": "removes the recovery log",
+      "terminate": true,
+      "examples": {
+        "match": ["git reflog expire --all"],
+        "noMatch": ["git reflog expire --all --dry-run", "git reflog expire --help", "git reflog delete -h"]
+      }
+    },
+    {
+      "id": "git-gc-prune",
+      "when": {
         "program": "git",
         "subcommand": ["gc"],
         "anyFlag": ["--prune=now", "--prune=0", "--prune=all"],
-        "reason": "drops unreachable objects for good",
-        "terminate": true
+        "unlessFlag": ["--help", "-h"]
+      },
+      "action": "deny",
+      "reason": "drops unreachable objects for good",
+      "terminate": true,
+      "examples": {
+        "match": ["git gc --prune=now"],
+        "noMatch": ["git gc --prune=never", "git gc --prune=now --help"]
       }
-    ],
-    "ask": [
-      {
-        "id": "dd-write",
-        "program": "dd",
-        "argvRegex": "(^|\\s)of=",
-        "reason": "raw device write"
-      },
-      {
-        "id": "mkfs",
-        "program": [
-          "mkfs",
-          "mkfs.*"
-        ],
-        "reason": "filesystem format"
-      },
-      {
-        "id": "wipefs",
+    },
+    {
+      "id": "dd-write",
+      "when": { "program": "dd", "argvRegex": "(^|\\s)of=" },
+      "action": "ask",
+      "reason": "writes directly to a named file or device",
+      "examples": {
+        "match": ["dd if=input.img of=backup.img", "dd if=input of=/dev/example"],
+        "noMatch": ["dd if=input.img count=1"],
+        "unknown": ["dd $(printf of=backup)"]
+      }
+    },
+    {
+      "id": "mkfs",
+      "when": { "program": "mkfs", "unlessFlag": ["--help", "--version"] },
+      "action": "ask",
+      "reason": "filesystem format",
+      "examples": {
+        "match": ["mkfs -V fixture.img", "mkfs fixture.img"],
+        "noMatch": ["fsck.ext4 fixture.img", "mkfs --version", "mkfs --help"]
+      }
+    },
+    {
+      "id": "mkfs-variant",
+      "when": { "program": "mkfs.*" },
+      "action": "ask",
+      "reason": "filesystem format",
+      "examples": { "match": ["mkfs.ext4 fixture.img"], "noMatch": ["mkfs-tool fixture.img"] }
+    },
+    {
+      "id": "wipefs",
+      "when": {
         "program": "wipefs",
-        "reason": "filesystem signature wipe"
+        "anyFlag": ["-a", "--all", "-o", "--offset"],
+        "unlessFlag": ["--help", "--version", "-h", "-V", "--no-act", "-n"]
       },
-      {
-        "id": "blkdiscard",
-        "program": "blkdiscard",
-        "reason": "block device discard"
-      },
-      {
-        "id": "fdisk-partition",
-        "program": "fdisk",
-        "unlessFlag": ["-l", "--list", "-x", "--list-details", "-s", "--getsz", "-h", "--help", "-V", "--version"],
-        "reason": "disk partitioning"
-      },
-      {
-        "id": "disk-partition",
-        "program": [
-          "cfdisk",
-          "sfdisk",
-          "parted",
-          "sgdisk"
+      "action": "ask",
+      "reason": "filesystem signature wipe",
+      "examples": {
+        "match": [
+          "wipefs -a fixture.img",
+          "wipefs -o 0x100 fixture.img",
+          "wipefs --offset=512 fixture.img",
+          "wipefs -a --backup fixture.img"
         ],
-        "reason": "disk partitioning"
-      },
-      {
-        "id": "shred",
-        "program": "shred",
-        "reason": "secure file overwrite"
+        "noMatch": [
+          "lsblk fixture.img",
+          "wipefs fixture.img",
+          "wipefs --json fixture.img",
+          "wipefs -a --no-act fixture.img",
+          "wipefs -na fixture.img",
+          "wipefs -a --help"
+        ]
       }
-    ]
-  }
+    },
+    {
+      "id": "blkdiscard",
+      "when": { "program": "blkdiscard", "unlessFlag": ["--help", "--version", "-h", "-V"] },
+      "action": "ask",
+      "reason": "block device discard",
+      "examples": {
+        "match": ["blkdiscard /dev/example"],
+        "noMatch": ["blkid fixture.img", "blkdiscard --version", "blkdiscard --help"]
+      }
+    },
+    {
+      "id": "fdisk-partition",
+      "when": {
+        "program": "fdisk",
+        "unlessFlag": ["-l", "--list", "-x", "--list-details", "-s", "--getsz", "-h", "--help", "-V", "--version"]
+      },
+      "action": "ask",
+      "reason": "disk partitioning",
+      "examples": { "match": ["fdisk fixture.img"], "noMatch": ["fdisk -l fixture.img"] }
+    },
+    {
+      "id": "disk-partition",
+      "when": {
+        "program": "cfdisk",
+        "unlessFlag": ["--help", "--version", "-h", "-V", "-r", "--read-only"]
+      },
+      "action": "ask",
+      "reason": "disk partitioning",
+      "examples": {
+        "match": ["cfdisk fixture.img"],
+        "noMatch": ["lsblk --list", "cfdisk --version", "cfdisk --help", "cfdisk -r fixture.img"]
+      }
+    },
+    {
+      "id": "sgdisk-partition",
+      "when": { "program": "sgdisk", "unlessOnlyFlag": ["--help", "-?", "--version", "-V"] },
+      "action": "ask",
+      "reason": "disk partitioning",
+      "examples": {
+        "match": ["sgdisk --zap-all fixture.img"],
+        "noMatch": ["lsblk --list", "sgdisk --version", "sgdisk --help"]
+      }
+    },
+    {
+      "id": "shred",
+      "when": { "program": "shred", "unlessFlag": ["--help", "--version"] },
+      "action": "ask",
+      "reason": "secure file overwrite",
+      "examples": {
+        "match": ["shred notes.txt", "shred -- --version", "shred --random-source --version notes.txt"],
+        "noMatch": ["shredder notes.txt", "shred --version", "shred --help"]
+      }
+    },
+    {
+      "id": "sfdisk-partition",
+      "when": {
+        "program": "sfdisk",
+        "unlessFlag": [
+          "-d",
+          "--dump",
+          "-J",
+          "--json",
+          "-g",
+          "--show-geometry",
+          "-l",
+          "--list",
+          "-F",
+          "--list-free",
+          "-s",
+          "--show-size",
+          "-T",
+          "--list-types",
+          "-V",
+          "--verify",
+          "-h",
+          "--help",
+          "-v",
+          "--version"
+        ]
+      },
+      "action": "ask",
+      "reason": "disk partitioning",
+      "examples": {
+        "match": ["sfdisk fixture.img", "sfdisk --delete fixture.img 1"],
+        "noMatch": ["sfdisk -l", "sfdisk --dump fixture.img", "sfdisk -J fixture.img"]
+      }
+    },
+    {
+      "id": "parted-partition",
+      "when": { "program": "parted", "unlessFlag": ["-l", "--list", "-h", "--help", "-v", "--version"] },
+      "action": "ask",
+      "reason": "disk partitioning",
+      "examples": { "match": ["parted fixture.img mklabel gpt"], "noMatch": ["parted --list"] }
+    }
+  ]
 }

@@ -44,6 +44,7 @@
   },
   "scripts": {
     "test": "bun test",
+    "audit": "bun test/audit.ts",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "bun run typecheck && bun test"
   },

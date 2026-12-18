@@ -10,7 +10,7 @@ item.config({ preset: "paranoid" });
 const config = item.load();
 
 function run(command: string): Verdict {
-  return decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts });
+  return decide(command, config.commands, config.defaultPermission.commands, { facts: config.facts });
 }
 
 function action(command: string): string {
@@ -42,7 +42,23 @@ describe("decide", () => {
 
   test("queries and previews leave the decision to the command default", () => {
     for (const command of [
-      "fdisk -l", "fdisk --list-details /dev/sda",
+      "fdisk -l", "fdisk --list-details /dev/sda", "sfdisk --dump disk.img", "parted --list", "wipefs disk.img",
+      "git commit --help", "git -C repo push -h", "git filter-repo --help", "git stash drop --help",
+      "sudo --help", "npm publish --help", "gh pr create --help", "xargs --version", "dropdb --help",
+      "terraform apply -help", "docker container exec --help", "kubectl exec --help", "bun x --help",
+      "mkfs --version", "shred --version", "blkdiscard --version", "cfdisk --version", "find . -name -delete",
+      "docker exec --help", "docker system prune --help", "docker compose down --volumes=false",
+      "kubectl apply -f plan.yaml --dry-run=server", "kubectl delete pod app --dry-run=client",
+      "helm uninstall demo --dry-run", "helm upgrade demo chart --dry-run=client",
+      "kubectl apply --prune --dry-run=client -f deploy/", "kubectl replace --force --help",
+      "rake -T db:reset", "rake -n db:drop", "prisma migrate reset --help", "sqlx db drop --help",
+      "bunx --version", "bunx --help",
+      "alembic -c app.ini current", "goose sqlite3 up status", "sqlx database --help", "manage.py migrate --plan",
+      "docker run --privileged=false image", "docker run image echo --privileged", "git checkout main --",
+      "git update-ref -m -d refs/heads/topic HEAD", "git tag -l --format=.env",
+      "sudo --version", "git commit --short", "git commit --porcelain", "git commit -z", "git rebase --show-current-patch",
+      "rsync -an --delete src/ dst/", "docker container inspect exec", "docker ps --format 'system prune'",
+      "redis-cli GET FLUSHDB", "bun run x", "git -C . checkout main", "truncate -s 1024 report-s0.txt",
       "git -C repo commit --dry-run -m msg", "git push --dry-run --force", "git push -n",
       "git add -fn file", "git clean -nf", "git clean --force --dry-run",
       "git reflog expire -n --all", "git reflog delete --dry-run HEAD@{0}", "git gc --prune=never",
@@ -75,7 +91,7 @@ describe("decide", () => {
       "git -C /repo reset --hard",
       "sh -lc 'git push origin main'",
       "bash -o pipefail -c 'git push origin main'",
-      "git restore .",
+      "git restore .", "git restore notes.txt", "git restore -SW .", "git restore --staged --worktree .",
       "git checkout -- src/a.ts",
       "git clean -fdx",
       "git branch -D feat",
@@ -150,7 +166,7 @@ describe("decide", () => {
       "git status",
       "git checkout main",
       "git checkout -b feature",
-      "git restore --staged .",
+      "git restore --staged .", "git restore -S .", "git restore --patch notes.txt",
       "git clean -n",
       "git reset HEAD file.ts",
       "git stash list",
@@ -204,6 +220,14 @@ describe("defaultPermission.commands", () => {
     expect(verdict.reasons).toEqual(["no command rule allows mytool"]);
   });
 
+  test("an earlier assignment or grant does not relabel a later fallback as a matching rule", () => {
+    for (const command of ["X=ok; echo ok", "git status && echo ok"]) {
+      const rules = { ...config.commands, allow: [{ id: "status", program: "git", subcommand: ["status"] }] };
+      const result = decide(command, rules, "ask");
+      expect([result.action, result.matched]).toEqual(["ask", false]);
+    }
+  });
+
   test("a matched rule keeps its own reason", () => {
     const verdict = decide("git push", config.commands, "ask");
     expect(verdict.action).toBe("ask");
@@ -233,7 +257,7 @@ describe("defaultPermission.commands", () => {
 
 describe("a word the shell builds", () => {
   const run = (command: string) =>
-    decide(command, config.commands, config.defaultPermission.commands, 0, { facts: config.facts });
+    decide(command, config.commands, config.defaultPermission.commands, { facts: config.facts });
 
   test("is asked about where a rule or a reader needs it", () => {
     // The word was deleted, so the subcommand rule could not decide.
@@ -257,7 +281,7 @@ describe("a word the shell builds", () => {
 
   test("is left to the default where the gate reads nothing", () => {
     const trace: TraceEntry[] = [];
-    const verdict = decide("echo $(date)", config.commands, config.defaultPermission.commands, 0, {
+    const verdict = decide("echo $(date)", config.commands, config.defaultPermission.commands, {
       facts: config.facts,
       trace: (entry) => trace.push(entry),
     });

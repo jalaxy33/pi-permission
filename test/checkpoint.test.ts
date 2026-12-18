@@ -9,7 +9,7 @@ item.config({ preset: "paranoid" });
 const paranoid = item.load();
 
 const action = (command: string) =>
-  decide(command, paranoid.commands, paranoid.defaultPermission.commands, 0, { facts: paranoid.facts.ask }).action;
+  decide(command, paranoid.commands, paranoid.defaultPermission.commands, { facts: paranoid.facts }).action;
 
 describe("a change is visible before it leaves the working tree", () => {
   test.each([
@@ -62,7 +62,7 @@ describe("the checkpoint pack belongs to the strictest level", () => {
     try {
       standard.config({ preset: "standard" });
       const config = standard.load();
-      const verdict = decide("gh pr create --fill", config.commands, config.defaultPermission.commands, 0, {
+      const verdict = decide("gh pr create --fill", config.commands, config.defaultPermission.commands, {
         facts: config.facts,
       });
       expect(verdict.action).toBe("allow");

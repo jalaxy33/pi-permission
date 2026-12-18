@@ -7,8 +7,8 @@ import type { OutsideCwdConfig, OutsideMode, OutsideRule, PathOp } from "./types
 
 /**
  * The guard has no opinion of its own: with no `outsideCwd` in any config it
- * does not gate anything. The shipped `rules/defaults.json` is what says `ask`,
- * and its allow list is what keeps `/tmp` and the cache directories quiet.
+ * does not gate anything. The shipped allow list takes effect only when
+ * a config selects ask or block.
  */
 export function compileOutside(config?: OutsideCwdConfig): OutsideRule {
   const patterns = config?.allowPaths ?? [];

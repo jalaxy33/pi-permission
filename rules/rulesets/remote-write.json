@@ -1,36 +1,86 @@
 {
   "$schema": "../../schema.json",
   "description": "Pushes refs, opens or merges pull requests, or deletes remote resources.",
-  "commands": {
-    "ask": [
-      {
-        "id": "git-push",
+  "commands": [
+    {
+      "id": "git-push",
+      "when": {
         "program": "git",
         "unlessFlag": ["-n", "--dry-run"],
-        "reason": "updates the remote",
-        "subcommand": [
-          "push"
-        ]
+        "subcommand": ["push"],
+        "unlessOnlyFlag": ["-h", "--help"]
       },
-      {
-        "id": "gh-pr",
+      "action": "ask",
+      "reason": "updates the remote",
+      "examples": {
+        "match": [
+          "git push origin main",
+          "git push",
+          "bash -c 'git push origin main'",
+          "env X=1 git push",
+          "git -C repo push",
+          "$DIR/git push",
+          "git push -o --help origin main",
+          "git push origin -- --help"
+        ],
+        "noMatch": [
+          "git push --dry-run origin main",
+          "git '$ACTION'",
+          "git log $(printf push)",
+          "git push --help",
+          "git -C work push -h",
+          "git -C repo --help push"
+        ],
+        "unknown": ["git $(printf push) origin main", "git \"$(printf push)\"", "git \"$ACTION\"", "$CMD push"]
+      }
+    },
+    {
+      "id": "gh-pr",
+      "when": {
         "program": "gh",
         "subcommand": [["pr", "create"], ["pr", "new"], ["pr", "merge"]],
-        "reason": "opens or merges a pull request"
+        "unlessOnlyFlag": ["-h", "--help"]
       },
-      {
-        "id": "gh-delete",
+      "action": "ask",
+      "reason": "opens or merges a pull request",
+      "examples": {
+        "match": ["gh pr merge 12", "gh pr create --dry-run", "gh pr create --title --help"],
+        "noMatch": ["gh pr view merge", "gh pr create --help", "gh -R org/repo pr merge -h"],
+        "unknown": ["gh pr $(printf view) 12"]
+      }
+    },
+    {
+      "id": "gh-delete",
+      "when": {
         "program": "gh",
         "subcommand": [
-          ["cache", "delete"], ["codespace", "delete"], ["cs", "delete"],
-          ["event", "subscription", "delete"], ["gist", "delete"], ["gpg-key", "delete"],
-          ["issue", "delete"], ["issue", "artifact", "delete"], ["label", "delete"],
-          ["project", "delete"], ["release", "delete"], ["repo", "delete"],
-          ["repo", "autolink", "delete"], ["repo", "deploy-key", "delete"],
-          ["run", "delete"], ["secret", "delete"], ["ssh-key", "delete"], ["variable", "delete"]
+          ["cache", "delete"],
+          ["codespace", "delete"],
+          ["cs", "delete"],
+          ["event", "subscription", "delete"],
+          ["gist", "delete"],
+          ["gpg-key", "delete"],
+          ["issue", "delete"],
+          ["issue", "artifact", "delete"],
+          ["label", "delete"],
+          ["project", "delete"],
+          ["release", "delete"],
+          ["repo", "delete"],
+          ["repo", "autolink", "delete"],
+          ["repo", "deploy-key", "delete"],
+          ["run", "delete"],
+          ["secret", "delete"],
+          ["ssh-key", "delete"],
+          ["variable", "delete"]
         ],
-        "reason": "deletes a remote resource"
+        "unlessOnlyFlag": ["-h", "--help"]
+      },
+      "action": "ask",
+      "reason": "deletes a remote resource",
+      "examples": {
+        "match": ["gh repo delete example/repo"],
+        "noMatch": ["gh repo view delete", "gh repo delete --help", "gh repo deploy-key delete -h"]
       }
-    ]
-  }
+    }
+  ]
 }

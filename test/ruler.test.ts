@@ -1,14 +1,4 @@
-/**
- * The ruler for this round: the config decides, the code does not.
- *
- * One side: an empty rule list with `defaultPermission: "allow"` must let
- * everything through. Other side: the shipped rulesets must keep gating the same
- * commands, and they must gate them with a rule, not with a code path.
- *
- * Every `test.failing` here is a case that is still decided in code. Once the
- * facts move into the config the test starts passing, Bun reports "marked as
- * failing but it passed", and `.failing` comes off.
- */
+/** The same facts are visible with no rules and gated by their own rules in paranoid. */
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { evaluate } from "../src/gate";
@@ -105,7 +95,9 @@ describe("the shipped rulesets still gate the same commands, with rules", () => 
   for (const call of facts) {
     test(`${call.label} is gated by a rule`, () => {
       expect(evaluate(shipped, call.tool, call.input, shippedWs.project).kind).toBe("prompt");
-      expect(traceOf(shipped, shippedWs.project, call).filter((entry) => entry.source.kind === "code")).toEqual([]);
+      expect(traceOf(shipped, shippedWs.project, call)).toContainEqual(expect.objectContaining({
+        source: { kind: "rule", section: "ask", id: `unreadable-${call.label}` },
+      }));
     });
   }
 

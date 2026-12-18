@@ -1,104 +1,192 @@
 {
   "$schema": "../../schema.json",
-  "description": "Runs a database migration.",
-  "commands": {
-    "ask": [
-      {
-        "id": "migrate-prisma",
+  "description": "Schema changes and migrations other than explicit database drops and resets.",
+  "commands": [
+    {
+      "id": "migrate-prisma",
+      "when": {
         "program": "prisma",
-        "subcommand": [
-          "migrate",
-          "db"
-        ],
-        "argvRegex": "\\b(deploy|dev|reset|push)\\b",
-        "reason": "changes the database schema"
+        "subcommand": [["migrate", "deploy"], ["migrate", "dev"], ["db", "push"]],
+        "unlessFlag": ["--help", "-h", "--force-reset"]
       },
-      {
-        "id": "migrate-alembic",
-        "program": "alembic",
-        "subcommand": [
-          "upgrade",
-          "downgrade",
-          "stamp"
-        ],
-        "reason": "changes the database schema"
-      },
-      {
-        "id": "migrate-rails",
-        "program": [
-          "rails",
-          "rake"
-        ],
-        "args": [
-          "db:migrate",
-          "db:rollback",
-          "db:reset",
-          "db:setup",
-          "db:seed"
-        ],
-        "reason": "changes the database schema"
-      },
-      {
-        "id": "migrate-goose",
-        "program": "goose",
-        "subcommand": [
-          "up",
-          "down",
-          "redo",
-          "reset"
-        ],
-        "reason": "changes the database schema"
-      },
-      {
-        "id": "migrate-sqlx",
-        "program": "sqlx",
-        "subcommand": [
-          "migrate"
-        ],
-        "args": [
-          "run",
-          "revert"
-        ],
-        "reason": "changes the database schema"
-      },
-      {
-        "id": "migrate-sqlx-database",
-        "program": "sqlx",
-        "subcommand": [
-          "database"
-        ],
-        "reason": "changes the database schema"
-      },
-      {
-        "id": "migrate-flyway",
-        "program": "flyway",
-        "subcommand": [
-          "migrate",
-          "undo",
-          "repair",
-          "clean"
-        ],
-        "reason": "changes the database schema"
-      },
-      {
-        "id": "migrate-knex",
-        "program": "knex",
-        "args": [
-          "migrate:latest",
-          "migrate:up",
-          "migrate:rollback",
-          "migrate:down"
-        ],
-        "reason": "changes the database schema"
-      },
-      {
-        "id": "migrate-django",
-        "program": "manage.py",
-        "subcommand": [
-          "migrate"
-        ],
-        "reason": "changes the database schema"
+      "action": "ask",
+      "reason": "changes the database schema",
+      "examples": {
+        "match": ["prisma migrate deploy", "prisma migrate dev", "prisma db push"],
+        "noMatch": [
+          "prisma migrate status",
+          "prisma migrate status --schema dev/schema.prisma",
+          "prisma migrate deploy --help",
+          "prisma db push -h",
+          "prisma migrate reset",
+          "prisma db push --force-reset"
+        ]
       }
-    ]
-  }
+    },
+    {
+      "id": "migrate-alembic",
+      "when": {
+        "program": "alembic",
+        "subcommand": ["upgrade", "downgrade", "stamp"],
+        "unlessFlag": ["--sql", "-h", "--help"]
+      },
+      "action": "ask",
+      "reason": "changes the database schema",
+      "examples": {
+        "match": [
+          "alembic upgrade head",
+          "alembic -c alembic.ini upgrade head",
+          "alembic --config=app.ini -n prod -x name=demo downgrade -1"
+        ],
+        "noMatch": [
+          "alembic current",
+          "alembic -c upgrade current",
+          "alembic upgrade head --sql",
+          "alembic stamp head --help"
+        ]
+      }
+    },
+    {
+      "id": "migrate-rails",
+      "when": {
+        "program": ["rails", "rake"],
+        "args": ["db:migrate", "db:rollback", "db:setup", "db:seed"],
+        "unlessFlag": ["-T", "--tasks", "-D", "--describe", "-P", "--prereqs", "-n", "--dry-run", "-h", "--help"]
+      },
+      "action": "ask",
+      "reason": "changes the database schema",
+      "examples": {
+        "match": ["rails db:migrate", "rake db:setup"],
+        "noMatch": ["rails db:migrate:status", "rails db:reset", "rake -T db:migrate"]
+      }
+    },
+    {
+      "id": "migrate-goose",
+      "when": {
+        "program": "goose",
+        "subcommand": ["up", "down", "redo", "reset", "up-to", "up-by-one", "down-to"],
+        "unlessFlag": ["-h", "-help", "--help", "-version", "--version"]
+      },
+      "action": "ask",
+      "reason": "changes the database schema",
+      "examples": {
+        "match": [
+          "goose up",
+          "goose sqlite3 ./foo.db up",
+          "goose -dir ./migrations sqlite3 ./foo.db up-by-one",
+          "goose postgres \"dbname=app sslmode=disable\" up-to 42",
+          "goose postgres \"$DATABASE_URL\" down-to 7",
+          "goose --dir migrations sqlite3 db.sqlite up"
+        ],
+        "noMatch": [
+          "goose status",
+          "goose sqlite3 up status",
+          "goose -dir up status",
+          "goose sqlite3 app.db create up sql",
+          "goose sqlite3 app.db -table up status"
+        ]
+      }
+    },
+    {
+      "id": "migrate-sqlx",
+      "when": {
+        "program": "sqlx",
+        "subcommand": [["migrate", "run"], ["migrate", "revert"]],
+        "unlessOnlyFlag": ["-h", "--help"]
+      },
+      "action": "ask",
+      "reason": "changes the database schema",
+      "examples": {
+        "match": ["sqlx migrate run"],
+        "noMatch": [
+          "sqlx migrate info",
+          "sqlx migrate info --source run",
+          "sqlx migrate run --help",
+          "sqlx migrate revert -h"
+        ]
+      }
+    },
+    {
+      "id": "migrate-sqlx-database",
+      "when": {
+        "program": "sqlx",
+        "subcommand": [["database", "create"], ["database", "setup"], ["db", "create"], ["db", "setup"]],
+        "unlessFlag": ["-h", "--help"]
+      },
+      "action": "ask",
+      "reason": "creates or initializes the database",
+      "examples": {
+        "match": ["sqlx database create", "sqlx db setup", "sqlx database setup"],
+        "noMatch": [
+          "sqlx --version",
+          "sqlx database --help",
+          "sqlx database help",
+          "sqlx database create --help",
+          "sqlx database drop",
+          "sqlx db reset"
+        ]
+      }
+    },
+    {
+      "id": "migrate-flyway",
+      "when": {
+        "program": "flyway",
+        "subcommand": ["migrate", "undo", "repair"],
+        "unlessOnlyFlag": ["-help", "--help"]
+      },
+      "action": "ask",
+      "reason": "changes the database schema",
+      "examples": {
+        "match": ["flyway migrate"],
+        "noMatch": ["flyway info", "flyway migrate -help", "flyway clean"]
+      }
+    },
+    {
+      "id": "migrate-knex",
+      "when": {
+        "program": "knex",
+        "args": ["migrate:latest", "migrate:up", "migrate:rollback", "migrate:down"]
+      },
+      "action": "ask",
+      "reason": "changes the database schema",
+      "examples": { "match": ["knex migrate:latest"], "noMatch": ["knex migrate:list"] }
+    },
+    {
+      "id": "migrate-django",
+      "when": {
+        "program": ["manage.py", "django-admin"],
+        "subcommand": ["migrate"],
+        "unlessFlag": ["--plan", "--check", "-h", "--help"]
+      },
+      "action": "ask",
+      "reason": "changes the database schema",
+      "examples": {
+        "match": ["manage.py migrate", "django-admin migrate"],
+        "noMatch": ["manage.py showmigrations", "manage.py migrate --plan", "manage.py migrate --check"]
+      }
+    },
+    {
+      "id": "migrate-django-python",
+      "when": {
+        "program": ["python", "python3", "python3.*"],
+        "subcommand": [["manage.py", "migrate"], ["./manage.py", "migrate"]],
+        "unlessFlag": ["-c", "-m", "--plan", "--check", "-h", "--help"]
+      },
+      "action": "ask",
+      "reason": "changes the database schema",
+      "examples": {
+        "match": [
+          "python manage.py migrate",
+          "python3 ./manage.py migrate apps",
+          "python3.12 manage.py migrate --database default"
+        ],
+        "noMatch": [
+          "python manage.py migrate --plan",
+          "python manage.py showmigrations",
+          "python -c 'print(1)' manage.py migrate",
+          "python script.py manage.py migrate"
+        ]
+      }
+    }
+  ]
 }

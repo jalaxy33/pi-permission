@@ -6,6 +6,7 @@ import { isRuntimeWord, RUNTIME_WORD, visible } from "./tokenize";
 
 export interface Args {
   program: string;
+  programIndex: number;
   positional: string[];
   /** Leading positionals, ending at a separator or with the first unknown word. */
   prefix: string[];
@@ -14,9 +15,11 @@ export interface Args {
   unclassifiedValues: string[];
   /** Flags whose values the shell builds, not unknown positional words. */
   runtimeOptions: string[];
-  /** A runtime word before -- that is not a known option's value. */
+  /** A runtime word in option position, not an option value or a forwarded argument. */
   couldBeFlag: boolean;
   flags: Set<string>;
+  /** Final literal flag directly after the last positional (or the program). */
+  trailingFlag?: string;
   /** The argv as text, with a runtime word written `$(…)`. */
   joined: string;
   /**
@@ -36,18 +39,38 @@ export function programWordIndex(argv: string[]): number {
   return -1;
 }
 
-function programOf(argv: string[]): { program: string; index: number } | undefined {
-  for (let i = 0; i < argv.length; i++) {
-    const token = argv[i] as string;
-    if (ASSIGNMENT.test(token)) continue;
-    return { program: normalizeProgram(token), index: i };
+function readSwitch(groups: string[][], token: string, flags: Set<string>): boolean {
+  const equals = token.indexOf("=");
+  const name = equals < 0 ? token : token.slice(0, equals);
+  const group = groups.find((names) => names.includes(name));
+  if (!group) return false;
+  const enabled = equals < 0 || group.includes(token) || /^(?:true|t|1)$/i.test(token.slice(equals + 1));
+  for (const alias of group) {
+    if (alias.includes("=")) continue;
+    for (const flag of flags) {
+      if (flag === alias || flag.startsWith(alias + "=")) flags.delete(flag);
+    }
+    if (alias.startsWith("--")) flags.delete(alias.slice(2));
+    if (enabled) {
+      flags.add(alias);
+      if (alias.startsWith("--")) flags.add(alias.slice(2));
+    }
   }
-  return undefined;
+  if (equals >= 0) flags.add(token);
+  return true;
+}
+
+/** Options before a verb may have values, but no operand may follow the verb. */
+export function onlyFlag(args: Args, verbLength: number): string | undefined {
+  return args.positional.length === verbLength && args.dynamic.length === args.runtimeOptions.length
+    ? args.trailingFlag
+    : undefined;
 }
 
 export function parseArgs(argv: string[]): Args | undefined {
-  const head = programOf(argv);
-  if (!head) return undefined;
+  const programIndex = programWordIndex(argv);
+  if (programIndex === -1) return undefined;
+  const program = normalizeProgram(argv[programIndex]);
 
   const positional: string[] = [];
   const flags = new Set<string>();
@@ -56,15 +79,24 @@ export function parseArgs(argv: string[]): Args | undefined {
   const files: Args["files"] = [];
   const unclassifiedValues: string[] = [];
   let prefix: string[] | undefined;
+  let lastOperand = programIndex;
+  let trailingFlag: string | undefined;
   let afterDoubleDash = false;
   let couldBeFlag = false;
+  let table = tableOf(program);
+  let subcommands = table?.subcommands;
 
-  for (let i = head.index + 1; i < argv.length; i++) {
+  for (let i = programIndex + 1; i < argv.length; i++) {
     const token = argv[i] as string;
     if (isRuntimeWord(token)) {
       dynamic.push(i);
+      if (!afterDoubleDash && token.startsWith("-") && token.endsWith("=" + RUNTIME_WORD)) {
+        runtimeOptions.push(token.slice(0, token.indexOf("=")));
+        continue;
+      }
       if (!afterDoubleDash) couldBeFlag = true;
       prefix ??= [...positional, RUNTIME_WORD];
+      subcommands = undefined;
       continue;
     }
     if (afterDoubleDash) {
@@ -72,13 +104,24 @@ export function parseArgs(argv: string[]): Args | undefined {
       continue;
     }
     if (token === "--") {
+      if (table?.expressionAfterSeparator) continue;
       if (positional.length > 0) prefix ??= positional.slice();
       afterDoubleDash = true;
       continue;
     }
     if (token.startsWith("-")) {
-      const table = tableOf(head.program, (prefix ?? positional)[0]);
+      // A flag used as an option value was consumed by the previous iteration.
+      if (i === argv.length - 1 && i === lastOperand + 1 && token !== "-") trailingFlag = token;
+      const verb = table?.verbFlags?.[token];
+      if (verb && !prefix && positional.length === 0) {
+        flags.add(token);
+        if (token.startsWith("--")) flags.add(token.slice(2));
+        positional.push(verb);
+        afterDoubleDash = true;
+        continue;
+      }
       const expanded = expandOption(table, token);
+      if (table?.switches && readSwitch(table.switches, expanded, flags)) continue;
       const option = readOption(table, expanded);
       const op = option && table?.files?.[option.flag];
       const text = option && table?.text?.includes(option.flag);
@@ -100,6 +143,7 @@ export function parseArgs(argv: string[]): Args | undefined {
         for (const letter of option.letters) flags.add(letter);
         const value = option.takesWord ? argv[++i] : option.inline;
         if (op && value !== undefined) files.push({ path: value, op });
+        if (text && value !== undefined && !isRuntimeWord(value)) flags.add(`${option.flag}=${value}`);
         if (option.takesWord && value !== undefined && isRuntimeWord(value)) {
           dynamic.push(i);
           runtimeOptions.push(option.flag);
@@ -107,18 +151,31 @@ export function parseArgs(argv: string[]): Args | undefined {
         continue;
       }
       if (/^-[A-Za-z0-9]+$/.test(token)) {
-        for (const letter of token.slice(1)) flags.add(`-${letter}`);
+        for (const letter of token.slice(1)) {
+          flags.add(`-${letter}`);
+          for (const implied of table?.implies?.[`-${letter}`] ?? []) flags.add(implied);
+        }
       }
       continue;
     }
+    lastOperand = i;
     positional.push(token);
+    if (subcommands && Object.hasOwn(subcommands, token)) {
+      table = subcommands[token];
+      subcommands = table.subcommands;
+    } else {
+      subcommands = undefined;
+      if (table?.stopAtOperand) afterDoubleDash = true;
+    }
   }
 
   return {
-    program: head.program,
+    program,
+    programIndex,
     positional,
     prefix: prefix ?? positional,
     flags,
+    trailingFlag,
     files,
     unclassifiedValues,
     joined: visible(argv).join(" "),

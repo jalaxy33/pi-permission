@@ -54,18 +54,26 @@ function project(name: string, config?: unknown) {
 }
 
 const kind = (decision: { kind: string }) => decision.kind;
+const readExample = (path: string) => ({ match: [{ op: "read", path }] });
+const askEnv = {
+  paths: [{ id: "secrets-env", when: { patterns: [".env"] }, action: "ask", examples: readExample(".env") }],
+};
 
 // ---------------------------------------------------------------- path rules
 {
   const p = project("paths", {
     preset: "cautious",
     paths: [
-      { id: "yml", patterns: ["config/*.yml"], action: "ask" },
-      { id: "deploy", patterns: ["deploy/**"], action: "ask" },
-      { id: "home-secret", patterns: ["~/precious.txt"] },
-      { id: "fixture", patterns: ["test/fixtures/*.json"], action: "deny", ops: ["write", "delete"], onlyIfExists: true },
-      { id: "ask-first", patterns: ["sub/deep.txt"], action: "ask" },
-      { id: "block-second", patterns: ["sub/deep.txt"] },
+      { id: "yml", when: { patterns: ["config/*.yml"] }, action: "ask", examples: readExample("config/prod.yml") },
+      { id: "deploy", when: { patterns: ["deploy/**"] }, action: "ask", examples: readExample("deploy/a/b/k8s.yml") },
+      { id: "home-secret", when: { patterns: ["~/precious.txt"] }, action: "deny", examples: readExample("~/precious.txt") },
+      {
+        id: "fixture", action: "deny",
+        when: { patterns: ["test/fixtures/*.json"], ops: ["write", "delete"], onlyIfExists: true },
+        examples: { match: [{ op: "write", path: "test/fixtures/cart.json" }] },
+      },
+      { id: "ask-first", when: { patterns: ["sub/deep.txt"] }, action: "ask", examples: readExample("sub/deep.txt") },
+      { id: "block-second", when: { patterns: ["sub/deep.txt"] }, action: "deny", examples: readExample("sub/deep.txt") },
     ],
   });
 
@@ -99,7 +107,7 @@ const kind = (decision: { kind: string }) => decision.kind;
   const p = project("cd", {
     preset: "cautious",
     outsideCwd: { mode: "ask" },
-    paths: [{ id: "relative", patterns: ["sub/deep.txt"], action: "ask" }],
+    paths: [{ id: "relative", when: { patterns: ["sub/deep.txt"] }, action: "ask", examples: readExample("sub/deep.txt") }],
   });
   check("c1 relative rule resolves through cd", kind(p.bash("cd sub && cat deep.txt")) === "prompt");
   check("c2 same file by another route", kind(p.bash("cd sub && cat ../sub/deep.txt")) === "prompt");
@@ -113,7 +121,7 @@ const kind = (decision: { kind: string }) => decision.kind;
   const p = project("path-defaults", {
     preset: "minimal",
     defaultPermission: { commands: "allow", paths: "deny" },
-    paths: [{ id: "workspace", patterns: ["**"], action: "allow" }],
+    paths: [{ id: "workspace", when: { patterns: ["**"] }, action: "allow", examples: readExample("notes.txt") }],
   });
   check("d1 an allow rule keeps a path readable", kind(p.run("read", { path: "notes.txt" })) === "allow");
   check("d2 the workspace wildcard covers a nested file", kind(p.run("read", { path: "lib/app.ts" })) === "allow");
@@ -123,7 +131,7 @@ const kind = (decision: { kind: string }) => decision.kind;
   const ask = project("path-ask", {
     preset: "minimal",
     defaultPermission: { commands: "allow", paths: "ask" },
-    paths: [{ id: "workspace", patterns: ["**"], action: "allow" }],
+    paths: [{ id: "workspace", when: { patterns: ["**"] }, action: "allow", examples: readExample("notes.txt") }],
   });
   check("d5 the workspace wildcard stays quiet", kind(ask.run("read", { path: join(ask.proj, "lib", "app.ts") })) === "allow");
   const unlisted = ask.run("read", { path: join(work, "unlisted.txt") });
@@ -197,7 +205,7 @@ const kind = (decision: { kind: string }) => decision.kind;
   const decision = ask.bash("mytool --x a");
   check("f1 an unmatched program prompts", decision.kind === "prompt" && decision.title === "Unmatched command", decision);
   check("f2 the same command asks again", ask.bash("mytool --x a").kind === "prompt");
-  check("f4 a matched ask keeps its own title", ask.bash("sudo ls").kind === "prompt" && (ask.bash("sudo ls") as { title: string }).title === "Dangerous command");
+  check("f4 a matched ask keeps its own title", ask.bash("sudo ls").kind === "prompt" && (ask.bash("sudo ls") as { title: string }).title === "Confirm command");
 
   const deny = project("command-deny", { preset: "standard", defaultPermission: { commands: "deny", paths: "allow" } });
   check("f5 an unmatched program is blocked", kind(deny.bash("mytool")) === "block");
@@ -289,7 +297,7 @@ async function harness(
 }
 
 {
-  const h = await harness("prompt-session", { paths: [{ id: "secrets-env", patterns: [".env"], action: "ask" }] }, { hasUI: true, keys: ["y", "n"] });
+  const h = await harness("prompt-session", askEnv, { hasUI: true, keys: ["y", "n"] });
   await h.start();
   check("u1 y allows once", (await h.call("read", { path: join(work, "prompt-session", ".env") })) === undefined);
   const again = await h.call("read", { path: join(work, "prompt-session", ".env") });
@@ -301,7 +309,7 @@ async function harness(
 }
 
 {
-  const h = await harness("prompt-once", { paths: [{ id: "secrets-env", patterns: [".env"], action: "ask" }] }, { hasUI: true, keys: ["y", "\u001b"] });
+  const h = await harness("prompt-once", askEnv, { hasUI: true, keys: ["y", "\u001b"] });
   await h.start();
   check("u6 y allows once", (await h.call("read", { path: join(work, "prompt-once", ".env") })) === undefined);
   const second = await h.call("read", { path: join(work, "prompt-once", ".env") });
@@ -310,7 +318,7 @@ async function harness(
 }
 
 {
-  const h = await harness("prompt-stop", { paths: [{ id: "secrets-env", patterns: [".env"], action: "ask" }] }, { hasUI: true, keys: ["s"] });
+  const h = await harness("prompt-stop", askEnv, { hasUI: true, keys: ["s"] });
   await h.start();
   const stopped = await h.call("read", { path: join(work, "prompt-stop", ".env") });
   check("u9 s denies and stops", stopped?.block === true && stopped.reason?.includes("stopped") === true, stopped);
@@ -318,7 +326,7 @@ async function harness(
 }
 
 {
-  const h = await harness("prompt-rpc", { paths: [{ id: "secrets-env", patterns: [".env"], action: "ask" }] }, { hasUI: true, mode: "rpc", keys: ["Allow once", "Deny"] });
+  const h = await harness("prompt-rpc", askEnv, { hasUI: true, mode: "rpc", keys: ["Allow once", "Deny"] });
   await h.start();
   check("u11 rpc allows through select", (await h.call("read", { path: join(work, "prompt-rpc", ".env") })) === undefined);
   const second = await h.call("read", { path: join(work, "prompt-rpc", ".env") });
@@ -327,7 +335,7 @@ async function harness(
 }
 
 {
-  const h = await harness("prompt-noui", { paths: [{ id: "secrets-env", patterns: [".env"], action: "ask" }] }, { hasUI: false });
+  const h = await harness("prompt-noui", askEnv, { hasUI: false });
   await h.start();
   const blocked = await h.call("read", { path: join(work, "prompt-noui", ".env") });
   check("u14 no UI fails closed", blocked?.block === true, blocked);
@@ -356,7 +364,8 @@ async function harness(
   check("u23 /permission shows defaults", line.includes("defaults: commands=allow, paths=allow"), line);
 
   await h.reload();
-  check("u24 reload reports the rule count", h.notes.some((note) => note.includes("rules loaded")), h.notes);
+  const counts = line.split(" · ")[1]?.split("\n")[0];
+  check("u24 reload counts the same rules as /permission", h.notes.at(-1) === `pi-permission: loaded ${counts}`, h.notes);
 }
 
 console.log(failures === 0 ? "all checks passed" : `${failures} checks failed`);

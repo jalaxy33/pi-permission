@@ -1,46 +1,103 @@
 {
   "$schema": "../../schema.json",
   "description": "Records local changes: a forced add, a commit or an annotated tag.",
-  "commands": {
-    "ask": [
-      {
-        "id": "git-commit",
+  "commands": [
+    {
+      "id": "git-commit",
+      "when": {
         "program": "git",
-        "unlessFlag": ["--dry-run"],
-        "reason": "creates a commit",
-        "subcommand": [
-          "commit"
-        ]
+        "unlessFlag": ["--dry-run", "--short", "--porcelain", "--long", "-z", "--null"],
+        "subcommand": ["commit"],
+        "unlessOnlyFlag": ["-h", "--help"]
       },
-      {
-        "id": "git-add",
+      "action": "ask",
+      "reason": "creates a commit",
+      "examples": {
+        "match": [
+          "git commit -m demo",
+          "git -C repo commit -m demo",
+          "git commit --amend",
+          "git commit -n",
+          "git commit -m --short",
+          "git commit --porcelain --no-porcelain",
+          "git commit -z --no-null",
+          "git commit -m --help",
+          "git commit --message -h",
+          "git commit -- --help"
+        ],
+        "noMatch": [
+          "git commit --dry-run",
+          "git commit --short",
+          "git commit --porcelain",
+          "git commit --long",
+          "git commit -z",
+          "git commit --null",
+          "git commit --help",
+          "git -C repo commit -h",
+          "bash -c 'git commit --help'",
+          "git --help commit",
+          "git --version commit"
+        ],
+        "unknown": ["git $(printf commit)"]
+      }
+    },
+    {
+      "id": "git-add",
+      "when": {
         "program": "git",
-        "subcommand": [
-          "add"
-        ],
-        "anyFlag": [
-          "-f",
-          "--force"
-        ],
-        "unlessFlag": ["-n", "--dry-run"],
-        "reason": "stages a file .gitignore excludes"
+        "subcommand": ["add"],
+        "anyFlag": ["-f", "--force"],
+        "unlessFlag": ["-n", "--dry-run", "--help", "-h"]
       },
-      {
-        "id": "git-tag-annotated",
+      "action": "ask",
+      "reason": "stages a file .gitignore excludes",
+      "examples": {
+        "match": ["git add -f build.log", "git add -f -- --help"],
+        "noMatch": ["git add -fn build.log", "git add -f --help"]
+      }
+    },
+    {
+      "id": "git-tag-annotated",
+      "when": {
         "program": "git",
-        "subcommand": [
-          "tag"
-        ],
+        "subcommand": ["tag"],
         "anyFlag": [
           "-a",
           "-s",
           "-m",
           "--annotate",
           "--sign",
-          "--message"
+          "--message",
+          "-F",
+          "--file",
+          "-u",
+          "--local-user",
+          "--trailer"
         ],
-        "reason": "names a point in history"
+        "unlessFlag": ["--help", "-h"]
+      },
+      "action": "ask",
+      "reason": "creates an annotated or signed tag",
+      "examples": {
+        "match": [
+          "git tag -a v1 -m release",
+          "git tag -F notes.txt v1",
+          "git tag -Fnotes.txt v1",
+          "git tag --file=notes.txt v1",
+          "git tag -u signer v1",
+          "git tag --local-user=signer v1",
+          "git tag --trailer Release=demo v1",
+          "git tag -m\"two words\" v1",
+          "git tag --message --help v1"
+        ],
+        "noMatch": [
+          "git tag --list",
+          "git tag --list -n3",
+          "git tag --list --sort=-taggerdate",
+          "git tag -l --format=\"%(refname)\"",
+          "git tag -a --help"
+        ]
       }
-    ]
-  }
+    }
+  ]
 }

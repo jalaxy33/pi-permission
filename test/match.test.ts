@@ -8,7 +8,7 @@ function matches(rule: Rule, command: string): boolean {
   expect(compiled.warnings).toEqual([]);
   const args = parseArgs(command.split(" "));
   if (!args) throw new Error(`cannot parse ${command}`);
-  return matchRule(compiled.rules[0] as any, args);
+  return matchRule(compiled.rules[0]!, args) === "match";
 }
 
 describe("compileRules", () => {
@@ -54,6 +54,20 @@ describe("matchRule", () => {
     const rule: Rule = { id: "reset", program: "git", args: ["reset"], allFlags: ["--hard"] };
     expect(matches(rule, "git reset --hard")).toBe(true);
     expect(matches(rule, "git reset --soft")).toBe(false);
+  });
+
+  test("a sole flag exclusion requires the entire tail of the matched verb", () => {
+    const rule: Rule = {
+      id: "review", program: "git", subcommand: ["commit", ["stash", "drop"]], unlessOnlyFlag: ["--help"],
+    };
+    for (const command of ["git commit --help", "git -C repo commit --help", "git stash drop --help"]) {
+      expect(matches(rule, command)).toBe(false);
+      expect(matches({ ...rule, unlessOnlyFlag: undefined }, command)).toBe(true);
+    }
+    for (const command of [
+      "git commit -m --help", "git commit -- --help", "git commit --help file",
+      "git commit --amend --help", "git stash drop topic --help",
+    ]) expect(matches(rule, command)).toBe(true);
   });
 
   test("rejects when unlessFlag is present", () => {

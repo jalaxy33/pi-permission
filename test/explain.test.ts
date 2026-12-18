@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { explain, formatExplanation, sourceLabel } from "../src/explain";
+import { join } from "node:path";
+import { explain, formatExplanation, promptDetail, sourceLabel } from "../src/explain";
 import { evaluate } from "../src/gate";
 import { cleanup, workspace } from "./support";
 
@@ -48,6 +49,83 @@ describe("explain explains the decision it reports", () => {
     expect(explanation.composition.rulesets.map((entry) => entry.id)).toEqual(config.rulesets.map((entry) => entry.id));
   });
 
+  test("two calls of the same program keep separate targets even when the flat path list is identical", () => {
+    const remove = (name: string) => ({ op: "delete", path: join(item.project, name) });
+    for (const [command, first, second] of [
+      ["rm -r -- cache logs && rm -- notes", ["cache", "logs"], ["notes"]],
+      ["rm -r -- cache && rm -- logs notes", ["cache"], ["logs", "notes"]],
+    ] as const) {
+      const result = explain(config, "bash", { command }, item.project);
+      expect(result.verdict).toBe("prompt");
+      const calls = result.trace.filter((entry) => entry.where === "command" && entry.subject === "rm");
+      expect(calls.map((entry) => [entry.action, entry.targets])).toEqual([
+        ["ask", first.map(remove)],
+        ["allow", second.map(remove)],
+      ]);
+    }
+  });
+
+  test("a wrapped command in a nested shell owns its redirects, not adjacent commands", () => {
+    const command = "cd work && sh -c 'env A=1 rm -r -- cache > ../clean.log' && test ! -e cache";
+    const result = explain(config, "bash", { command }, item.project);
+    const hit = result.trace.find((entry) => entry.source.kind === "rule" && entry.source.id === "rm-recursive");
+    expect(hit?.targets).toEqual([
+      { op: "write", path: join(item.project, "clean.log") },
+      { op: "delete", path: join(item.project, "work/cache") },
+    ]);
+    expect(formatExplanation(result, command)).toContain(`delete "${join(item.project, "work/cache")}"`);
+  });
+
+  test("showing a target does not turn a variable into a path under the working directory", () => {
+    const command = 'rm -r -- "$DEST"';
+    const result = explain(config, "bash", { command }, item.project);
+    const hit = result.trace.find((entry) => entry.subject === "rm");
+    expect(hit?.targets).toEqual([{ op: "delete", path: "$DEST", unresolved: true }]);
+    expect(formatExplanation(result, command)).toContain('delete (unresolved) "$DEST"');
+  });
+
+  test("the same shell body reached from two directories shows both sets of targets", () => {
+    const command = `D=one; cd "$D" && sh -c 'rm -r cache' && cd ../two && sh -c 'rm -r cache'`;
+    const result = explain(config, "bash", { command }, item.project);
+    const deletes = result.trace.filter((entry) => entry.subject === "rm").flatMap((entry) => entry.targets ?? []);
+    expect(deletes).toEqual(["one", "two"].map((dir) => ({ op: "delete", path: join(item.project, dir, "cache") })));
+  });
+
+  test("unresolved operands are reported without inventing new path decisions", () => {
+    const command = 'rm -r -- cache "$(printf other)" missing/*';
+    const result = explain(config, "bash", { command }, item.project);
+    const detail = promptDetail(result.trace);
+    expect(detail).toContain(`delete "${join(item.project, "cache")}"`);
+    expect(detail).toContain('delete (unresolved) "$(…)"');
+    expect(detail).toContain('delete (unresolved) "missing/*"');
+    expect(result.trace.filter((entry) => entry.where === "paths")).toHaveLength(1);
+  });
+
+  test("a fragment left by the shell is not displayed as a complete directory to delete", () => {
+    const command = "rm -r -- work/$(printf child) notes";
+    const result = explain(config, "bash", { command }, item.project);
+    const detail = promptDetail(result.trace);
+    expect(detail).toContain('delete (unresolved) "work/"');
+    expect(detail).toContain(`delete "${join(item.project, "notes")}"`);
+    expect(detail).not.toContain(`delete "${join(item.project, "work")}"`);
+  });
+
+  test("a path-like ref is not presented as a known file read", () => {
+    const command = "git push origin topic/preview";
+    const result = explain(config, "bash", { command }, item.project);
+    expect(formatExplanation(result, command)).toContain("possible path");
+    expect(promptDetail(result.trace)).toBeUndefined();
+  });
+
+  test("a short preview keeps uncertain targets, the script preview and the full trace", () => {
+    const result = explain(config, "bash", { command: 'rm -r a b c d e "$DEST"' }, item.project);
+    const detail = promptDetail(result.trace, "script preview");
+    expect(detail).toContain('delete (unresolved) "$DEST"');
+    expect(detail).toContain("… 2 more");
+    expect(detail).toEndWith("script preview");
+    expect(result.trace.find((entry) => entry.subject === "rm")?.targets).toHaveLength(6);
+  });
+
   test("a prompt carries the trace that led to it", () => {
     const explanation = explain(config, "bash", { command: "git push" }, item.project);
     expect(explanation.verdict).toBe("prompt");
@@ -68,7 +146,6 @@ describe("source labels are stable tokens", () => {
   test.each([
     [{ kind: "rule", section: "ask", id: "git-push" }, "rule:ask:git-push"],
     [{ kind: "default", scope: "commands" }, "default:commands"],
-    [{ kind: "code", label: "hazard" }, "code:hazard"],
     [{ kind: "fact", fact: "runner-operand" }, "fact:runner-operand"],
     [{ kind: "fatal" }, "fatal"],
   ] as const)("%o is %s", (source, label) => {

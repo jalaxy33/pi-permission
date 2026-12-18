@@ -1,40 +1,41 @@
 {
   "$schema": "../../schema.json",
   "description": "Programs that run another command in a way the gate cannot peel.",
-  "commands": {
-    "ask": [
-      {
-        "id": "exec-env",
-        "program": "env",
-        "positionalCount": { "min": 1 },
-        "unlessFlag": ["-S", "--split-string"],
-        "reason": "env may run a command the gate cannot read"
-      },
-      {
-        "id": "exec-env-split",
-        "program": "env",
-        "anyFlag": ["-S", "--split-string"],
-        "reason": "env builds a command from a string"
-      },
-      {
-        "id": "exec-command",
-        "program": "command",
-        "unlessFlag": ["-v", "-V"],
-        "reason": "runs a command the gate cannot read"
-      },
-      {
-        "id": "exec-relay",
-        "program": [
-          "builtin",
-          "exec",
-          "eval",
-          "source",
-          "."
-        ],
-        "reason": "runs a command the gate cannot read"
-      },
-      {
-        "id": "exec-wrapper",
+  "commands": [
+    {
+      "id": "exec-env",
+      "when": { "program": "env", "positionalCount": { "min": 1 }, "unlessFlag": ["-S", "--split-string"] },
+      "action": "ask",
+      "reason": "env may run a command the gate cannot read",
+      "examples": {
+        "match": ["env -i ls", "env -u FOO ls"],
+        "noMatch": ["env -u LANG", "env -uFOO", "env --unset FOO"]
+      }
+    },
+    {
+      "id": "exec-env-split",
+      "when": { "program": "env", "anyFlag": ["-S", "--split-string"] },
+      "action": "ask",
+      "reason": "env builds a command from a string",
+      "examples": { "match": ["env -S 'echo hello'"], "noMatch": ["env -i"] }
+    },
+    {
+      "id": "exec-command",
+      "when": { "program": "command", "unlessFlag": ["-v", "-V"], "unlessOnlyFlag": ["--help"] },
+      "action": "ask",
+      "reason": "runs a command the gate cannot read",
+      "examples": { "match": ["LC_ALL=C command echo ok"], "noMatch": ["command -v ls", "command --help"] }
+    },
+    {
+      "id": "exec-relay",
+      "when": { "program": ["builtin", "exec", "eval", "source", "."] },
+      "action": "ask",
+      "reason": "runs a command the gate cannot read",
+      "examples": { "match": ["eval 'echo ready'"], "noMatch": ["echo ready"] }
+    },
+    {
+      "id": "exec-wrapper",
+      "when": {
         "program": [
           "time",
           "nice",
@@ -52,42 +53,77 @@
           "script",
           "expect"
         ],
-        "reason": "wraps a command the gate cannot read"
+        "unlessOnlyFlag": ["--help", "--version"]
       },
-      {
-        "id": "exec-applet",
-        "program": "busybox",
-        "reason": "runs an applet the gate cannot read"
-      },
-      {
-        "id": "exec-shell-host",
-        "program": [
-          "pwsh",
-          "powershell",
-          "osascript",
-          "cmd"
-        ],
-        "reason": "runs code the gate cannot parse"
-      },
-      {
-        "id": "exec-bun-runner",
-        "program": "bun",
-        "args": [
-          "x"
-        ],
-        "reason": "runs a downloaded package"
-      },
-      {
-        "id": "exec-awk-system",
-        "program": [
-          "awk",
-          "gawk",
-          "mawk",
-          "nawk"
-        ],
-        "argvRegex": "system\\s*\\(|\\|\\s*(sh|bash|getline)",
-        "reason": "runs shell commands from the awk script"
+      "action": "ask",
+      "reason": "wraps a command the gate cannot read",
+      "examples": {
+        "match": ["time -o result.txt ls", "watch app --help", "time -o log tool --version"],
+        "noMatch": ["date", "timeout --help", "watch --version", "nice --help"]
       }
-    ]
-  }
+    },
+    {
+      "id": "exec-applet",
+      "when": { "program": "busybox", "unlessOnlyFlag": ["--list", "--list-full", "--help"] },
+      "action": "ask",
+      "reason": "runs an applet the gate cannot read",
+      "examples": {
+        "match": ["busybox echo hello", "busybox echo --help"],
+        "noMatch": ["echo busybox", "busybox --list", "busybox --list-full", "busybox --help"]
+      }
+    },
+    {
+      "id": "exec-shell-host",
+      "when": { "program": ["powershell", "osascript", "cmd"] },
+      "action": "ask",
+      "reason": "runs code the gate cannot parse",
+      "examples": {
+        "match": ["powershell -File task.ps1", "osascript job.scpt", "cmd /c echo ok"],
+        "noMatch": ["echo pwsh"]
+      }
+    },
+    {
+      "id": "exec-pwsh",
+      "when": {
+        "program": "pwsh",
+        "unlessOnlyFlag": ["-h", "-Help", "-help", "--help", "-?", "-v", "-Version", "-version", "--version"]
+      },
+      "action": "ask",
+      "reason": "runs code the gate cannot parse",
+      "examples": {
+        "match": ["pwsh -File task.ps1", "pwsh -File task.ps1 --help", "pwsh -Command --version"],
+        "noMatch": ["pwsh --version", "pwsh -Version", "pwsh -Help", "pwsh -?"]
+      }
+    },
+    {
+      "id": "exec-bun-runner",
+      "when": { "program": "bun", "subcommand": ["x"], "unlessOnlyFlag": ["--help", "-h", "--version"] },
+      "action": "ask",
+      "reason": "runs a package binary",
+      "examples": {
+        "match": ["bun x tsc --version", "bun x demo", "bun x tsc --help"],
+        "noMatch": ["bun run build", "bun run x", "bun x --help", "bun x -h", "bun x --version"]
+      }
+    },
+    {
+      "id": "exec-bunx",
+      "when": { "program": "bunx", "unlessOnlyFlag": ["--help", "-h", "--version"] },
+      "action": "ask",
+      "reason": "runs a package binary",
+      "examples": {
+        "match": ["bunx tsx demo.ts", "bunx tsc --version"],
+        "noMatch": ["bunx --version", "bunx --help", "bun run tsx"]
+      }
+    },
+    {
+      "id": "exec-awk-system",
+      "when": {
+        "program": ["awk", "gawk", "mawk", "nawk"],
+        "argvRegex": "system\\s*\\(|\\|\\s*(sh|bash|getline)"
+      },
+      "action": "ask",
+      "reason": "runs shell commands from the awk script",
+      "examples": { "match": ["awk 'BEGIN {system(\"date\")}'"], "noMatch": ["awk 'BEGIN {print \"hello\"}'"] }
+    }
+  ]
 }

@@ -17,7 +17,7 @@ describe("a trace records the decision without changing it", () => {
   test("a matched rule is recorded with its section and id", () => {
     const rules = { deny: [], ask: compileRules([{ id: "git-push", program: "git", subcommand: ["push"] }]).rules, allow: [] };
     const { trace, sink } = collect();
-    const verdict = decide("git push", rules, "allow", 0, { trace: sink });
+    const verdict = decide("git push", rules, "allow", { trace: sink });
     expect(verdict.action).toBe("ask");
     expect(trace).toContainEqual({
       where: "command",
@@ -31,7 +31,7 @@ describe("a trace records the decision without changing it", () => {
     const rules = { ...empty, ask: compileRules([{ id: "flag", program: "demo", anyFlag: ["-v"] }]).rules };
     for (const [command, read] of [["demo $(printf arg)", true], ["demo -- $(printf arg)", false]] as const) {
       const { trace, sink } = collect();
-      decide(command, rules, "allow", 0, { trace: sink });
+      decide(command, rules, "allow", { trace: sink });
       expect(trace.some((entry) => entry.source.kind === "fact" && entry.source.fact === "runtime-word")).toBe(read);
     }
   });
@@ -39,7 +39,7 @@ describe("a trace records the decision without changing it", () => {
   test("a single verb cannot move into a runtime word's slot", () => {
     const rules = { ...empty, ask: compileRules([{ id: "push", program: "git", subcommand: ["push"] }]).rules };
     const { trace, sink } = collect();
-    const result = decide("git $(printf log) push", rules, "allow", 0, { trace: sink });
+    const result = decide("git $(printf log) push", rules, "allow", { trace: sink });
     expect(result.matched).toBe(false);
     expect(trace).toContainEqual(expect.objectContaining({ source: { kind: "fact", fact: "runtime-word" } }));
     expect(decide("git -C $(pwd) push", rules).matched).toBe(true);
@@ -49,20 +49,20 @@ describe("a trace records the decision without changing it", () => {
     const rule = { id: "merge", program: "gh", subcommand: [["pr", "merge"]] };
     const rules = { ...empty, deny: compileRules([rule]).rules };
     const { trace, sink } = collect();
-    const verdict = decide("gh -R org/repo pr $(printf view) merge", rules, "allow", 0, { trace: sink });
+    const verdict = decide("gh -R org/repo pr $(printf view) merge", rules, "allow", { trace: sink });
     expect(verdict.matched).toBe(false);
     expect(trace.some((entry) => entry.source.kind === "fact" && entry.source.fact === "runtime-word")).toBe(true);
     expect(decide("gh -R $(pwd) pr merge $(printf 1)", rules).action).toBe("deny");
     for (const command of ["gh pr view $(printf merge)", "gh pr -- $(printf merge)"]) {
       trace.length = 0;
-      decide(command, rules, "allow", 0, { trace: sink });
+      decide(command, rules, "allow", { trace: sink });
       expect(trace.some((entry) => entry.source.kind === "fact")).toBe(false);
     }
   });
 
   test("an unmatched command is recorded as the config's default", () => {
     const { trace, sink } = collect();
-    expect(decide("ls", empty, "allow", 0, { trace: sink }).action).toBe("allow");
+    expect(decide("ls", empty, "allow", { trace: sink }).action).toBe("allow");
     expect(trace).toEqual([
       { where: "command", action: "allow", source: { kind: "default", scope: "commands" }, subject: "ls" },
     ]);
@@ -111,23 +111,22 @@ describe("an unreadable fact is decided by a config rule", () => {
     ["bash -c 'cat $X'", "unreadable-script-expansion"],
   ])("%s is gated by %s", (command, ruleId) => {
     const { trace, sink } = collect();
-    const action = decide(command, empty, "allow", 0, { trace: sink, facts: { ask: factRules }, readScript: () => "print(1)\n" }).action;
+    const action = decide(command, empty, "allow", { trace: sink, facts: { ask: factRules }, readScript: () => "print(1)\n" }).action;
     expect(action as Action).toBe("ask");
     expect(trace.map((entry) => (entry.source.kind === "rule" ? entry.source.id : entry.source.kind))).toContain(ruleId);
-    expect(trace.filter((entry) => entry.source.kind === "code")).toEqual([]);
   });
 
   test("the same fact without a rule is not asked about", () => {
     const { trace, sink } = collect();
-    expect(decide("python3 job.py", empty, "allow", 0, { trace: sink, readScript: () => "print(1)\n" }).action as Action).toBe(
+    expect(decide("python3 job.py", empty, "allow", { trace: sink, readScript: () => "print(1)\n" }).action as Action).toBe(
       "allow",
     );
-    expect(trace.some((entry) => entry.source.kind === "code")).toBe(false);
+    expect(trace).toContainEqual(expect.objectContaining({ source: { kind: "fact", fact: "script-file" } }));
   });
 
   test("an unread command is recorded even when no rule acts on it", () => {
     const { trace, sink } = collect();
-    expect(decide("npx cowsay hi", empty, "allow", 0, { trace: sink }).action as Action).toBe("allow");
+    expect(decide("npx cowsay hi", empty, "allow", { trace: sink }).action as Action).toBe("allow");
     expect(trace).toContainEqual({
       where: "command",
       action: "allow",
@@ -138,7 +137,7 @@ describe("an unreadable fact is decided by a config rule", () => {
 
   test("a program named by path is recorded as unread", () => {
     const { trace, sink } = collect();
-    expect(decide("./deploy.sh", empty, "allow", 0, { trace: sink }).action as Action).toBe("allow");
+    expect(decide("./deploy.sh", empty, "allow", { trace: sink }).action as Action).toBe("allow");
     expect(trace).toContainEqual({
       where: "command",
       action: "allow",
@@ -149,18 +148,67 @@ describe("an unreadable fact is decided by a config rule", () => {
 
   test("an ordinary command records no unread item", () => {
     const { trace, sink } = collect();
-    decide("git status", empty, "allow", 0, { trace: sink });
+    decide("git status", empty, "allow", { trace: sink });
     expect(trace.filter((entry) => entry.source.kind === "fact")).toEqual([]);
   });
 
   test("a fact rule turns the same item into an ask", () => {
     const facts: FactRule[] = [{ id: "runners", fact: "runner-operand" }];
-    expect(decide("npx cowsay hi", empty, "allow", 0, { facts: { ask: facts } }).action as Action).toBe("ask");
+    expect(decide("npx cowsay hi", empty, "allow", { facts: { ask: facts } }).action as Action).toBe("ask");
+  });
+
+  test("informational invocations have no runner operand, even with a fact denial", () => {
+    const facts = { deny: [{ id: "runner", fact: "runner-operand" as const }] };
+    for (const command of [
+      "docker exec --help", "docker container exec --help", "docker run --help",
+      "docker compose -f compose.yml run --help", "docker compose exec --help",
+      "docker compose --dry-run run web echo ok", "docker-compose run --help",
+      "kubectl exec --help", "kubectl -n dev exec -h", "docker compose --profile test exec --help",
+      "make --help", "make --version", "npx --help", "npx --version", "npm run", "npm run --help",
+      "npm run-script", "npm exec --help", "pnpm run --help", "bun x --help", "cargo run --help",
+      "npm --workspace pkg run", "pnpm run", "bun run", "yarn run", "pnpm -r run --dry-run build",
+      "bun x -h", "bun x --version", "docker run --rm", "docker exec --version",
+    ]) {
+      const { trace, sink } = collect();
+      const result = decide(command, empty, "allow", { facts, trace: sink });
+      expect([command, result.action, trace.map((t) => t.source.kind)]).toEqual([command, "allow", ["default"]]);
+    }
+  });
+
+  test("forwarded arguments, option values and cancelled previews still name work", () => {
+    const facts = { deny: [{ id: "runner", fact: "runner-operand" as const }] };
+    for (const command of [
+      "docker exec web app --help", "docker exec -u --help web app", "docker run -h host image",
+      "docker container run --help=false image", "docker compose run web echo --dry-run",
+      "docker compose --dry-run --dry-run=false exec web app", "docker-compose exec web tool --help",
+      "kubectl exec pod -- tool --help", "npx tool --version", "npx -c --help", "npm run-script build",
+      "npm run build -- --help", "pnpm run lint --help", "bun x demo --help", "make", "make -n",
+      "cargo run -- --help", "go run main.go --help", "docker exec --help && npx demo",
+      "npm run $(printf lint)", "pnpm -r run build --dry-run", "pnpm -r run --dry-run=false build",
+      "docker run $(printf image)", "docker run --rm -- image --help",
+    ]) {
+      expect([command, decide(command, empty, "allow", { facts }).action]).toEqual([command, "deny"]);
+    }
+  });
+
+  test("runner queries leave other command rules, fallbacks and nested commands intact", () => {
+    const { trace, sink } = collect();
+    const deny = compileRules([{ id: "all-docker", program: "docker" }]).rules;
+    for (const fallback of ["allow", "ask", "deny"] as const) {
+      const verdict = decide("docker exec --help", empty, fallback, { trace: sink });
+      expect([verdict.action, verdict.matched]).toEqual([fallback, false]);
+    }
+    expect(trace.every(({ source }) => source.kind === "default")).toBe(true);
+    expect(decide("docker exec --help", { ...empty, deny }).action).toBe("deny");
+    const nested = decide("docker run --help $(npx demo)", empty, "allow", {
+      facts: { deny: [{ id: "runner", fact: "runner-operand" }] },
+    });
+    expect(nested.action).toBe("deny");
   });
 
   test("an object word does not hide a runner's operands", () => {
     const { trace, sink } = collect();
-    decide("docker container exec c sh", empty, "allow", 0, { trace: sink });
+    decide("docker container exec c sh", empty, "allow", { trace: sink });
     expect(trace.some((entry) => entry.source.kind === "fact" && entry.source.fact === "runner-operand")).toBe(true);
   });
 
@@ -172,23 +220,23 @@ describe("an unreadable fact is decided by a config rule", () => {
       "GIT_PAGER='sh -c whoami' git log -1",
     ]) {
       const { trace, sink } = collect();
-      decide(command, empty, "allow", 0, { trace: sink });
+      decide(command, empty, "allow", { trace: sink });
       const recorded = trace.some((entry) => entry.source.kind === "fact" && entry.source.fact === "option-command");
       expect([command, recorded]).toEqual([command, true]);
     }
     for (const command of ["git -c user.name=x commit -m y", "tar -C dir -cf out.tar x"]) {
       const { trace, sink } = collect();
-      decide(command, empty, "allow", 0, { trace: sink });
+      decide(command, empty, "allow", { trace: sink });
       expect([command, trace.some((entry) => entry.source.kind === "fact")]).toEqual([command, false]);
     }
   });
 
   test("an archive extraction is recorded as unread", () => {
     const { trace, sink } = collect();
-    decide("tar -xf a.tar", empty, "allow", 0, { trace: sink });
+    decide("tar -xf a.tar", empty, "allow", { trace: sink });
     expect(trace.some((entry) => entry.source.kind === "fact" && entry.source.fact === "archive-extract")).toBe(true);
     const create = collect();
-    decide("tar -cf out.tar x", empty, "allow", 0, { trace: create.sink });
+    decide("tar -cf out.tar x", empty, "allow", { trace: create.sink });
     expect(create.trace.some((entry) => entry.source.kind === "fact")).toBe(false);
   });
 
@@ -199,12 +247,12 @@ describe("an unreadable fact is decided by a config rule", () => {
       "alias fp='git push --force'",
     ]) {
       const { trace, sink } = collect();
-      decide(command, empty, "allow", 0, { trace: sink });
+      decide(command, empty, "allow", { trace: sink });
       const recorded = trace.some((entry) => entry.source.kind === "fact" && entry.source.fact === "alias-definition");
       expect([command, recorded]).toEqual([command, true]);
     }
     const { trace, sink } = collect();
-    decide("git -c user.name=x commit", empty, "allow", 0, { trace: sink });
+    decide("git -c user.name=x commit", empty, "allow", { trace: sink });
     expect(trace.some((entry) => entry.source.kind === "fact" && entry.source.fact === "alias-definition")).toBe(false);
   });
 
@@ -213,16 +261,16 @@ describe("an unreadable fact is decided by a config rule", () => {
     item.config({ preset: "cautious" });
     const rules = item.load().commands;
     const readScript = () => "rm -rf /data\n";
-    expect(decide("ssh host < deploy.sh", rules, "allow", 0, { readScript }).action as Action).toBe("ask");
-    expect(decide("mosh host < deploy.sh", rules, "allow", 0, { readScript }).action as Action).toBe("ask");
-    expect(decide("ssh host <<< 'rm -rf /data'", rules, "allow", 0).action as Action).toBe("ask");
+    expect(decide("ssh host < deploy.sh", rules, "allow", { readScript }).action as Action).toBe("ask");
+    expect(decide("mosh host < deploy.sh", rules, "allow", { readScript }).action as Action).toBe("ask");
+    expect(decide("ssh host <<< 'rm -rf /data'", rules, "allow").action as Action).toBe("ask");
     cleanup(item);
   });
 
   test("cd is an ordinary command, decided by the rules", () => {
     const { trace, sink } = collect();
-    expect(decide("cd /tmp", empty, "allow", 0, { trace: sink }).action as Action).toBe("allow");
-    expect(trace.filter((entry) => entry.source.kind === "code")).toEqual([]);
+    expect(decide("cd /tmp", empty, "allow", { trace: sink }).action as Action).toBe("allow");
+    expect(trace.map((entry) => entry.source)).toEqual([{ kind: "default", scope: "commands" }]);
     expect(decide("cd /tmp", empty, "deny").action as Action).toBe("deny");
   });
 });

@@ -28,6 +28,14 @@ describe("parseArgs", () => {
     expect(args?.flags.has("-delete")).toBe(true);
   });
 
+  test("a later switch replaces its aliases and its earlier explicit value", () => {
+    const flags = parseArgs(["docker", "compose", "down", "-v", "--volumes=true", "--volumes=false"])!.flags;
+    expect(flags.has("-v")).toBe(false);
+    expect(flags.has("--volumes")).toBe(false);
+    expect(flags.has("--volumes=true")).toBe(false);
+    expect(flags.has("--volumes=false")).toBe(true);
+  });
+
   test("stops parsing flags after double dash", () => {
     const args = parseArgs(["rm", "--", "-weird-name"]);
     expect(args?.positional).toEqual(["-weird-name"]);
@@ -91,8 +99,15 @@ describe("global options that take a value", () => {
     expect(args?.flags.has("-")).toBe(true);
   });
 
+  test("a predicate consumes its pattern even when the pattern looks like an action", () => {
+    const args = parseArgs(["find", ".", "-name", "-delete", "-print"]);
+    expect(args?.positional).toEqual(["."]);
+    expect(args?.flags.has("-delete")).toBe(false);
+    expect(args?.flags.has("-print")).toBe(true);
+  });
+
   test("leaves a word-shaped flag to its letters when the program is unknown", () => {
-    const args = parseArgs(["find", ".", "-name", "x"]);
+    const args = parseArgs(["other", ".", "-name", "x"]);
     expect(args?.positional).toEqual([".", "x"]);
     expect(args?.flags.has("-name")).toBe(true);
   });

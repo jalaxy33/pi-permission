@@ -5,21 +5,20 @@ import { compilePathRules } from "./paths";
 import { compileRules } from "./match";
 import { isObject } from "./validate";
 import {
-  collectOwn,
-  collectSelected,
+  collectRules,
   defaultConfigPath,
   loadPresets,
   loadRuleSetRef,
-  mergeRules,
   readJson,
   resolveSelection,
+  type IncludeLayer,
   type LoadedRuleSet,
   type ReadFailure,
 } from "./rulesets";
 import type {
   Action,
   ConfigFile,
-  IncludeRef,
+  GateRules,
   PresetRef,
   ResolvedConfig,
   RuleSet,
@@ -51,9 +50,31 @@ function isAction(value: unknown): value is Action {
 
 function shapeError(file: ConfigFile, path: string): string | undefined {
   if (file.rulesets !== undefined && !isObject(file.rulesets)) return `${path}: "rulesets" must be an object`;
-  if (file.include !== undefined && !Array.isArray(file.include)) return `${path}: "include" must be an array`;
-  if (file.commands !== undefined && !isObject(file.commands)) return `${path}: "commands" must be an object`;
-  if (file.paths !== undefined && !Array.isArray(file.paths)) return `${path}: "paths" must be an array`;
+  for (const key of ["enabled", "outsideCwd", "defaultPermission"] as const) {
+    if (file[key] !== undefined && !isObject(file[key])) return `${path}: "${key}" must be an object`;
+  }
+  for (const key of ["commands", "paths"] as const) {
+    const value = file.enabled?.[key];
+    if (value !== undefined && typeof value !== "boolean") return `${path}: "enabled.${key}" must be a boolean`;
+  }
+  const { mode, allowPaths } = file.outsideCwd ?? {};
+  if (mode !== undefined && mode !== "allow" && mode !== "ask" && mode !== "block") {
+    return `${path}: "outsideCwd.mode" must be allow, ask or block`;
+  }
+  if (allowPaths !== undefined && (!Array.isArray(allowPaths) || allowPaths.some((entry) => typeof entry !== "string"))) {
+    return `${path}: "outsideCwd.allowPaths" must be a list of strings`;
+  }
+  const { include } = file;
+  if (include !== undefined && !Array.isArray(include)) {
+    if (!isObject(include) || (include.add === undefined && include.remove === undefined)) {
+      return `${path}: "include" must be an array or an object with add or remove`;
+    }
+    const { add, remove } = include;
+    if (add !== undefined && !Array.isArray(add)) return `${path}: "include.add" must be an array`;
+    if (remove !== undefined && (!Array.isArray(remove) || remove.some((id) => typeof id !== "string" || !id.trim()))) {
+      return `${path}: "include.remove" must be a list of ruleset ids`;
+    }
+  }
   if (
     file.preset !== undefined &&
     typeof file.preset !== "string" &&
@@ -89,6 +110,26 @@ function emptyConfig(fatal: string, warnings: string[]): ResolvedConfig {
   };
 }
 
+/** Only executable conditions and explanations reach the gate, never example inputs. */
+export function compilePolicy(file: RuleSet) {
+  const warnings: string[] = [];
+  const commands: GateRules = { deny: [], ask: [], allow: [] };
+  const facts: ResolvedConfig["facts"] = { deny: [], ask: [] };
+  for (const { id, action, when, reason, terminate } of file.commands ?? []) {
+    const result = compileRules([{ ...when, id, reason, terminate }]);
+    commands[action].push(...result.rules);
+    warnings.push(...result.warnings);
+  }
+  for (const { id, action, when, reason } of file.facts ?? []) {
+    facts[action].push({ id, fact: when.fact, reason });
+  }
+  const paths = compilePathRules((file.paths ?? []).map(({ id, action, when, reason }) => ({
+    ...when, id, action, reason,
+  })));
+  warnings.push(...paths.warnings);
+  return { commands, facts, paths: paths.rules, warnings };
+}
+
 export function loadConfig(
   cwd: string,
   trusted: boolean,
@@ -118,12 +159,18 @@ export function loadConfig(
     scopes.push({ path, baseDir: dirname(path), file });
   }
 
+  let presetRef: PresetRef | undefined;
+  const includes: IncludeLayer[] = [];
   const rulesets = new Map<string, LoadedRuleSet>();
   for (const scope of scopes) {
     const shape = shapeError(scope.file, scope.path);
-    if (shape) {
-      fatal ??= `pi-permission: ${shape}`;
-      continue;
+    if (shape) return emptyConfig(fatal ?? `pi-permission: ${shape}`, warnings);
+    const { preset, include } = scope.file;
+    if (preset !== undefined) presetRef = preset;
+    if (include !== undefined) {
+      // A replacement also discards any earlier changes and their references.
+      if (Array.isArray(include)) includes.length = 0;
+      includes.push({ path: scope.path, include });
     }
     for (const [id, ref] of Object.entries(scope.file.rulesets ?? {})) {
       const previous = rulesets.get(id);
@@ -139,34 +186,12 @@ export function loadConfig(
     if (scope.file.presets) warnings.push(`${scope.path}: presets are shipped only, ignored`);
   }
 
-  let presetRef: PresetRef | undefined;
-  let includeList: IncludeRef[] = [];
-  for (const scope of scopes) {
-    if (shapeError(scope.file, scope.path)) continue;
-    if (scope.file.preset !== undefined) presetRef = scope.file.preset;
-    if (scope.file.include !== undefined) includeList = scope.file.include;
-  }
-
-  const selection = resolveSelection(presetRef, includeList, rulesets, presets);
+  const selection = resolveSelection(presetRef, includes, rulesets, presets);
   warnings.push(...selection.warnings);
 
-  const selected = collectSelected(selection, rulesets);
-  warnings.push(...selected.warnings);
-
-  const own = collectOwn(scopes);
-  warnings.push(...own.warnings);
-
-  const merged = mergeRules(selected, own);
-  warnings.push(...merged.warnings);
-
-  const compile = (rules: typeof merged.commands.deny) => {
-    const result = compileRules(rules);
-    warnings.push(...result.warnings);
-    return result.rules;
-  };
-
-  const compiledPaths = compilePathRules(merged.paths);
-  warnings.push(...compiledPaths.warnings);
+  const selected = collectRules(selection, rulesets, scopes);
+  const policy = compilePolicy(selected);
+  warnings.push(...selected.warnings, ...policy.warnings);
 
   const defaults: { commands: Action; paths: Action } = { commands: "allow", paths: "allow" };
   for (const scope of scopes) {
@@ -196,17 +221,14 @@ export function loadConfig(
     else warnings.push(`${scope.path}: askTimeoutMs must be a positive integer`);
   }
 
-  fatal ??= selection.fatal ?? selected.fatal ?? own.fatal;
+  fatal ??= selected.fatal;
+  if (policy.warnings.length) fatal ??= `pi-permission: ${policy.warnings[0]}`;
 
   return {
     enabled,
-    commands: {
-      deny: compile(merged.commands.deny),
-      ask: compile(merged.commands.ask),
-      allow: compile(merged.commands.allow),
-    },
-    paths: compiledPaths.rules,
-    facts: { deny: merged.facts.deny, ask: merged.facts.ask },
+    commands: policy.commands,
+    paths: policy.paths,
+    facts: policy.facts,
     outside: compileOutside(pickOutside(scopes.map((scope) => scope.file))),
     defaultPermission: defaults,
     askTimeoutMs,

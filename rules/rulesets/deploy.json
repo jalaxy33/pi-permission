@@ -1,15 +1,13 @@
 {
   "$schema": "../../schema.json",
   "description": "Applies a deployment change.",
-  "commands": {
-    "ask": [
-      {
-        "id": "kubectl-change",
+  "commands": [
+    {
+      "id": "kubectl-change",
+      "when": {
         "program": "kubectl",
         "subcommand": [
-          "apply",
           "patch",
-          "replace",
           ["rollout", "pause"],
           ["rollout", "restart"],
           ["rollout", "resume"],
@@ -18,18 +16,69 @@
           "scale",
           "create"
         ],
-        "reason": "changes cluster state"
+        "unlessFlag": ["--dry-run", "--help"]
       },
-      {
-        "id": "helm-change",
-        "program": "helm",
-        "subcommand": [
-          "upgrade",
-          "install",
-          "rollback"
-        ],
-        "reason": "changes a release"
+      "action": "ask",
+      "reason": "changes cluster state",
+      "examples": {
+        "match": ["kubectl patch deployment web -p patch", "kubectl rollout restart deployment/web"],
+        "noMatch": [
+          "kubectl rollout status deploy/app",
+          "kubectl apply -f manifest.yml",
+          "kubectl scale deploy/web --dry-run=client"
+        ]
       }
-    ]
-  }
+    },
+    {
+      "id": "kubectl-update",
+      "when": {
+        "program": "kubectl",
+        "subcommand": ["apply", "replace"],
+        "unlessFlag": ["--dry-run", "--help", "--force", "--prune"]
+      },
+      "action": "ask",
+      "reason": "applies or replaces cluster resources",
+      "examples": {
+        "match": [
+          "kubectl apply -f deployment.yaml",
+          "kubectl apply -f deployment.yaml --dry-run=none",
+          "kubectl apply --dry-run=server --dry-run=none -f manifest.yaml",
+          "kubectl replace -f app.yaml",
+          "kubectl apply --force-conflicts -f app.yaml",
+          "kubectl replace --force=false -f app.yaml",
+          "kubectl apply --prune=false -f app.yaml"
+        ],
+        "noMatch": [
+          "kubectl apply -f deployment.yaml --dry-run=client",
+          "kubectl apply -f deployment.yaml --dry-run=server",
+          "kubectl replace --force -f app.yaml",
+          "kubectl apply --prune -f deploy/"
+        ]
+      }
+    },
+    {
+      "id": "helm-change",
+      "when": {
+        "program": "helm",
+        "subcommand": ["upgrade", "install", "rollback"],
+        "unlessFlag": ["--dry-run", "--help"]
+      },
+      "action": "ask",
+      "reason": "changes a release",
+      "examples": {
+        "match": [
+          "helm upgrade sample chart",
+          "helm upgrade demo chart --dry-run=none",
+          "helm upgrade demo chart --dry-run=false",
+          "helm upgrade demo chart --set-string --dry-run"
+        ],
+        "noMatch": [
+          "helm list",
+          "helm upgrade demo chart --dry-run",
+          "helm install demo chart --dry-run=client",
+          "helm upgrade demo chart --dry-run=server"
+        ]
+      }
+    }
+  ]
 }

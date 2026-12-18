@@ -1,45 +1,175 @@
 {
   "$schema": "../../schema.json",
-  "description": "Infrastructure and container state changes.",
-  "commands": {
-    "ask": [
-      {
-        "id": "terraform-apply",
+  "description": "Infrastructure changes, destructive cluster updates, uninstalls and resource deletion.",
+  "commands": [
+    {
+      "id": "terraform-apply",
+      "when": {
         "program": "terraform",
-        "subcommand": [
-          "apply",
-          "destroy"
-        ],
-        "reason": "changes infrastructure"
+        "subcommand": ["apply", "destroy"],
+        "unlessOnlyFlag": ["-h", "-help", "--help"]
       },
-      {
-        "id": "kubectl-destructive",
-        "program": "kubectl",
-        "subcommand": [
-          "delete",
-          "drain"
-        ],
-        "reason": "deletes cluster resources"
-      },
-      {
-        "id": "helm-uninstall",
-        "program": "helm",
-        "subcommand": [
-          "uninstall",
-          "delete"
-        ],
-        "reason": "uninstalls a release"
-      },
-      {
-        "id": "docker-prune",
-        "program": [
-          "docker",
-          "podman",
-          "nerdctl"
-        ],
-        "argvRegex": "(system\\s+prune|volume\\s+(rm|prune)|(image|container|builder|network)\\s+prune|compose\\s+down\\b.*-v)",
-        "reason": "removes volumes or prunes"
+      "action": "ask",
+      "reason": "changes infrastructure",
+      "examples": {
+        "match": ["terraform apply plan.out"],
+        "noMatch": [
+          "terraform show plan.out",
+          "terraform apply -help",
+          "terraform destroy --help",
+          "terraform -chdir=infra apply -h"
+        ]
       }
-    ]
-  }
+    },
+    {
+      "id": "kubectl-destructive",
+      "when": {
+        "program": "kubectl",
+        "subcommand": ["delete", "drain"],
+        "unlessFlag": ["--dry-run", "--help"]
+      },
+      "action": "ask",
+      "reason": "deletes cluster resources",
+      "examples": {
+        "match": [
+          "kubectl delete pod app",
+          "kubectl delete pod app --dry-run=none",
+          "kubectl delete pod app --dry-run=client --dry-run=none",
+          "kubectl delete pod app --dry-run=false",
+          "kubectl delete -f --dry-run=client",
+          "kubectl delete pod app --dry-run=\"$MODE\""
+        ],
+        "noMatch": [
+          "kubectl get pod delete",
+          "kubectl delete pod app --dry-run=client",
+          "kubectl delete pod app --dry-run=server",
+          "kubectl drain node --dry-run=client",
+          "kubectl delete pod app --dry-run=none --dry-run=client",
+          "kubectl delete --help",
+          "kubectl delete -h"
+        ]
+      }
+    },
+    {
+      "id": "kubectl-delete-on-update",
+      "when": {
+        "program": "kubectl",
+        "subcommand": ["apply", "replace"],
+        "anyFlag": ["--force", "--prune"],
+        "unlessFlag": ["--dry-run", "--help"]
+      },
+      "action": "ask",
+      "reason": "can delete resources while updating the cluster",
+      "examples": {
+        "match": [
+          "kubectl replace --force -f app.yaml",
+          "kubectl apply --force -f app.yaml",
+          "kubectl apply --prune -f deploy/ -l app=demo",
+          "kubectl apply --prune=true -f deploy/"
+        ],
+        "noMatch": [
+          "kubectl replace -f app.yaml",
+          "kubectl apply --force-conflicts -f app.yaml",
+          "kubectl replace --force=false -f app.yaml",
+          "kubectl apply --prune --prune=false -f deploy/",
+          "kubectl apply --prune -f deploy/ --dry-run=client",
+          "kubectl replace -f --force"
+        ]
+      }
+    },
+    {
+      "id": "helm-uninstall",
+      "when": {
+        "program": "helm",
+        "subcommand": ["uninstall", "delete"],
+        "unlessFlag": ["--dry-run", "--help"]
+      },
+      "action": "ask",
+      "reason": "uninstalls a release",
+      "examples": {
+        "match": [
+          "helm uninstall sample",
+          "helm uninstall demo --dry-run=false",
+          "helm uninstall demo --dry-run --dry-run=false",
+          "helm uninstall demo --description --dry-run"
+        ],
+        "noMatch": [
+          "helm status uninstall",
+          "helm uninstall demo --dry-run",
+          "helm delete demo --dry-run=true",
+          "helm uninstall --help",
+          "helm uninstall -h"
+        ]
+      }
+    },
+    {
+      "id": "docker-prune",
+      "when": {
+        "program": ["docker", "podman", "nerdctl"],
+        "subcommand": [
+          ["system", "prune"],
+          ["volume", "rm"],
+          ["volume", "remove"],
+          ["volume", "prune"],
+          ["image", "prune"],
+          ["container", "prune"],
+          ["builder", "prune"],
+          ["network", "prune"]
+        ],
+        "unlessFlag": ["--help"]
+      },
+      "action": "ask",
+      "reason": "removes volumes or prunes",
+      "examples": {
+        "match": [
+          "docker system prune",
+          "docker volume rm data",
+          "docker --context local container prune",
+          "docker image prune",
+          "docker volume remove cache",
+          "docker volume rm -- --help"
+        ],
+        "noMatch": [
+          "docker system df",
+          "docker ps --format 'system prune'",
+          "docker container inspect prune",
+          "docker volume inspect rm",
+          "docker volume inspect remove",
+          "docker system prune --help"
+        ]
+      }
+    },
+    {
+      "id": "compose-remove-volumes",
+      "when": {
+        "program": ["docker", "podman", "nerdctl"],
+        "subcommand": [["compose", "down"]],
+        "anyFlag": ["-v", "--volumes"],
+        "unlessFlag": ["--help", "--dry-run"]
+      },
+      "action": "ask",
+      "reason": "removes compose volumes",
+      "examples": {
+        "match": [
+          "docker compose down -v",
+          "docker compose -f compose.yml down -v",
+          "docker compose --profile=dev down --volumes",
+          "docker compose down --volumes=true",
+          "docker compose down --volumes=false -v",
+          "docker compose --dry-run=false down -v"
+        ],
+        "noMatch": [
+          "docker compose down",
+          "docker compose logs -v",
+          "docker compose -f down ps -v",
+          "docker compose down --volumes=false",
+          "docker compose down -v=false",
+          "docker compose down -v --volumes=false",
+          "docker compose --dry-run down -v",
+          "docker compose down -v --dry-run",
+          "docker compose down -v --help"
+        ]
+      }
+    }
+  ]
 }

@@ -1,30 +1,121 @@
 {
   "$schema": "../../schema.json",
-  "description": "Database drops and flushes.",
-  "commands": {
-    "ask": [
-      {
-        "id": "dropdb",
-        "program": "dropdb",
-        "reason": "drops a database"
-      },
-      {
-        "id": "sql-drop",
-        "program": [
-          "psql",
-          "mysql",
-          "mariadb",
-          "sqlite3"
-        ],
-        "argvRegex": "([Dd][Rr][Oo][Pp]|[Tt][Rr][Uu][Nn][Cc][Aa][Tt][Ee])\\s+([Dd][Aa][Tt][Aa][Bb][Aa][Ss][Ee]|[Tt][Aa][Bb][Ll][Ee]|[Ss][Cc][Hh][Ee][Mm][Aa]|[Ii][Nn][Dd][Ee][Xx]|[Kk][Ee][Yy][Ss][Pp][Aa][Cc][Ee])",
-        "reason": "drops or truncates database objects"
-      },
-      {
-        "id": "redis-flush",
-        "program": "redis-cli",
-        "argvRegex": "[Ff][Ll][Uu][Ss][Hh]([Aa][Ll][Ll]|[Dd][Bb])",
-        "reason": "flushes the database"
+  "description": "Database drops, destructive resets, schema wipes and cache flushes.",
+  "commands": [
+    {
+      "id": "dropdb",
+      "when": { "program": "dropdb", "unlessOnlyFlag": ["-?", "--help", "-V", "--version"] },
+      "action": "ask",
+      "reason": "drops a database",
+      "examples": {
+        "match": ["dropdb demo", "dropdb -h example.org data", "dropdb --host --help data"],
+        "noMatch": ["createdb demo", "dropdb --version", "dropdb -V", "dropdb --help", "dropdb -?"]
       }
-    ]
-  }
+    },
+    {
+      "id": "sql-drop",
+      "when": {
+        "program": ["psql", "mysql", "mariadb", "sqlite3"],
+        "argvRegex": "([Dd][Rr][Oo][Pp]|[Tt][Rr][Uu][Nn][Cc][Aa][Tt][Ee])\\s+([Dd][Aa][Tt][Aa][Bb][Aa][Ss][Ee]|[Tt][Aa][Bb][Ll][Ee]|[Ss][Cc][Hh][Ee][Mm][Aa]|[Ii][Nn][Dd][Ee][Xx]|[Kk][Ee][Yy][Ss][Pp][Aa][Cc][Ee])"
+      },
+      "action": "ask",
+      "reason": "drops or truncates database objects",
+      "examples": {
+        "match": ["sqlite3 example.db \"DROP TABLE sample;\"", "psql db -c \"TRUNCATE TABLE notes\""],
+        "noMatch": ["sqlite3 example.db \"SELECT * FROM sample;\""]
+      }
+    },
+    {
+      "id": "redis-flush",
+      "when": { "program": "redis-cli", "subcommand": ["flushall", "flushdb"] },
+      "action": "ask",
+      "reason": "flushes the database",
+      "examples": {
+        "match": [
+          "redis-cli FLUSHDB",
+          "redis-cli flushall",
+          "redis-cli -h localhost -p 6379 FlushAll",
+          "redis-cli -n 2 FLUSHDB ASYNC"
+        ],
+        "noMatch": ["redis-cli GET notes", "redis-cli GET flushdb_notes", "redis-cli GET FLUSHDB"],
+        "unknown": ["redis-cli $(printf GET)"]
+      }
+    },
+    {
+      "id": "sqlx-drop",
+      "when": {
+        "program": "sqlx",
+        "subcommand": [["database", "drop"], ["database", "reset"], ["db", "drop"], ["db", "reset"]],
+        "unlessFlag": ["--help", "-h"]
+      },
+      "action": "ask",
+      "reason": "drops or recreates the database",
+      "examples": {
+        "match": ["sqlx database drop", "sqlx db drop", "sqlx database reset", "sqlx db reset"],
+        "noMatch": ["sqlx database create", "sqlx db setup", "sqlx database drop --help", "sqlx migrate run"]
+      }
+    },
+    {
+      "id": "prisma-reset",
+      "when": { "program": "prisma", "subcommand": [["migrate", "reset"]], "unlessFlag": ["--help", "-h"] },
+      "action": "ask",
+      "reason": "resets the database or schema",
+      "examples": {
+        "match": ["prisma migrate reset", "prisma migrate reset --force"],
+        "noMatch": ["prisma migrate deploy", "prisma migrate reset --help"]
+      }
+    },
+    {
+      "id": "prisma-push-reset",
+      "when": {
+        "program": "prisma",
+        "subcommand": [["db", "push"]],
+        "anyFlag": ["--force-reset"],
+        "unlessFlag": ["--help", "-h"]
+      },
+      "action": "ask",
+      "reason": "resets the database before applying the schema",
+      "examples": {
+        "match": ["prisma db push --force-reset", "prisma --schema db/schema.prisma db push --force-reset"],
+        "noMatch": [
+          "prisma db push",
+          "prisma db push --schema --force-reset",
+          "prisma db push --force-reset --help"
+        ]
+      }
+    },
+    {
+      "id": "rails-drop",
+      "when": {
+        "program": ["rails", "rake"],
+        "args": ["db:drop", "db:drop:all", "db:reset", "db:migrate:reset"],
+        "unlessFlag": ["-T", "--tasks", "-D", "--describe", "-P", "--prereqs", "-n", "--dry-run", "-h", "--help"]
+      },
+      "action": "ask",
+      "reason": "drops or rebuilds the database",
+      "examples": {
+        "match": [
+          "rails db:drop",
+          "bin/rails db:reset",
+          "rake db:drop:all",
+          "rails db:migrate:reset",
+          "rake db:drop db:setup"
+        ],
+        "noMatch": [
+          "rails db:setup",
+          "rails db:migrate",
+          "rake -T db:reset",
+          "rake --dry-run db:drop",
+          "rake -f db:drop status"
+        ]
+      }
+    },
+    {
+      "id": "flyway-clean",
+      "when": { "program": "flyway", "subcommand": ["clean"], "unlessOnlyFlag": ["-help", "--help"] },
+      "action": "ask",
+      "reason": "drops all objects in the configured schemas",
+      "examples": { "match": ["flyway clean"], "noMatch": ["flyway migrate", "flyway clean -help"] }
+    }
+  ]
 }
