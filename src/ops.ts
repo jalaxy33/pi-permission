@@ -4,7 +4,6 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs";
 import { basename, isAbsolute, resolve } from "node:path";
 import { parseArgs, programWordIndex, type Args } from "./argv";
-import { optionValue } from "./options";
 import { expandTilde } from "./paths";
 import {
   firstOperandIndex,
@@ -78,37 +77,13 @@ const DELETE = new Set(["rm", "unlink", "shred", "rmdir"]);
 /** First operand is the source (read), the rest are written. */
 const COPY = new Set(["cp", "mv", "rsync", "scp", "dd"]);
 
-/**
- * Targets that live in a parameter rather than a positional word: `dd of=`,
- * `curl -o`, `openssl -out`. This is syntax, like the value tables.
- */
-interface ParamSpec {
-  op: PathOp;
-  keys?: string[];
-  flags?: string[];
-}
-
-const PARAMS: Record<string, ParamSpec[]> = {
-  dd: [
-    { op: "read", keys: ["if"] },
-    { op: "write", keys: ["of"] },
-  ],
-  curl: [{ op: "write", flags: ["-o", "--output"] }],
-  openssl: [
-    { op: "read", flags: ["-in"] },
-    { op: "write", flags: ["-out"] },
-  ],
-  unzip: [{ op: "write", flags: ["-d"] }],
-  sort: [{ op: "write", flags: ["-o", "--output"] }],
-};
-
 /** Subcommands whose words are not paths at all. */
 const NO_PATH_OPERANDS: Record<string, Set<string>> = {
   git: new Set(["config"]),
 };
 
 /** The sed options that name the script, so every positional is a file. */
-const SED_SCRIPT_FLAGS = new Set(["-e", "-f", "--expression", "--file"]);
+const SED_SCRIPT_FLAGS = ["-e", "-f", "--expression", "--file"];
 
 /** Programs whose target is a positional word at a fixed place. */
 interface PositionalSpec {
@@ -159,11 +134,6 @@ function unresolvedBasename(value: string): string | undefined {
   const suffix = cut === -1 ? value : value.slice(cut + 1);
   if (!suffix || suffix.startsWith("$")) return undefined;
   return suffix;
-}
-
-function flagValueOf(token: string): string | undefined {
-  const eq = token.indexOf("=");
-  return token.startsWith("-") && eq > 0 ? token.slice(eq + 1) : undefined;
 }
 
 function cwdAfterArgs(args: Args, cwd: string): string {
@@ -227,34 +197,6 @@ export function redirectTargets(simple: SimpleCommand, cwd: string): PathTarget[
   for (const redirect of simple.redirects) {
     const op: PathOp = redirect.op === "<" ? "read" : "write";
     for (const target of resolveTarget(redirect.target, op, cwd, true)) targets.push(target);
-  }
-  return targets;
-}
-
-/** Targets named by a parameter: `dd of=`, `curl -o`, `openssl -out`. */
-function parameterTargets(program: string, argv: string[], cwd: string): PathTarget[] {
-  const specs = PARAMS[program];
-  if (!specs) return [];
-  const targets: PathTarget[] = [];
-  for (let index = 1; index < argv.length; index += 1) {
-    const token = argv[index] as string;
-    const option = optionValue(program, token);
-    for (const spec of specs) {
-      for (const key of spec.keys ?? []) {
-        if (token.startsWith(`${key}=`)) {
-          for (const target of resolveTarget(token.slice(key.length + 1), spec.op, cwd, true)) targets.push(target);
-        }
-      }
-      for (const flag of spec.flags ?? []) {
-        if (option?.flag !== flag) continue;
-        // `-o out` and `-oout` name the same target; so do `--output out` and
-        // `--output=out`.
-        const value = option.takesWord ? argv[index + 1] : option.inline;
-        if (value === undefined) continue;
-        for (const target of resolveTarget(value, spec.op, cwd, true)) targets.push(target);
-        if (option.takesWord) index += 1;
-      }
-    }
   }
   return targets;
 }
@@ -338,8 +280,7 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
     return targets;
   }
 
-  // A target can live in a parameter: `dd of=`, `curl -o`, `openssl -out`.
-  targets.push(...parameterTargets(args.program, simple.argv, cwd));
+  for (const file of args.files) add(file.path, file.op, true);
   const positionalParams = POSITIONAL_PARAMS[args.program];
   if (positionalParams) {
     for (const spec of positionalParams) {
@@ -354,7 +295,13 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
   }
 
   // `dd` names its files with `if=`/`of=`; a bare operand is not one.
-  if (args.program === "dd") return targets;
+  if (args.program === "dd") {
+    for (const word of args.positional) {
+      if (word.startsWith("if=")) add(word.slice(3), "read", true);
+      if (word.startsWith("of=")) add(word.slice(3), "write", true);
+    }
+    return targets;
+  }
 
   if (args.program === "cd" || args.program === "pushd") return targets;
 
@@ -385,10 +332,7 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
   if (args.program === "sed") {
     const inPlace = args.flags.has("-i") || args.flags.has("--in-place");
     // A script named by `-e`/`-f` leaves every positional a file: `sed -e 's/a/b/' f`.
-    const scriptInOption = simple.argv.some((token) => {
-      const option = optionValue(args.program, token);
-      return option !== undefined && SED_SCRIPT_FLAGS.has(option.flag);
-    });
+    const scriptInOption = SED_SCRIPT_FLAGS.some((flag) => args.flags.has(flag));
     const files = scriptInOption ? args.positional : args.positional.slice(1);
     for (const operand of files) add(operand, inPlace ? "write" : "read", true);
     return targets;
@@ -412,9 +356,7 @@ function targetsOf(args: Args, simple: SimpleCommand, cwd: string): PathTarget[]
   // options could be read or written, so it is recorded as unread instead of
   // being counted as a read.
   for (const operand of args.positional) add(operand, "read");
-  for (const token of simple.argv) {
-    const value = flagValueOf(token);
-    if (!value) continue;
+  for (const value of args.unclassifiedValues) {
     for (const target of resolveTarget(value, "read", cwd, false)) targets.push({ ...target, unclassified: true });
   }
 

@@ -13,8 +13,10 @@
 import { normalizeProgram, programFamily } from "./program";
 
 export interface OptionTable {
-  /** Flags whose value is the word after them. */
-  value: string[];
+  /** The flag takes a value, but we do not know whether it names a file. */
+  value?: string[];
+  /** Values that are text even when they look like paths. */
+  text?: string[];
   /**
    * Single-letter flags whose value may be written against them: `sed -i.bak`,
    * `python3 -c'…'`, `curl -o/x`. A shell is not here: `bash -c'…'` is not a
@@ -23,10 +25,23 @@ export interface OptionTable {
   attached?: string[];
   /** Letters that take a value as they end a cluster: `-euo pipefail`, `-lc '…'`. */
   cluster?: string[];
+  /** Operations on files named by option values. */
+  files?: Record<string, "read" | "write">;
+  abbreviate?: boolean;
+  /** A later option can cancel earlier spellings, including short aliases. */
+  cancels?: Record<string, string[]>;
+  subcommands?: Record<string, OptionTable>;
 }
 
+const CANCEL_DRY_RUN = { "--no-dry-run": ["--dry-run", "-n"] };
 const DOCKER_VALUE_FLAGS = ["-H", "--host", "--context", "--config", "--log-level"];
-const KUBECTL_VALUE_FLAGS = ["--context", "--kubeconfig", "-n", "--namespace", "--cluster", "--user", "-v", "--v"];
+const KUBECTL_VALUE_FLAGS = [
+  "--context", "--kubeconfig", "-n", "--namespace", "--cluster", "--user", "-v", "--v",
+  "--as", "--as-group", "--as-uid", "--as-user-extra", "--cache-dir", "--password", "--profile",
+  "--proxy-url", "--request-timeout", "-s", "--server", "--tls-server-name", "--token", "--username", "--vmodule",
+  "--storage-driver-buffer-duration", "--storage-driver-db", "--storage-driver-host",
+  "--storage-driver-password", "--storage-driver-table", "--storage-driver-user",
+];
 const HELM_VALUE_FLAGS = [
   "--kube-context",
   "--kubeconfig",
@@ -37,6 +52,15 @@ const HELM_VALUE_FLAGS = [
   "--kube-ca-file",
   "--registry-config",
   "--repository-config",
+  "--repository-cache",
+  "--kube-as-user",
+  "--kube-as-group",
+  "--kube-tls-server-name",
+  "--qps",
+  "--burst-limit",
+  "--color",
+  "--colour",
+  "--content-cache",
 ];
 const SHELL_VALUE_FLAGS = ["-o", "+o", "-O", "+O", "-c", "--init-file", "--rcfile"];
 const SHELL_CLUSTER_LETTERS = ["o", "O", "c"];
@@ -44,6 +68,7 @@ const PATTERN_VALUE_FLAGS = ["-e", "--regexp", "-f", "--file"];
 
 const TABLES: Record<string, OptionTable> = {
   shell: { value: SHELL_VALUE_FLAGS, cluster: SHELL_CLUSTER_LETTERS },
+  env: { value: ["-S", "--split-string"], attached: ["S"] },
   // fish takes the value against the flag, the other shells only after it.
   fish: { value: SHELL_VALUE_FLAGS, cluster: SHELL_CLUSTER_LETTERS, attached: ["c"] },
   python: {
@@ -61,8 +86,42 @@ const TABLES: Record<string, OptionTable> = {
   osascript: { value: ["-e"], attached: ["e"], cluster: ["e"] },
   pwsh: { value: ["-Command", "-EncodedCommand", "-File"] },
   powershell: { value: ["-Command", "-EncodedCommand", "-File"] },
+  fdisk: {
+    value: ["-b", "-o", "-t", "-w", "-W", "-C", "-H", "-S"],
+    attached: ["b", "o", "t", "w", "W", "C", "H", "S", "c", "L", "u"],
+  },
   git: {
     value: ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"],
+    subcommands: {
+      add: {
+        text: ["-U", "--unified", "--inter-hunk-context", "--chmod"],
+        files: { "--pathspec-from-file": "read" },
+        abbreviate: true,
+        attached: ["U"],
+        cancels: CANCEL_DRY_RUN,
+      },
+      clean: { text: ["-e", "--exclude"], attached: ["e"], abbreviate: true, cancels: CANCEL_DRY_RUN },
+      commit: {
+        text: [
+          "-m", "--message", "-c", "--reedit-message", "-C", "--reuse-message", "--author", "--date",
+          "--fixup", "--squash", "--trailer", "--cleanup", "-U", "--unified", "--inter-hunk-context",
+        ],
+        files: { "-F": "read", "--file": "read", "-t": "read", "--template": "read", "--pathspec-from-file": "read" },
+        abbreviate: true,
+        attached: ["m", "c", "C", "F", "t", "U", "S", "u"],
+        // Here -n skips hooks, it does not mean --dry-run.
+        cancels: { "--no-dry-run": ["--dry-run"] },
+      },
+      push: {
+        text: ["-o", "--push-option", "--recurse-submodules"],
+        value: ["--repo", "--receive-pack", "--exec"],
+        attached: ["o"],
+        abbreviate: true,
+        cancels: CANCEL_DRY_RUN,
+      },
+      reflog: { text: ["--grep"], abbreviate: true, cancels: CANCEL_DRY_RUN },
+      stash: { text: ["-m", "--message"], attached: ["m"], abbreviate: true },
+    },
   },
   docker: { value: DOCKER_VALUE_FLAGS },
   podman: { value: DOCKER_VALUE_FLAGS },
@@ -71,7 +130,13 @@ const TABLES: Record<string, OptionTable> = {
   npm: { value: ["-w", "--workspace", "--prefix", "--registry", "--userconfig", "--cache"] },
   pnpm: { value: ["-C", "--dir", "--filter", "-F"] },
   yarn: { value: ["--cwd"] },
-  kubectl: { value: KUBECTL_VALUE_FLAGS },
+  kubectl: {
+    value: KUBECTL_VALUE_FLAGS,
+    files: {
+      "--certificate-authority": "read", "--client-certificate": "read", "--client-key": "read",
+      "--kuberc": "read", "--profile-output": "write",
+    },
+  },
   helm: { value: HELM_VALUE_FLAGS },
   terraform: { value: ["-chdir"] },
   cargo: { value: ["--manifest-path"] },
@@ -123,11 +188,11 @@ const TABLES: Record<string, OptionTable> = {
     attached: ["e", "f", "i"],
     cluster: ["e", "f"],
   },
-  sort: { value: ["-o", "--output"], attached: ["o"] },
-  curl: { value: ["-o", "--output"], attached: ["o"] },
+  sort: { files: { "-o": "write", "--output": "write" }, attached: ["o"] },
+  curl: { files: { "-o": "write", "--output": "write" }, attached: ["o"] },
   // `openssl -out/x` is rejected by openssl, so its values are separate only.
-  openssl: { value: ["-in", "-out"] },
-  unzip: { value: ["-d"] },
+  openssl: { files: { "-in": "read", "-out": "write" } },
+  unzip: { files: { "-d": "write" } },
 };
 
 export interface OptionValue {
@@ -141,14 +206,24 @@ export interface OptionValue {
   letters: string[];
 }
 
-function tableOf(program: string): OptionTable | undefined {
+export function tableOf(program: string, subcommand?: string): OptionTable | undefined {
   const name = normalizeProgram(program);
-  return TABLES[name] ?? TABLES[programFamily(name)];
+  const key = Object.hasOwn(TABLES, name) ? name : programFamily(name);
+  if (!Object.hasOwn(TABLES, key)) return undefined;
+  const table = TABLES[key];
+  const commands = table?.subcommands;
+  if (commands && subcommand !== undefined && Object.hasOwn(commands, subcommand)) return commands[subcommand];
+  return table;
+}
+
+function valueNames(table: OptionTable): string[] {
+  return [...(table.value ?? []), ...(table.text ?? []), ...Object.keys(table.files ?? {})];
 }
 
 /** The options this program is known to take a value for. */
 export function valueFlags(program: string): Set<string> {
-  return new Set(tableOf(program)?.value ?? []);
+  const table = tableOf(program);
+  return new Set(table && valueNames(table));
 }
 
 /**
@@ -157,17 +232,30 @@ export function valueFlags(program: string): Set<string> {
  * cluster (`-sSLo out`), or the long form (`--output=out`).
  */
 export function optionValue(program: string, token: string): OptionValue | undefined {
-  if (token === "-" || token === "--" || !token.startsWith("-")) return undefined;
-  const table = tableOf(program);
-  if (!table) return undefined;
-  const value = new Set(table.value);
+  return readOption(tableOf(program), token);
+}
+
+/** Git accepts unambiguous prefixes, including for options that consume the next word. */
+export function expandOption(table: OptionTable | undefined, token: string): string {
+  if (!table?.abbreviate || !token.startsWith("--")) return token;
+  const equals = token.indexOf("=");
+  const name = equals < 0 ? token : token.slice(0, equals);
+  const candidates = [...valueNames(table), ...Object.keys(table.cancels ?? {})];
+  const matches = candidates.filter((flag) => flag.startsWith(name));
+  return matches.length === 1 ? matches[0] + token.slice(name.length) : token;
+}
+
+export function readOption(table: OptionTable | undefined, token: string): OptionValue | undefined {
+  if (!table || token === "-" || token === "--" || !token.startsWith("-")) return undefined;
+  const takesValue = (flag: string) =>
+    table.value?.includes(flag) || table.text?.includes(flag) || table.files?.[flag] !== undefined;
 
   if (token.startsWith("--")) {
     const equals = token.indexOf("=");
     if (equals > 2) return { flag: token.slice(0, equals), inline: token.slice(equals + 1), takesWord: false, letters: [] };
-    return value.has(token) ? { flag: token, takesWord: true, letters: [] } : undefined;
+    return takesValue(token) ? { flag: token, takesWord: true, letters: [] } : undefined;
   }
-  if (value.has(token)) return { flag: token, takesWord: true, letters: [] };
+  if (takesValue(token)) return { flag: token, takesWord: true, letters: [] };
 
   const body = token.slice(1);
   const letters: string[] = [];
@@ -176,7 +264,7 @@ export function optionValue(program: string, token: string): OptionValue | undef
     const flag = `-${letter}`;
     const attached = table.attached?.includes(letter) ?? false;
     // An attached value may also sit in a cluster: `-ni.bak`, `-lc '…'`.
-    const takes = value.has(flag) || attached || (table.cluster?.includes(letter) ?? false);
+    const takes = takesValue(flag) || attached || (table.cluster?.includes(letter) ?? false);
     if (!takes) {
       // `-name` and friends are clusters of letters, not options with values;
       // any other punctuation is not an option this table can speak about.
@@ -193,7 +281,7 @@ export function optionValue(program: string, token: string): OptionValue | undef
     }
     // Nothing against it: a value-taking flag reads the next word (`-o out`),
     // an option whose value is optional does not (`sed -i`).
-    return { flag, takesWord: value.has(flag) || (table.cluster?.includes(letter) ?? false), letters };
+    return { flag, takesWord: takesValue(flag) || (table.cluster?.includes(letter) ?? false), letters };
   }
   return undefined;
 }

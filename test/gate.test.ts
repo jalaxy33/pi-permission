@@ -264,6 +264,47 @@ describe("outside workspace", () => {
 });
 
 describe("order", () => {
+  test("each unmatched layer uses its own default before the call is decided", () => {
+    for (const commands of ["allow", "ask", "deny"] as const) {
+      for (const paths of ["allow", "ask", "deny"] as const) {
+        const settings = withConfig({ defaultPermission: { commands, paths } });
+        const decision = evaluate(settings, "bash", { command: "cat notes.txt" }, item.project);
+        const actions = [commands, paths];
+        const expected = actions.includes("deny") ? "block" : actions.includes("ask") ? "prompt" : "allow";
+        expect([commands, paths, decision.kind]).toEqual([commands, paths, expected]);
+      }
+    }
+  });
+
+  test("a path or outside prompt cannot hide a command refusal", () => {
+    const settings = withConfig({
+      paths: pathRules([{ id: "notes", patterns: ["notes.txt"], action: "ask" }]),
+    });
+    for (const path of ["notes.txt", outside]) {
+      const command = `git filter-branch > ${path}`;
+      expect(evaluate(settings, "bash", { command }, item.project)).toMatchObject({ kind: "block", terminate: true });
+    }
+  });
+
+  test("a path prompt cannot skip the outside policy, even for a file tool", () => {
+    const settings = withConfig({
+      defaultPermission: { commands: "allow", paths: "ask" },
+      outside: { mode: "block", allow: [] },
+    });
+    expect(evaluate(settings, "write", { path: outside }, item.project).kind).toBe("block");
+  });
+
+  test("one prompt covers the whole command and the pending checks", () => {
+    const settings = withConfig({ defaultPermission: { commands: "allow", paths: "ask" } });
+    const command = `git push > ${outside}`;
+    const decision = evaluate(settings, "bash", { command }, item.project);
+    expect(decision).toMatchObject({ kind: "prompt", label: command });
+    if (decision.kind !== "prompt") throw new Error("expected a prompt");
+    expect(decision.reason).toContain("no path rule allows");
+    expect(decision.reason).toContain("outside workspace");
+    expect(decision.reason).toContain("updates the remote");
+  });
+
   test("path rules win over the outside prompt", () => {
     const decision = run("bash", { command: `cat ${outside}/../pi-permission-gate-outside.txt/.env` });
     expect(decision.kind).toBe("block");

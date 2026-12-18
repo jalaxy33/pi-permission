@@ -8,7 +8,7 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import { decideFact, decide } from "./decide";
 import { collectTargets, type PathTarget } from "./ops";
 import { checkOutside } from "./outside";
-import { expandTilde, matchPath, resolveCandidate, type PathHit } from "./paths";
+import { expandTilde, matchPath, resolveCandidate } from "./paths";
 import { scriptHash } from "./scripts";
 import type { PathOp, ResolvedConfig, Trace, Verdict } from "./types";
 
@@ -122,62 +122,34 @@ function decidePaths(
   const denyReasons: string[] = [];
   const asks: PathAsk[] = [];
 
+  const fallback = config.defaultPermission.paths;
   for (const target of targets) {
-    if (target.unresolved) {
-      // A path built from a variable: nothing is known about the file, so the
-      // fact rules decide and the default permission closes the question.
-      const recorded = decideFact(config.facts, "path-variable", target.path, trace);
-      if (recorded) {
-        if (recorded.action === "deny") denyReasons.push(...recorded.reasons);
-        else asks.push({ op: target.op, path: target.path, reason: recorded.reasons.join("; "), fromRule: true });
-        continue;
-      }
-      const fallback = config.defaultPermission.paths;
-      trace?.({ where: "paths", action: fallback, source: { kind: "fact", fact: "path-variable" }, subject: target.path });
-      const reason = `no path rule allows ${target.op} ${target.path}`;
-      if (fallback === "deny") denyReasons.push(`pi-permission: ${reason}`);
-      else if (fallback === "ask") {
-        asks.push({ op: target.op, path: target.path, reason, fromRule: false });
-      }
+    const fact = target.unresolved ? "path-variable" : target.unclassified ? "option-path" : undefined;
+    const recorded = fact && decideFact(config.facts, fact, target.path, trace, fallback, "paths");
+    if (recorded?.action === "deny") {
+      denyReasons.push(...recorded.reasons);
       continue;
     }
-    if (target.unclassified) {
-      // A path in an option of a program whose options the gate does not read:
-      // the operation is unknown, so the fact decides first, then a rule that
-      // names every operation, then the default permission.
-      const recorded = decideFact(config.facts, "option-path", target.path, trace);
-      if (recorded) {
-        if (recorded.action === "deny") {
-          denyReasons.push(...recorded.reasons);
-          continue;
-        }
-        asks.push({
-          op: target.op,
-          path: target.path,
-          reason: recorded.reasons.join("; "),
-          fromRule: true,
-          label: `${target.path} (the operation is unknown)`,
-        });
-        continue;
-      }
-      trace?.({
-        where: "paths",
-        action: config.defaultPermission.paths,
-        source: { kind: "fact", fact: "option-path" },
-        subject: target.path,
-      });
-    }
-    const hits = matchPath(config.paths, target.path, cwd, target.op, {
+
+    // An unknown operation still has a path that an all-operations rule can deny.
+    const hits = target.unresolved ? [] : matchPath(config.paths, target.path, cwd, target.op, {
       basenameOnly: target.basenameOnly,
       opUnknown: target.unclassified === true,
     });
-    // `$VAR` operands cannot be resolved, so the basename is all there is.
-    const abs = target.basenameOnly ? target.path : resolveCandidate(target.path, cwd).abs;
-
     const denied = hits.find((hit) => hit.action === "deny");
     if (denied) {
       trace?.({ where: "paths", action: "deny", source: { kind: "rule", section: "deny", id: denied.rule }, subject: target.path });
       denyReasons.push(denied.reason);
+      continue;
+    }
+    if (recorded?.action === "ask") {
+      asks.push({
+        op: target.op,
+        path: target.path,
+        reason: recorded.reasons.join("; "),
+        fromRule: true,
+        label: target.unclassified ? `${target.path} (the operation is unknown)` : undefined,
+      });
       continue;
     }
     const allowed = hits.find((hit) => hit.action === "allow");
@@ -200,13 +172,9 @@ function decidePaths(
       continue;
     }
 
-    const fallback = config.defaultPermission.paths;
-    const path = abs;
-    if (fallback === "allow") {
-      trace?.({ where: "paths", action: "allow", source: { kind: "default", scope: "paths" }, subject: path });
-      continue;
-    }
-    trace?.({ where: "paths", action: fallback, source: { kind: "default", scope: "paths" }, subject: path });
+    const path = target.unresolved || target.basenameOnly ? target.path : resolveCandidate(target.path, cwd).abs;
+    if (!fact) trace?.({ where: "paths", action: fallback, source: { kind: "default", scope: "paths" }, subject: path });
+    if (fallback === "allow") continue;
     const reason = `no path rule allows ${target.op} ${path}`;
     if (fallback === "deny") {
       denyReasons.push(`pi-permission: ${reason}`);
@@ -254,24 +222,16 @@ export function evaluate(
     // Facts belong to command gating, so `enabled.commands: false` turns this
     // off together with the command rules.
     if (!config.enabled.commands) return { kind: "allow" };
-    const verdict = decideFact(
-      config.facts,
-      "unparsed-tool",
-      scriptHash(command),
-      trace,
-      config.defaultPermission.commands,
-    );
-    if (!verdict) return { kind: "allow" };
-    // A fact rule may refuse this shell outright; the prompt is only for an ask.
-    if (verdict.action === "deny") {
-      return { kind: "block", reason: `pi-permission: ${verdict.reasons.join("; ")}${denyHint(verdict)}` };
+    const fallback = config.defaultPermission.commands;
+    const verdict = decideFact(config.facts, "unparsed-tool", scriptHash(command), trace, fallback);
+    const action = verdict?.action ?? fallback;
+    if (action === "allow") return { kind: "allow" };
+    const reason = verdict?.reasons.join("; ") ?? `no rule covers this shell; defaultPermission.commands is ${fallback}`;
+    if (action === "deny") {
+      const hint = verdict ? denyHint(verdict) : `. ${DEFAULT_DENY_INSTEAD}`;
+      return { kind: "block", reason: `pi-permission: ${reason}${hint}` };
     }
-    return {
-      kind: "prompt",
-      title: "Unparsed shell",
-      reason: verdict.reasons.join("; "),
-      label: command,
-    };
+    return { kind: "prompt", title: "Unparsed shell", reason, label: command };
   }
 
   // One cache per call: the path layer and the command layer read the same
@@ -284,56 +244,57 @@ export function evaluate(
   };
   const isFile = (path: string) => isScriptFile(path, cwd);
   const targets = toolTargets(toolName, input, cwd, read, isFile);
+  if (!targets) return { kind: "allow" };
 
-  if (config.enabled.paths && targets) {
+  // An ask is pending until every independent check has had a chance to block.
+  const prompts: Extract<GateDecision, { kind: "prompt" }>[] = [];
+  if (config.enabled.paths) {
     const decision = decidePaths(config, targets.paths, cwd, trace);
-    if (decision) return decision;
+    if (decision?.kind === "block") return decision;
+    if (decision?.kind === "prompt") prompts.push(decision);
   }
 
-  if (targets) {
-    for (const target of targets.paths) {
-      const hit = checkOutside(config.outside, target.path, cwd, target.op);
-      if (!hit) continue;
-      trace?.({
-        where: "outside",
-        action: hit.mode === "block" ? "deny" : "ask",
-        source: { kind: "default", scope: "outside" },
-        subject: hit.path,
-      });
-      const reason = `outside workspace: ${hit.path}`;
-      if (hit.mode === "block") return { kind: "block", reason: `pi-permission: ${reason}` };
-      return {
+  for (const target of targets.paths) {
+    const hit = checkOutside(config.outside, target.path, cwd, target.op);
+    if (!hit) continue;
+    trace?.({
+      where: "outside",
+      action: hit.mode === "block" ? "deny" : "ask",
+      source: { kind: "default", scope: "outside" },
+      subject: hit.path,
+    });
+    const reason = `outside workspace: ${hit.path}`;
+    if (hit.mode === "block") return { kind: "block", reason: `pi-permission: ${reason}` };
+    prompts.push({ kind: "prompt", title: "Outside workspace", reason, label: targets.label });
+    break; // One outside mode covers the whole call.
+  }
+
+  const text = targets.text;
+  if (config.enabled.commands && text) {
+    const verdict = decide(text, config.commands, config.defaultPermission.commands, 0, {
+      readScript: read,
+      isFile,
+      facts: config.facts,
+      cwd,
+      trace,
+    });
+    const reason = verdict.reasons.join("; ") || "matched a permission rule";
+    if (verdict.action === "deny") {
+      return { kind: "block", reason: `pi-permission: ${reason}.${denyHint(verdict)}`, terminate: verdict.terminate };
+    }
+    if (verdict.action === "ask") {
+      prompts.push({
         kind: "prompt",
-        title: "Outside workspace",
+        title: verdict.matched ? "Dangerous command" : "Unmatched command",
         reason,
-        label: targets.label,
-      };
+        label: text,
+        detail: verdict.detail,
+      });
     }
   }
 
-  if (!config.enabled.commands) return { kind: "allow" };
-  const text = targets?.text;
-  if (!text) return { kind: "allow" };
-
-  const verdict = decide(text, config.commands, config.defaultPermission.commands, 0, {
-    readScript: read,
-    isFile,
-    facts: config.facts,
-    cwd,
-    trace,
-  });
-  if (verdict.action === "allow") return { kind: "allow" };
-
-  const reason = verdict.reasons.join("; ") || "matched a permission rule";
-  if (verdict.action === "deny") {
-    const hint = denyHint(verdict);
-    return { kind: "block", reason: `pi-permission: ${reason}.${hint}`, terminate: verdict.terminate };
-  }
-  return {
-    kind: "prompt",
-    title: verdict.matched ? "Dangerous command" : "Unmatched command",
-    reason,
-    label: text,
-    detail: verdict.detail,
-  };
+  // A command prompt carries the full command and any script preview.
+  const last = prompts.at(-1);
+  if (!last) return { kind: "allow" };
+  return { ...last, reason: prompts.map((prompt) => prompt.reason).join("; ") };
 }

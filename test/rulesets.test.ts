@@ -65,6 +65,35 @@ describe("shipped index", () => {
     }
   });
 
+  test("execution, deletion and remote access start at different levels", () => {
+    const levels = ["minimal", "standard", "cautious", "paranoid"];
+    const configs = levels.map((preset) => {
+      const item = project();
+      item.config({ preset });
+      return item.load();
+    });
+    for (const [command, first] of [
+      ["docker exec app pwd", "standard"],
+      ["git reset --hard", "cautious"],
+      ["git merge topic", "paranoid"],
+      ["git commit -m msg", "paranoid"],
+      ["gh pr create --fill", "cautious"],
+      ["gh pr merge 12", "cautious"],
+      ["gh release create v1", "cautious"],
+      ["find . -delete", "cautious"],
+      ["gfind . -delete", "cautious"],
+      ["find . -exec echo {} +", "paranoid"],
+      ["xargs echo", "paranoid"],
+      ["eval echo", "paranoid"],
+      ["python job.py", "paranoid"],
+      ["echo text | bash", "paranoid"],
+    ] as const) {
+      const actions = configs.map((c) => decide(command, c.commands, "allow", 0, { facts: c.facts }).action);
+      const expected = levels.map((_, i) => (i < levels.indexOf(first) ? "allow" : "ask"));
+      expect([command, ...actions]).toEqual([command, ...expected]);
+    }
+  });
+
   test("the default preset is quiet during normal work", () => {
     const item = project();
     const config = item.load();
@@ -86,10 +115,7 @@ describe("shipped index", () => {
       "irreversible",
       "secrets",
       "privilege",
-      "unreadable",
-      "dynamic-exec",
       "remote-exec",
-      "runtime-args",
     ]);
   });
 });
@@ -103,7 +129,14 @@ describe("composition", () => {
     expect(ids(config.commands.ask)).toContain("git-push");
     expect(ids(config.commands.ask)).toContain("rm-recursive");
     expect(ids(config.commands.ask)).not.toContain("git-commit");
-    expect(ids(config.commands.allow)).toEqual(["git-push-lease", "env-print", "command-query"]);
+  });
+
+  test("no shipped ruleset grants command permission", () => {
+    const item = project();
+    item.config({ include: Object.keys(builtin.rulesets ?? {}) });
+    const config = item.load();
+    expect(config.fatal).toBeUndefined();
+    expect(config.commands.allow).toEqual([]);
   });
 
   test("paranoid adds local git state changes", () => {
@@ -133,13 +166,22 @@ describe("composition", () => {
     expect(config.warnings.some((warning) => warning.includes('remove "git-state" matches no ruleset'))).toBe(true);
   });
 
+  test("runtime arguments and deletion can be selected independently", () => {
+    const item = project();
+    item.config({ preset: "standard", include: ["runtime-args"] });
+    const config = item.load();
+    expect(decide("find . -delete", config.commands).matched).toBe(false);
+    expect(decide("find . -exec echo {} +", config.commands).action).toBe("ask");
+  });
+
   test("an include entry adds a ruleset and removes rules from it", () => {
     const item = project();
     item.config({ include: [{ id: "git-state", remove: ["git-merge"] }] });
     const config = item.load();
     expect(config.warnings).toEqual([]);
     expect(ids(config.commands.ask)).not.toContain("git-merge");
-    expect(ids(config.commands.ask)).toContain("git-reset-hard");
+    expect(ids(config.commands.ask)).toContain("git-rebase");
+    expect(ids(config.commands.ask)).not.toContain("git-reset-hard");
     expect(config.rulesets.find((entry) => entry.id === "git-state")?.removed).toEqual(["git-merge"]);
   });
 
@@ -177,10 +219,7 @@ describe("composition", () => {
       "irreversible",
       "secrets",
       "privilege",
-      "unreadable",
-      "dynamic-exec",
       "remote-exec",
-      "runtime-args",
       "remote-write",
     ]);
     expect(ids(config.commands.ask)).toContain("sudo");
@@ -203,8 +242,7 @@ describe("ruleset files and definitions", () => {
     });
     const config = item.load();
     expect(config.warnings).toEqual([]);
-    // dynamic-exec ships with every preset; ignore it when checking this ruleset.
-    expect(ids(config.commands.ask).filter((id) => !id.startsWith("exec-"))).toEqual(["mine-ask"]);
+    expect(ids(config.commands.ask)).toEqual(["mine-ask"]);
     expect(ids(config.paths)).toEqual(["mine-path"]);
   });
 
@@ -218,8 +256,7 @@ describe("ruleset files and definitions", () => {
     });
     const config = item.load();
     expect(config.warnings).toEqual([]);
-    // dynamic-exec ships with every preset; ignore it when checking this ruleset.
-    expect(ids(config.commands.ask).filter((id) => !id.startsWith("exec-"))).toEqual(["mine-ask"]);
+    expect(ids(config.commands.ask)).toEqual(["mine-ask"]);
     expect(config.rulesets.find((entry) => entry.id === "mine")?.source).toBe(
       join(item.project, ".pi", "rules", "mine.json"),
     );
@@ -388,7 +425,7 @@ describe("the refusing rulesets are opt-in", () => {
     expect(after.warnings).toEqual([]);
     expect(verdict(after, "python3 -c'print(1)'")).toBe("deny");
     expect(verdict(after, "python3 - <<'PY'\nprint(1)\nPY")).toBe("deny");
-    // A file can be shown and reviewed, so it stays an ask.
+    // The file is still covered by paranoid's unreadable rules.
     expect(verdict(after, "python3 job.py")).toBe("ask");
     // Work behind a program has no readable form; it is not refused.
     expect(verdict(after, "npx cowsay hi")).toBe("allow");

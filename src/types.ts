@@ -13,8 +13,8 @@ export interface Rule {
   program: string | string[];
   /** Subcommand or operand: matches when any of these appears as a positional. */
   args?: string[];
-  /** Program subcommand: matches the first positional, after global value flags. */
-  subcommand?: string[];
+  /** Alternatives: a first positional or an ordered prefix of positional words. */
+  subcommand?: (string | string[])[];
   /** Matches when any of these flags is present. */
   anyFlag?: string[];
   /** Matches only when all of these flags are present. */

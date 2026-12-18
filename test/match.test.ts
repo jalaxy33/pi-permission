@@ -46,6 +46,10 @@ describe("matchRule", () => {
     expect(matches(rule, "git status")).toBe(false);
   });
 
+  test("a leading option separator still leaves a first positional", () => {
+    expect(matches({ id: "prefix", program: "npm", subcommand: ["prefix"] }, "npm -- prefix")).toBe(true);
+  });
+
   test("requires every allFlags entry", () => {
     const rule: Rule = { id: "reset", program: "git", args: ["reset"], allFlags: ["--hard"] };
     expect(matches(rule, "git reset --hard")).toBe(true);

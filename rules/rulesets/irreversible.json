@@ -29,22 +29,18 @@
       {
         "id": "git-reflog",
         "program": "git",
-        "argvRegex": "(^|\\s)(expire|delete)(\\s|$)",
+        "subcommand": [["reflog", "expire"], ["reflog", "delete"], ["reflog", "drop"]],
+        "unlessFlag": ["-n", "--dry-run"],
         "reason": "removes the recovery log",
-        "terminate": true,
-        "subcommand": [
-          "reflog"
-        ]
+        "terminate": true
       },
       {
         "id": "git-gc-prune",
         "program": "git",
-        "argvRegex": "--prune=(now|0|all|never)",
+        "subcommand": ["gc"],
+        "anyFlag": ["--prune=now", "--prune=0", "--prune=all"],
         "reason": "drops unreachable objects for good",
-        "terminate": true,
-        "subcommand": [
-          "gc"
-        ]
+        "terminate": true
       }
     ],
     "ask": [
@@ -73,9 +69,14 @@
         "reason": "block device discard"
       },
       {
+        "id": "fdisk-partition",
+        "program": "fdisk",
+        "unlessFlag": ["-l", "--list", "-x", "--list-details", "-s", "--getsz", "-h", "--help", "-V", "--version"],
+        "reason": "disk partitioning"
+      },
+      {
         "id": "disk-partition",
         "program": [
-          "fdisk",
           "cfdisk",
           "sfdisk",
           "parted",

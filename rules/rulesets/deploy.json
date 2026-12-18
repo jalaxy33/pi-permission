@@ -10,7 +10,10 @@
           "apply",
           "patch",
           "replace",
-          "rollout",
+          ["rollout", "pause"],
+          ["rollout", "restart"],
+          ["rollout", "resume"],
+          ["rollout", "undo"],
           "set",
           "scale",
           "create"

@@ -21,8 +21,7 @@
           "-exec",
           "-execdir",
           "-ok",
-          "-okdir",
-          "-delete"
+          "-okdir"
         ],
         "reason": "runs commands while walking the tree"
       }

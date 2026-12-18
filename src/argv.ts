@@ -1,12 +1,21 @@
 /** Turns the argv of one simple command into the pieces rules match on. */
 
-import { optionValue } from "./options";
+import { expandOption, readOption, tableOf } from "./options";
 import { normalizeProgram } from "./program";
-import { isRuntimeWord, visible } from "./tokenize";
+import { isRuntimeWord, RUNTIME_WORD, visible } from "./tokenize";
 
 export interface Args {
   program: string;
   positional: string[];
+  /** Leading positionals, ending at a separator or with the first unknown word. */
+  prefix: string[];
+  files: { path: string; op: "read" | "write" }[];
+  /** Values written as flag=value whose role is unknown. */
+  unclassifiedValues: string[];
+  /** Flags whose values the shell builds, not unknown positional words. */
+  runtimeOptions: string[];
+  /** A runtime word before -- that is not a known option's value. */
+  couldBeFlag: boolean;
   flags: Set<string>;
   /** The argv as text, with a runtime word written `$(…)`. */
   joined: string;
@@ -43,21 +52,44 @@ export function parseArgs(argv: string[]): Args | undefined {
   const positional: string[] = [];
   const flags = new Set<string>();
   const dynamic: number[] = [];
+  const runtimeOptions: string[] = [];
+  const files: Args["files"] = [];
+  const unclassifiedValues: string[] = [];
+  let prefix: string[] | undefined;
   let afterDoubleDash = false;
+  let couldBeFlag = false;
 
   for (let i = head.index + 1; i < argv.length; i++) {
     const token = argv[i] as string;
-    if (isRuntimeWord(token)) dynamic.push(i);
+    if (isRuntimeWord(token)) {
+      dynamic.push(i);
+      if (!afterDoubleDash) couldBeFlag = true;
+      prefix ??= [...positional, RUNTIME_WORD];
+      continue;
+    }
     if (afterDoubleDash) {
-      if (!isRuntimeWord(token)) positional.push(token);
+      positional.push(token);
       continue;
     }
     if (token === "--") {
+      if (positional.length > 0) prefix ??= positional.slice();
       afterDoubleDash = true;
       continue;
     }
     if (token.startsWith("-")) {
-      const option = optionValue(head.program, token);
+      const table = tableOf(head.program, (prefix ?? positional)[0]);
+      const expanded = expandOption(table, token);
+      const option = readOption(table, expanded);
+      const op = option && table?.files?.[option.flag];
+      const text = option && table?.text?.includes(option.flag);
+      if (!op && !text) {
+        const equals = token.indexOf("=");
+        if (equals > 0) unclassifiedValues.push(token.slice(equals + 1));
+      }
+      for (const flag of table?.cancels?.[expanded] ?? []) {
+        flags.delete(flag);
+        if (flag.startsWith("--")) flags.delete(flag.slice(2));
+      }
       flags.add(token);
       if (token.startsWith("--")) flags.add(token.slice(2));
       if (option) {
@@ -66,11 +98,11 @@ export function parseArgs(argv: string[]): Args | undefined {
         // whatever value the caller attaches.
         if (option.flag.startsWith("--")) flags.add(option.flag.slice(2));
         for (const letter of option.letters) flags.add(letter);
-        // The value is the next word; the word after an attached value is an
-        // operand like any other.
-        if (option.takesWord) {
-          if (isRuntimeWord(argv[i + 1] ?? "")) dynamic.push(i + 1);
-          i += 1;
+        const value = option.takesWord ? argv[++i] : option.inline;
+        if (op && value !== undefined) files.push({ path: value, op });
+        if (option.takesWord && value !== undefined && isRuntimeWord(value)) {
+          dynamic.push(i);
+          runtimeOptions.push(option.flag);
         }
         continue;
       }
@@ -79,8 +111,19 @@ export function parseArgs(argv: string[]): Args | undefined {
       }
       continue;
     }
-    if (!isRuntimeWord(token)) positional.push(token);
+    positional.push(token);
   }
 
-  return { program: head.program, positional, flags, joined: visible(argv).join(" "), dynamic };
+  return {
+    program: head.program,
+    positional,
+    prefix: prefix ?? positional,
+    flags,
+    files,
+    unclassifiedValues,
+    joined: visible(argv).join(" "),
+    dynamic,
+    runtimeOptions,
+    couldBeFlag,
+  };
 }

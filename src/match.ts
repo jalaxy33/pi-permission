@@ -1,5 +1,6 @@
 import type { Args } from "./argv";
 import { normalizeProgram } from "./program";
+import { RUNTIME_WORD } from "./tokenize";
 import type { CompiledRule, CompileResult, Rule } from "./types";
 
 function wildcardRegex(pattern: string): RegExp {
@@ -47,9 +48,22 @@ export function matchesProgram(rule: CompiledRule, program: string): boolean {
   return (rule.programRes ?? []).some((re) => re.test(program));
 }
 
+/** A missing word only matters while the leading words still agree with a rule. */
+export function matchSubcommand(rule: Rule, args: Args): "match" | "incomplete" | "mismatch" {
+  if (!rule.subcommand) return "match";
+  let incomplete = false;
+  for (const entry of rule.subcommand) {
+    if (typeof entry !== "string" && (!Array.isArray(entry) || entry.length < 2)) continue;
+    const words = typeof entry === "string" ? [entry] : entry;
+    const mismatch = words.findIndex((word, i) => word !== args.prefix[i]);
+    if (mismatch === -1) return "match";
+    if (args.prefix[mismatch] === RUNTIME_WORD) incomplete = true;
+  }
+  return incomplete ? "incomplete" : "mismatch";
+}
+
 export function matchRule(rule: CompiledRule, args: Args): boolean {
-  if (!matchesProgram(rule, args.program)) return false;
-  if (rule.subcommand && !rule.subcommand.includes(args.positional[0] ?? "")) return false;
+  if (!matchesProgram(rule, args.program) || matchSubcommand(rule, args) !== "match") return false;
   if (rule.args && !rule.args.some((wanted) => args.positional.includes(wanted))) return false;
   if (rule.anyFlag && !rule.anyFlag.some((flag) => args.flags.has(flag))) return false;
   if (rule.allFlags && !rule.allFlags.every((flag) => args.flags.has(flag))) return false;

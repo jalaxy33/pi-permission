@@ -47,7 +47,9 @@ describe("wrappers are peeled, so the inner command decides", () => {
 
   test("a shape the table does not cover stays a wrapper question", () => {
     expect(run("env -i ls").action).toBe("ask");
-    expect(run("env -S 'git push'").action).toBe("ask");
+    for (const command of ["env -S 'echo hi'", "env -S'echo hi'", "env --split-string='echo hi'"]) {
+      expect([command, action(command)]).toEqual([command, "ask"]);
+    }
     expect(run("xargs -I {} rm -rf {}").action).toBe("ask");
     expect(run("strace git push").action).toBe("ask");
   });

@@ -166,15 +166,21 @@ describe("a path fact is decided like any other fact", () => {
 describe("a path in an option the gate cannot classify", () => {
   const command = "oddprogram --output=build/x.tar .";
 
-  test("is recorded and left to the default permission when no rule names it", () => {
-    const item = project({});
-    const config = item.load();
-    const seen: TraceEntry[] = [];
-    expect(evaluate(config, "bash", { command }, item.project, (entry) => seen.push(entry))).toEqual({ kind: "allow" });
-    expect(seen).toContainEqual(
-      expect.objectContaining({ where: "paths", source: { kind: "fact", fact: "option-path" } }),
-    );
-  });
+  test.each([["allow", "allow"], ["ask", "prompt"], ["deny", "block"]] as const)(
+    "records the %s path default once when no rule names it",
+    (paths, expected) => {
+      const item = project({ defaultPermission: { paths } });
+      const config = item.load();
+      for (const input of [command, "git archive --output=build/x.tar"]) {
+        const seen: TraceEntry[] = [];
+        const decision = evaluate(config, "bash", { command: input }, item.project, (entry) => seen.push(entry));
+        expect(decision.kind).toBe(expected);
+        expect(seen.filter((entry) => entry.source.kind === "fact")).toEqual([
+          { where: "paths", action: paths, source: { kind: "fact", fact: "option-path" }, subject: "build/x.tar" },
+        ]);
+      }
+    },
+  );
 
   test("a rule that names it asks where the path shows up", () => {
     const item = project({ facts: { ask: [fact("ask-opt", "option-path")] } });
@@ -188,10 +194,12 @@ describe("a path in an option the gate cannot classify", () => {
     expect(evaluate(config, "bash", { command }, item.project)).toEqual({ kind: "allow" });
   });
 
-  test("a rule that names every operation still decides it", () => {
-    const item = project({ paths: [{ id: "all-ops", patterns: ["build/x.tar"], action: "deny" }] });
-    const config = item.load();
-    expect(evaluate(config, "bash", { command }, item.project)).toMatchObject({ kind: "block" });
+  test("an all-operations denial wins even when the unknown option asks", () => {
+    const item = project({
+      paths: [{ id: "all-ops", patterns: ["build/x.tar"], action: "deny" }],
+      facts: { ask: [fact("ask-opt", "option-path")] },
+    });
+    expect(evaluate(item.load(), "bash", { command }, item.project)).toMatchObject({ kind: "block" });
   });
 });
 
@@ -205,20 +213,26 @@ describe("a fact rule may name a group of facts", () => {
     expect(coversFact("no-such-group", "script-file")).toBe(false);
   });
 
-  test("a word the shell builds is asked about under every preset", () => {
-    // In `unread-work` instead, the loss would fall to the default permission
-    // and every preset would let it through.
+  test("a built word is recorded without unreadable and asks with it", () => {
     expect(coversFact("opaque-code", "runtime-word")).toBe(true);
     expect(coversFact("unread-work", "runtime-word")).toBe(false);
-    const item = workspace("pi-permission-built-word-");
-    created.push(item);
-    for (const preset of ["minimal", "standard", "cautious", "paranoid"]) {
-      item.config({ preset });
-      const config = item.load();
-      expect(evaluate(config, "bash", { command: "git $(printf push) --force" }, item.project)).toMatchObject({
-        kind: "prompt",
-      });
-    }
+    const item = project({ preset: "standard" });
+    const input = { command: "git $(printf status)" };
+    const trace: TraceEntry[] = [];
+    expect(evaluate(item.load(), "bash", input, item.project, (entry) => trace.push(entry)).kind).toBe("allow");
+    expect(trace).toContainEqual(expect.objectContaining({ source: { kind: "fact", fact: "runtime-word" } }));
+    item.config({ preset: "standard", include: ["unreadable"] });
+    expect(evaluate(item.load(), "bash", input, item.project).kind).toBe("prompt");
+  });
+
+  test("dropping the file rule keeps stdin and inline checks independent", () => {
+    const item = project({ preset: "paranoid", include: [{ id: "unreadable", remove: ["unreadable-script-file"] }] });
+    const config = item.load();
+    expect(config.warnings).toEqual([]);
+    const run = (command: string) => evaluate(config, "bash", { command }, item.project).kind;
+    expect(run("python job.py")).toBe("allow");
+    expect(run("python -c 'print(1)'")).toBe("prompt");
+    expect(run("echo text | bash")).toBe("prompt");
   });
 
   test("one group rule replaces a rule per kind", () => {

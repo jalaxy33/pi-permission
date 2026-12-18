@@ -118,15 +118,11 @@ describe("here strings are data, their substitutions are not", () => {
 });
 
 describe("command relays that only report", () => {
-  test("printing the environment is not running a command", () => {
-    expect(action("env")).toBe("allow");
-    expect(action("env -i")).toBe("allow");
-    expect(action("env | grep PATH")).toBe("allow");
-  });
-
-  test("resolving a name is not running it", () => {
-    expect(action("command -v git")).toBe("allow");
-    expect(action("command -V git")).toBe("allow");
+  test.each(["allow", "ask", "deny"] as const)("queries use the %s default, not a grant", (fallback) => {
+    for (const command of ["env", "env -i", "env | grep PATH", "command -v git", "command -V git"]) {
+      const result = decide(command, config.commands, fallback, 0, { facts: config.facts });
+      expect([command, result.action, result.matched]).toEqual([command, fallback, false]);
+    }
   });
 
   test("a relay that runs something still asks", () => {

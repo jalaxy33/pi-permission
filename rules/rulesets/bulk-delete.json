@@ -14,6 +14,12 @@
         "reason": "recursive delete"
       },
       {
+        "id": "find-delete",
+        "program": ["find", "gfind"],
+        "anyFlag": ["-delete"],
+        "reason": "deletes files while walking the tree"
+      },
+      {
         "id": "truncate-zero",
         "program": "truncate",
         "argvRegex": "-s\\s*0|--size[= ]0",
@@ -29,12 +35,20 @@
         "reason": "deletes destination files"
       },
       {
+        "id": "git-reset-hard",
+        "program": "git",
+        "subcommand": ["reset"],
+        "allFlags": ["--hard"],
+        "reason": "discards uncommitted work"
+      },
+      {
         "id": "git-clean",
         "program": "git",
         "anyFlag": [
           "-f",
           "--force"
         ],
+        "unlessFlag": ["-n", "--dry-run"],
         "reason": "deletes untracked files",
         "subcommand": [
           "clean"
@@ -43,20 +57,14 @@
       {
         "id": "git-stash-drop",
         "program": "git",
-        "argvRegex": "(^|\\s)(drop|clear)(\\s|$)",
-        "reason": "deletes a stash",
-        "subcommand": [
-          "stash"
-        ]
+        "subcommand": [["stash", "drop"], ["stash", "clear"]],
+        "reason": "deletes a stash"
       },
       {
         "id": "git-worktree-remove",
         "program": "git",
-        "argvRegex": "(^|\\s)remove(\\s|$)",
-        "reason": "removes a worktree",
-        "subcommand": [
-          "worktree"
-        ]
+        "subcommand": [["worktree", "remove"]],
+        "reason": "removes a worktree"
       }
     ]
   }

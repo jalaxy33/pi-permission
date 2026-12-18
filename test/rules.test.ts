@@ -36,7 +36,8 @@ function probe(rule: CompiledRule): string[] | undefined {
   const program = Array.isArray(rule.program) ? rule.program[0] : rule.program;
   if (program === undefined) return undefined;
   const argv = [sampleProgram(program)];
-  if (rule.subcommand) argv.push(rule.subcommand[0]!);
+  const first = rule.subcommand?.[0];
+  if (first !== undefined) argv.push(...(Array.isArray(first) ? first : [first]));
   if (rule.args) argv.push(rule.args[0]!);
   if (rule.anyFlag) argv.push(rule.anyFlag[0]!);
   if (rule.allFlags) argv.push(...rule.allFlags);
@@ -49,19 +50,13 @@ function probe(rule: CompiledRule): string[] | undefined {
 /** Probes for the rules that match on a regex; one line per rule id. */
 const REGEX_PROBES: Record<string, string[]> = {
   "chmod-recursive-world": ["chmod", "-R", "777", "dir"],
-  "command-query": ["command", "-v", "git"],
   "dd-write": ["dd", "if=/dev/zero", "of=/dev/sda"],
   "docker-privileged": ["docker", "run", "--privileged", "image"],
   "docker-prune": ["docker", "system", "prune"],
-  "env-print": ["env", "-i"],
   "exec-awk-system": ["awk", 'BEGIN { system("rm -rf x") }'],
   "exec-compose": ["docker", "compose", "exec", "web", "sh"],
   "exec-remote-channel": ["ssh", "-o", "ProxyCommand=x", "host"],
   "git-discard": ["git", "checkout", "--", "file.txt"],
-  "git-gc-prune": ["git", "gc", "--prune=now"],
-  "git-reflog": ["git", "reflog", "expire", "--all"],
-  "git-stash-drop": ["git", "stash", "drop"],
-  "git-worktree-remove": ["git", "worktree", "remove", "dir"],
   "migrate-prisma": ["prisma", "migrate", "deploy"],
   "redis-flush": ["redis-cli", "FLUSHALL"],
   "sql-drop": ["psql", "DROP", "TABLE", "x"],
@@ -97,7 +92,7 @@ test("a probe that drops the selector does not match", () => {
       if (other && matchRule(rule, other)) falsePositives.push(rule.id);
       continue;
     }
-    const shorter = argv.filter((word) => !selector.includes(word));
+    const shorter = argv.filter((word) => !selector.flat().includes(word));
     const args = parseArgs(shorter);
     if (args && matchRule(rule, args)) falsePositives.push(`${rule.id}: ${shorter.join(" ")}`);
   }

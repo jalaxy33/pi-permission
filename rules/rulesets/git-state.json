@@ -12,17 +12,6 @@
         ]
       },
       {
-        "id": "git-reset-hard",
-        "program": "git",
-        "allFlags": [
-          "--hard"
-        ],
-        "reason": "discards uncommitted work",
-        "subcommand": [
-          "reset"
-        ]
-      },
-      {
         "id": "git-discard",
         "program": "git",
         "argvRegex": "(^|\\s)(--|\\.|-f|--force)(\\s|$)",

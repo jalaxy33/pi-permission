@@ -82,6 +82,29 @@ describe("a script the command feeds to an interpreter", () => {
     expect(action("crontab -l")).toBe("allow");
   });
 
+  test.each([
+    ["allow", "allow"],
+    ["ask", "prompt"],
+    ["deny", "block"],
+  ] as const)("ordinary scripts follow the %s command default, not an implicit grant", (commands, expected) => {
+    const ws = workspace("pi-permission-script-default-");
+    try {
+      ws.config({ preset: "cautious", include: ["opaque"], defaultPermission: { commands } });
+      ws.file("job.py", "print(1)\n");
+      ws.file("job.js", "console.log(1)\n");
+      const policy = ws.load();
+      for (const command of ["python job.py", "node job.js"]) {
+        const trace: TraceEntry[] = [];
+        const decision = evaluate(policy, "bash", { command }, ws.project, (entry) => trace.push(entry));
+        expect(decision.kind).toBe(expected);
+        expect(trace).toContainEqual(expect.objectContaining({ source: { kind: "fact", fact: "script-file" } }));
+      }
+      expect(evaluate(policy, "bash", { command: "python -c 'print(1)'" }, ws.project).kind).toBe("block");
+    } finally {
+      cleanup(ws);
+    }
+  });
+
   test("another language is read once per file", () => {
     expect(gate("python3 job.py")).toMatchObject({ kind: "prompt" });
     // A different file is a different decision.
@@ -214,9 +237,7 @@ describe("code the runner wrote into its own command", () => {
 
   test("inline code is recorded, however it is written", () => {
     for (const command of ["python3 -c'print(1)'", "python3 -c 'print(1)'", "node --eval '1'", "perl -E'1'", "deno eval 'x'"]) {
-      // The shipped ruleset binds the group, so the trace names the rule that
-      // decided it rather than the bare fact.
-      expect(factsOf(command)).toContain("unreadable-opaque");
+      expect(factsOf(command)).toContain("unreadable-script-inline");
     }
   });
 
@@ -226,13 +247,13 @@ describe("code the runner wrote into its own command", () => {
     expect(factsOf("node --require ./p.js app.js")).toContain("script-module");
     // The file the runner also names is still decided on its own.
     const decision = evaluate(config, "bash", { command: "node --require ./p.js app.js" }, item.project);
-    expect(decision).toMatchObject({ kind: "prompt", reason: "code the gate cannot read" });
+    expect(decision).toMatchObject({ kind: "prompt", reason: "the gate cannot inspect this script file" });
   });
 
   test("one command can carry a module and inline code", () => {
     const facts = factsOf("ruby -rjson -e'puts 1'");
     expect(facts).toContain("script-module");
-    expect(facts).toContain("unreadable-opaque");
+    expect(facts).toContain("unreadable-script-inline");
   });
 
   test("a group rule covers both new kinds", () => {
@@ -328,8 +349,7 @@ describe("a program file named by an option", () => {
 
 describe("a scheduler that runs the file it names", () => {
   test("the body is judged like a command line", () => {
-    // The reason is the body's own: a script-file fact would say "code the gate
-    // cannot read" instead.
+    // The prompt names the operation in the body, not the script file.
     expect(gate("at -f danger.sh now")).toMatchObject({ kind: "prompt", reason: "recursive delete" });
     expect(gate("batch -f danger.sh now")).toMatchObject({ kind: "prompt", reason: "recursive delete" });
     // A readable body that says nothing dangerous is allowed, which a recorded
@@ -338,6 +358,6 @@ describe("a scheduler that runs the file it names", () => {
   });
 
   test("a file the gate cannot read falls back to script-file", () => {
-    expect(gate("at -f missing.sh now")).toMatchObject({ kind: "prompt", reason: "code the gate cannot read" });
+    expect(gate("at -f missing.sh now")).toMatchObject({ kind: "prompt", reason: "the gate cannot inspect this script file" });
   });
 });

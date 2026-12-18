@@ -27,6 +27,39 @@ describe("a trace records the decision without changing it", () => {
     });
   });
 
+  test("a built word after -- cannot supply a flag", () => {
+    const rules = { ...empty, ask: compileRules([{ id: "flag", program: "demo", anyFlag: ["-v"] }]).rules };
+    for (const [command, read] of [["demo $(printf arg)", true], ["demo -- $(printf arg)", false]] as const) {
+      const { trace, sink } = collect();
+      decide(command, rules, "allow", 0, { trace: sink });
+      expect(trace.some((entry) => entry.source.kind === "fact" && entry.source.fact === "runtime-word")).toBe(read);
+    }
+  });
+
+  test("a single verb cannot move into a runtime word's slot", () => {
+    const rules = { ...empty, ask: compileRules([{ id: "push", program: "git", subcommand: ["push"] }]).rules };
+    const { trace, sink } = collect();
+    const result = decide("git $(printf log) push", rules, "allow", 0, { trace: sink });
+    expect(result.matched).toBe(false);
+    expect(trace).toContainEqual(expect.objectContaining({ source: { kind: "fact", fact: "runtime-word" } }));
+    expect(decide("git -C $(pwd) push", rules).matched).toBe(true);
+  });
+
+  test("a built subcommand leaves a gap, not a match on the operand after it", () => {
+    const rule = { id: "merge", program: "gh", subcommand: [["pr", "merge"]] };
+    const rules = { ...empty, deny: compileRules([rule]).rules };
+    const { trace, sink } = collect();
+    const verdict = decide("gh -R org/repo pr $(printf view) merge", rules, "allow", 0, { trace: sink });
+    expect(verdict.matched).toBe(false);
+    expect(trace.some((entry) => entry.source.kind === "fact" && entry.source.fact === "runtime-word")).toBe(true);
+    expect(decide("gh -R $(pwd) pr merge $(printf 1)", rules).action).toBe("deny");
+    for (const command of ["gh pr view $(printf merge)", "gh pr -- $(printf merge)"]) {
+      trace.length = 0;
+      decide(command, rules, "allow", 0, { trace: sink });
+      expect(trace.some((entry) => entry.source.kind === "fact")).toBe(false);
+    }
+  });
+
   test("an unmatched command is recorded as the config's default", () => {
     const { trace, sink } = collect();
     expect(decide("ls", empty, "allow", 0, { trace: sink }).action).toBe("allow");
@@ -195,12 +228,14 @@ describe("an unreadable fact is decided by a config rule", () => {
 });
 
 describe("the gate traces the layers above the command", () => {
-  const base = {
+  const base: ResolvedConfig = {
     enabled: { commands: true, paths: true },
     commands: empty,
-    facts: { ask: [] },
-    outside: { mode: "allow" as const, allow: [] },
-    defaultPermission: { commands: "allow" as const, paths: "allow" as const },
+    paths: [],
+    facts: { deny: [], ask: [] },
+    outside: { mode: "allow", allow: [] },
+    defaultPermission: { commands: "allow", paths: "allow" },
+    askTimeoutMs: 90_000,
     rulesets: [],
     sources: [],
     warnings: [],
@@ -237,11 +272,12 @@ describe("the gate traces the layers above the command", () => {
     expect(trace).toEqual([{ where: "fatal", action: "deny", source: { kind: "fatal" }, subject: "pi-permission: bad config" }]);
   });
 
-  test("the powershell branch is named as the config rule that gates it", () => {
+  test("an explicit PowerShell ask wins over the command default", () => {
     const { trace, sink } = collect();
     const config: ResolvedConfig = {
       ...base,
-      facts: { ask: [{ id: "unreadable-unparsed-tool", fact: "unparsed-tool", reason: "not parsed" }] },
+      defaultPermission: { commands: "deny", paths: "allow" },
+      facts: { deny: [], ask: [{ id: "unreadable-unparsed-tool", fact: "unparsed-tool", reason: "not parsed" }] },
     };
     expect(evaluate(config, "powershell", { command: "Get-ChildItem" }, "/tmp", sink).kind).toBe("prompt");
     expect(trace).toContainEqual({
@@ -252,14 +288,17 @@ describe("the gate traces the layers above the command", () => {
     });
   });
 
-  test("powershell is allowed when no fact rule names it", () => {
+  test.each([
+    ["allow", "allow"],
+    ["ask", "prompt"],
+    ["deny", "block"],
+  ] as const)("unmatched PowerShell follows the %s command default in both verdict and trace", (commands, expected) => {
     const { trace, sink } = collect();
-    expect(evaluate({ ...base } as ResolvedConfig, "powershell", { command: "Get-ChildItem" }, "/tmp", sink).kind).toBe(
-      "allow",
-    );
+    const config: ResolvedConfig = { ...base, defaultPermission: { commands, paths: "allow" } };
+    expect(evaluate(config, "powershell", { command: "Get-ChildItem" }, "/tmp", sink).kind).toBe(expected);
     expect(trace).toContainEqual({
       where: "command",
-      action: "allow",
+      action: commands,
       source: { kind: "fact", fact: "unparsed-tool" },
       subject: scriptHash("Get-ChildItem"),
     });

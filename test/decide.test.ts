@@ -21,6 +21,8 @@ describe("decide", () => {
   test("denies history rewriting", () => {
     expect(action("git filter-repo --path secrets.txt")).toBe("deny");
     expect(action("git reflog expire --all")).toBe("deny");
+    expect(action("git -C repo reflog delete HEAD@{0}")).toBe("deny");
+    expect(action("git reflog drop --all")).toBe("deny");
     expect(action("git gc --prune=now")).toBe("deny");
     expect(action("git update-ref -d refs/heads/x")).toBe("deny");
     expect(action("echo $(git gc --prune=now)")).toBe("deny");
@@ -38,12 +40,38 @@ describe("decide", () => {
     expect(action("git -C lib filter-repo")).toBe("deny");
   });
 
+  test("queries and previews leave the decision to the command default", () => {
+    for (const command of [
+      "fdisk -l", "fdisk --list-details /dev/sda",
+      "git -C repo commit --dry-run -m msg", "git push --dry-run --force", "git push -n",
+      "git add -fn file", "git clean -nf", "git clean --force --dry-run",
+      "git reflog expire -n --all", "git reflog delete --dry-run HEAD@{0}", "git gc --prune=never",
+      "git reflog show delete", "git stash -m drop", "git stash push -m clear", "git stash -- drop",
+      "git worktree add remove", "gh -R org/repo pr view merge", "gh release view create",
+      "gh repo view delete", "gh 'pr merge'", "terraform show destroy", "helm status uninstall",
+      "kubectl get pod delete", "kubectl rollout status deploy/app", "kubectl -n ns rollout history deploy/restart",
+    ]) {
+      for (const fallback of ["allow", "ask", "deny"] as const) {
+        const verdict = decide(command, config.commands, fallback);
+        expect([command, verdict.action, verdict.matched]).toEqual([command, fallback, false]);
+      }
+    }
+  });
+
   test("asks before git writes", () => {
     for (const command of [
       "git commit -m x",
       "cd repo && git commit -m x",
+      "git commit -n", "git commit -m --dry-run", "git commit -am --dry-run",
+      "git push -o -n", "git push --push-option --dry-run", "git push -ooption",
+      "git add -f -- --dry-run", "git clean -feignored", "git clean -f -e -n",
+      "git push -n --no-dry-run", "git commit --dry-run --no-dry-run",
+      "git clean -fn --no-dry", "git commit --mess --dry-run", "git push --push-o -n",
       "git push origin main",
       "git push --force",
+      "git push --force-with-lease",
+      "git push --force-with-lease=origin main",
+      "git push -u --force-with-lease origin main",
       "git -C /repo reset --hard",
       "sh -lc 'git push origin main'",
       "bash -o pipefail -c 'git push origin main'",
@@ -78,6 +106,11 @@ describe("decide", () => {
       "sqlite3 app.db 'DROP TABLE users'",
       "terraform destroy",
       "kubectl delete ns x",
+      "kubectl --as user drain node", "kubectl rollout -n ns restart deployment/x",
+      "kubectl --profile-output profile.pprof delete pod app", "helm --kube-as-user user uninstall app",
+      "kubectl rollout undo deploy/app", "kubectl apply --dry-run=none -f app.yaml",
+      "gh pr -R org/repo merge 1", "gh pr create --dry-run", "gh release new v1",
+      "gh repo deploy-key delete 42",
       "helm uninstall x",
       "docker volume prune -a",
       "npm publish",
@@ -100,7 +133,7 @@ describe("decide", () => {
       "mkfs.ext4 /dev/sdb1",
       "wipefs -a /dev/sdb",
       "blkdiscard /dev/nvme0n1",
-      "fdisk /dev/sda",
+      "fdisk /dev/sda", "fdisk -walways /dev/sda", "sgdisk -l backup /dev/sda",
       "parted /dev/sdb mklabel gpt",
       "shred -u secrets.txt",
       "chmod -R 777 /var/www",
@@ -122,9 +155,6 @@ describe("decide", () => {
       "git reset HEAD file.ts",
       "git stash list",
       "git branch feature",
-      "git push --force-with-lease",
-      "git push --force-with-lease=origin main",
-      "git push -u --force-with-lease origin main",
       "rm a.txt",
       "rm -f lockfile",
       "rsync -av a/ b/",
@@ -220,6 +250,9 @@ describe("a word the shell builds", () => {
   test("keeps the words after it in the option they belong to", () => {
     expect(run("git -C /repo push --force").action).toBe("ask");
     expect(run("git -C $(pwd) push --force").action).toBe("ask");
+    // The global value does not hide a literal verb, but it leaves a hole for a regex.
+    expect(run("git -C $(pwd) reflog expire --all").action).toBe("deny");
+    expect(run("git -C $(pwd) checkout -- .").action).toBe("ask");
   });
 
   test("is left to the default where the gate reads nothing", () => {

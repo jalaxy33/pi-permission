@@ -1,8 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 import { parseArgs, programWordIndex, type Args } from "./argv";
-import { matchRule, matchesProgram } from "./match";
+import { matchRule, matchesProgram, matchSubcommand } from "./match";
 import { cwdAfter } from "./ops";
-import { optionValue } from "./options";
 import {
   commandConfigKey,
   commandInOption,
@@ -27,7 +26,7 @@ import {
   trapBody,
 } from "./scripts";
 import { SHELLS } from "./program";
-import { tokenizeDetailed, isRuntimeWord, visible, type SimpleCommand, type WordMeta } from "./tokenize";
+import { tokenizeDetailed, isRuntimeWord, RUNTIME_WORD, visible, type SimpleCommand, type WordMeta } from "./tokenize";
 import { unlayer } from "./unlayer";
 import { coversFact } from "./types";
 import type { Action, CompiledRule, FactKind, FactsSection, GateRules, Section, Trace, TraceEntry, Verdict } from "./types";
@@ -35,8 +34,14 @@ import type { Action, CompiledRule, FactKind, FactsSection, GateRules, Section, 
 const RANK: Record<Action, number> = { allow: 0, ask: 1, deny: 2 };
 
 /** Records a decision a rule made, next to the code that read it. */
-function ruleTrace(trace: Trace | undefined, section: Section, id: string, subject: string): void {
-  trace?.({ where: "command", action: section, source: { kind: "rule", section, id }, subject });
+function ruleTrace(
+  trace: Trace | undefined,
+  section: Section,
+  id: string,
+  subject: string,
+  where: TraceEntry["where"] = "command",
+): void {
+  trace?.({ where, action: section, source: { kind: "rule", section, id }, subject });
 }
 
 /**
@@ -67,7 +72,7 @@ export function decideFact(
   const rules = deny.length > 0 ? deny : ask;
   const result = verdict(action, true);
   for (const rule of rules) {
-    ruleTrace(trace, action, rule.id, subject);
+    ruleTrace(trace, action, rule.id, subject, where);
     const reason = rule.reason ?? rule.id;
     if (!result.reasons.includes(reason)) result.reasons.push(reason);
     if (rule.instead !== undefined) result.insteadds.push(rule.instead);
@@ -153,47 +158,33 @@ function scriptWordExpands(simple: SimpleCommand, argv: string[]): boolean {
   return simple.words[offset + index + 1]?.expansion === true;
 }
 
-/**
- * Whether the gate reads the word at `index`. The lost word matters where it
- * could have been the word a rule or a reader needs: the value of an option the
- * gate reads, the first operand of a program that reads one, a flag, or an
- * operand a rule names. Otherwise the command is decided without it.
- */
-function readsRuntimeWord(program: string, argv: string[], index: number, rules: GateRules): boolean {
-  if (index === 0) return false;
-  // The value of an option: read when the gate reads that option.
-  for (let at = 1; at < argv.length; at += 1) {
-    const option = optionValue(program, argv[at] as string);
-    if (option?.takesWord !== true) continue;
-    if (at + 1 === index) return optionValueIsRead(program, option.flag);
-    at += 1;
+/** An unknown option value cannot stand in for a flag or a subcommand. */
+function readsRuntimeWord(args: Args, rules: GateRules): boolean {
+  const { program, positional, prefix, dynamic, runtimeOptions } = args;
+  if (dynamic.length === 0) return false;
+  if (runtimeOptions.some((flag) => optionValueIsRead(program, flag)) || args.files.some((file) => isRuntimeWord(file.path))) {
+    return true;
   }
-  const known = argv.filter((word, at) => at > 0 && !isRuntimeWord(word) && !word.startsWith("-"));
-  const firstOperand = argv.findIndex((word, at) => at > 0 && !isRuntimeWord(word) && !word.startsWith("-"));
-  const beforeOperands = firstOperand === -1 || index < firstOperand;
-  const readsOperands = runsItsOperands(program, known);
+  const onlyValues = runtimeOptions.length === dynamic.length;
   for (const section of [rules.deny, rules.ask, rules.allow]) {
     for (const rule of section) {
       if (!matchesProgram(rule, program)) continue;
-      if (rule.args !== undefined || rule.positionalCount !== undefined) return true;
-      if (beforeOperands) {
-        // The lost word could be the first operand, which a subcommand or flag
-        // rule names.
-        if (rule.subcommand !== undefined || rule.anyFlag !== undefined || rule.allFlags !== undefined) return true;
-        if (rule.unlessFlag !== undefined || rule.argvRegex !== undefined) return true;
-      } else if (rule.anyFlag !== undefined || rule.allFlags !== undefined || rule.unlessFlag !== undefined) {
-        return true;
-      }
+      const subcommand = matchSubcommand(rule, args);
+      if (subcommand === "mismatch") continue;
+      if (subcommand === "match" && rule.argvRegex) return true;
+      if (onlyValues) continue;
+      if (subcommand === "incomplete" || rule.args || rule.positionalCount) return true;
+      if (args.couldBeFlag && (rule.anyFlag || rule.allFlags || rule.unlessFlag)) return true;
     }
   }
-  if (readsOperands) return true;
-  return beforeOperands && readsFirstOperand(program, known);
+  if (onlyValues) return false;
+  return runsItsOperands(program, positional) || (prefix[0] === RUNTIME_WORD && readsFirstOperand(program, positional));
 }
 
 /** Records every word the shell builds where the gate reads it. */
 function runtimeWordFacts(
   simple: SimpleCommand,
-  program: string,
+  args: Args | undefined,
   argv: string[],
   rules: GateRules,
   facts: FactsSection,
@@ -201,12 +192,7 @@ function runtimeWordFacts(
   trace: Trace | undefined,
 ): Verdict[] {
   const found: Verdict[] = [];
-  let read = false;
-  for (let index = 0; index < argv.length; index += 1) {
-    if (!isRuntimeWord(argv[index] as string)) continue;
-    if (!readsRuntimeWord(program, argv, index, rules)) continue;
-    read = true;
-  }
+  let read = args !== undefined && readsRuntimeWord(args, rules);
   // A redirect target the shell builds is the same loss: the write goes where
   // the gate cannot see.
   if (!read && simple.redirects.some((redirect) => isRuntimeWord(redirect.target))) read = true;
@@ -361,8 +347,7 @@ export function decideInput(
   return undefined;
 }
 
-function decideOne(argv: string[], rules: GateRules, fallback: Action, trace?: Trace): Verdict {
-  const args = parseArgs(argv);
+function decideOne(args: Args | undefined, rules: GateRules, fallback: Action, trace?: Trace): Verdict {
   // A line of assignments has no program; there is nothing to ask about.
   if (!args) return verdict("allow", true);
 
@@ -492,7 +477,7 @@ export function decide(
       );
     }
     const args = parseArgs(argv);
-    for (const decided of runtimeWordFacts(simple, args?.program ?? "", argv, rules, facts, fallback, options.trace)) {
+    for (const decided of runtimeWordFacts(simple, args, argv, rules, facts, fallback, options.trace)) {
       mergeInto(merged, decided);
     }
     if (args && runsItsOperands(args.program, args.positional)) {
@@ -553,7 +538,7 @@ export function decide(
         }
       }
     }
-    mergeInto(merged, decideOne(argv, rules, fallback, options.trace));
+    mergeInto(merged, decideOne(args, rules, fallback, options.trace));
 
     const input = decideInput(simple, argv, rules, fallback, depth, inner);
     if (input) mergeInto(merged, input);

@@ -1,9 +1,8 @@
 /**
  * Programs that run source code, and which of their words is that code.
  *
- * A shell script can be read and judged like the command line it is. Every
- * other language is a program the gate cannot parse, so its script becomes an
- * opaque ask: once per file, or once per heredoc body, never for a pipe.
+ * Shell scripts are judged as command lines. Other languages produce facts;
+ * the active rules decide whether to ask about them.
  */
 
 import { createHash } from "node:crypto";

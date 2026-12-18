@@ -128,10 +128,13 @@
           }
         },
         "subcommand": {
-          "description": "Program subcommand: matches the first positional, after global options that take a value (e.g. `git -C dir push`).",
+          "description": "Alternatives after options: a first positional (e.g. \"push\") or a sequence of leading positionals (e.g. [\"pr\", \"merge\"]).",
           "type": "array",
           "items": {
-            "type": "string"
+            "oneOf": [
+              { "type": "string" },
+              { "type": "array", "minItems": 2, "items": { "type": "string" } }
+            ]
           }
         },
         "anyFlag": {

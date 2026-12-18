@@ -131,6 +131,24 @@ describe("gap fixes", () => {
     ]);
   });
 
+  test("taking a flag value out of the operands does not lose a file or count it twice", () => {
+    for (const command of [
+      "git commit --dry-run -F .env", "git commit -F.env", "git commit --file=.env",
+      "git add -nf --pathspec-from-file=.env", "kubectl --client-key .env get pods",
+    ]) {
+      expect(collectTargets(command, project)).toEqual([{ path: ".env", op: "read" }]);
+    }
+    for (const message of ["-m .env", "--message .env", "--message=.env", "--mess=.env", "-m --file=.env"]) {
+      expect(collectTargets(`git commit --dry-run ${message}`, project)).toEqual([]);
+    }
+    expect(collectTargets("curl --output=out.bin https://example.org", project)).toEqual([
+      { path: "out.bin", op: "write" },
+    ]);
+    expect(collectTargets("kubectl --profile=cpu --profile-output=cpu.out get pods", project)).toEqual([
+      { path: "cpu.out", op: "write" },
+    ]);
+  });
+
   test("reads the destination of git clone, not its url", () => {
     expect(collectTargets("git clone https://x/y dir", project)).toEqual([{ path: "dir", op: "write" }]);
   });

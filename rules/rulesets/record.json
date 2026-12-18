@@ -1,11 +1,12 @@
 {
   "$schema": "../../schema.json",
-  "description": "Packages a change so it can be reviewed: a forced add, a commit, a tag, a pull request, a release.",
+  "description": "Records local changes: a forced add, a commit or an annotated tag.",
   "commands": {
     "ask": [
       {
         "id": "git-commit",
         "program": "git",
+        "unlessFlag": ["--dry-run"],
         "reason": "creates a commit",
         "subcommand": [
           "commit"
@@ -21,30 +22,8 @@
           "-f",
           "--force"
         ],
+        "unlessFlag": ["-n", "--dry-run"],
         "reason": "stages a file .gitignore excludes"
-      },
-      {
-        "id": "gh-pr",
-        "program": "gh",
-        "subcommand": [
-          "pr"
-        ],
-        "args": [
-          "create",
-          "merge"
-        ],
-        "reason": "opens or merges a pull request"
-      },
-      {
-        "id": "gh-release",
-        "program": "gh",
-        "subcommand": [
-          "release"
-        ],
-        "args": [
-          "create"
-        ],
-        "reason": "publishes a release"
       },
       {
         "id": "git-tag-annotated",

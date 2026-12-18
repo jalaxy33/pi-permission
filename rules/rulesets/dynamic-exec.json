@@ -2,26 +2,29 @@
   "$schema": "../../schema.json",
   "description": "Programs that run another command in a way the gate cannot peel.",
   "commands": {
-    "allow": [
+    "ask": [
       {
-        "id": "env-print",
+        "id": "exec-env",
         "program": "env",
-        "argvRegex": "^env(\\s+-[^\\s]+)*$",
-        "reason": "prints the environment"
+        "positionalCount": { "min": 1 },
+        "unlessFlag": ["-S", "--split-string"],
+        "reason": "env may run a command the gate cannot read"
       },
       {
-        "id": "command-query",
+        "id": "exec-env-split",
+        "program": "env",
+        "anyFlag": ["-S", "--split-string"],
+        "reason": "env builds a command from a string"
+      },
+      {
+        "id": "exec-command",
         "program": "command",
-        "argvRegex": "^command\\s+-[vV]\\s+\\S+$",
-        "reason": "reports what a name resolves to"
-      }
-    ],
-    "ask": [
+        "unlessFlag": ["-v", "-V"],
+        "reason": "runs a command the gate cannot read"
+      },
       {
         "id": "exec-relay",
         "program": [
-          "env",
-          "command",
           "builtin",
           "exec",
           "eval",

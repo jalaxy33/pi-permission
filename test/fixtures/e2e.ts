@@ -98,7 +98,7 @@ const ids = (rules: Array<{ id: string }>) => rules.map((rule) => rule.id);
   const config = p.load();
   check("preset member removed", !config.rulesets.some((entry) => entry.id === "bulk-delete"), config.rulesets);
   check("rule removed from include", !ids(config.commands.ask).includes("git-merge"), ids(config.commands.ask));
-  check("other rules stay", ids(config.commands.ask).includes("git-reset-hard"), ids(config.commands.ask));
+  check("other rules stay", ids(config.commands.ask).includes("git-rebase"), ids(config.commands.ask));
   check("removal is reported", config.rulesets.find((entry) => entry.id === "git-state")?.removed.includes("git-merge") === true, config.rulesets);
 }
 

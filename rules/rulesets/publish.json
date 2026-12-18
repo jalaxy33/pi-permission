@@ -1,8 +1,14 @@
 {
   "$schema": "../../schema.json",
-  "description": "Publishes a package so it leaves the machine.",
+  "description": "Publishes a package or a GitHub release.",
   "commands": {
     "ask": [
+      {
+        "id": "gh-release",
+        "program": "gh",
+        "subcommand": [["release", "create"], ["release", "new"]],
+        "reason": "publishes a release"
+      },
       {
         "id": "publish",
         "program": [

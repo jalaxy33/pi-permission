@@ -89,9 +89,42 @@ The same ruleset id cannot appear twice in one `include` list. To turn one rule 
 
 See [README](../README.md#rulesets) for what each ruleset gates and [README](../README.md#presets) for the four levels. The shipped default is `preset: "standard"`.
 
-### dynamic-exec, remote-exec and runtime-args
+### Execution checks
 
-The three rulesets that cover "runs another command". `dynamic-exec` asks when a wrapper cannot be peeled: `env FOO=1 ls`, `time make` and `command ls` are judged by the command inside, and `env` and `command -v` on their own are allowed; `eval`, `source`, `timeout`, `busybox`, `bun x` and `awk` calling `system()` are asked. `remote-exec` asks when the command runs elsewhere: `ssh`, `docker exec`, `kubectl exec`, `docker compose run`. `runtime-args` asks when the arguments are built at runtime: `xargs`, `find -exec`. A runner's operand (`npx`, `make`, `npm run`, `docker run`) is recorded as `runner-operand` and falls to `defaultPermission`.
+Only `paranoid` includes `unreadable`, `dynamic-exec` and `runtime-args`. To keep those checks on `standard` but leave script files to other rules and the default permission:
+
+```json
+{
+  "preset": "standard",
+  "include": [
+    "dynamic-exec",
+    "runtime-args",
+    { "id": "unreadable", "remove": ["unreadable-script-file"] }
+  ]
+}
+```
+
+To keep all three checks, use `"unreadable"` without a removal. On `minimal`, also add `remote-exec` to keep remote execution checks. `find -delete` and `gfind -delete` now belong to `bulk-delete` (rule `find-delete`, from `cautious`), not `runtime-args`.
+
+- `dynamic-exec` asks about wrappers the gate cannot peel. `env FOO=1 ls`, `time make` and `command ls` are judged by the inner command. `env` and `env -i` without operands and name queries (`command -v`, `command -V`) fall to `defaultPermission.commands` unless another rule matches. `env -S` and `env --split-string` can carry a command in the option itself and still ask.
+- `remote-exec` asks when the command runs elsewhere: `ssh`, `docker exec`, `kubectl exec`, `docker compose run`.
+- `runtime-args` asks when the arguments are built at runtime: `xargs`, `find -exec`. A runner's operand (`npx`, `make`, `npm run`, `docker run`) is recorded as `runner-operand` and falls to `defaultPermission.commands`.
+
+If you remove rules by id, drop `env-print`, `command-query` and `git-push-lease` from your removal lists. The `env` and `command` cases of `exec-relay` now have separate ids: `exec-env`, `exec-env-split` and `exec-command`.
+
+### Changes to shipped command rules
+
+**PowerShell:** 0.7.1 asked under every preset. Now only `paranoid` includes that check. The gate does not parse PowerShell as bash: it records the entire tool call as `unparsed-tool`. With no matching fact rule, `defaultPermission.commands` decides (shipped: `allow`). To keep asking on the other presets, add:
+
+```json
+{ "facts": { "ask": [{ "id": "ask-powershell", "fact": "unparsed-tool" }] } }
+```
+
+If you select rulesets individually or remove rules by id, move `git-reset-hard` from `git-state` to `bulk-delete`, `gh-pr` from `record` to `remote-write`, and `gh-release` from `record` to `publish`. All three now ask from `cautious`. The `fdisk` part of `disk-partition` is now `fdisk-partition`.
+
+`irreversible` now denies `git reflog drop` as well as `expire` and `delete`. A ref named `delete` in `git reflog show delete` and `git gc --prune=never` no longer trigger those rules.
+
+The shipped Git checks skip `--dry-run` for commit, forced add, push, clean and reflog expiry/deletion. `-n` does the same except on commit, where it skips hooks. Other rules still apply, then the defaults. For example, `git commit --dry-run -F .env` still triggers the `.env` path rule. There is no general dry-run exemption: `gh pr create --dry-run` can still push.
 
 ## Command rules
 
@@ -100,7 +133,7 @@ The three rulesets that cover "runs another command". `dynamic-exec` asks when a
   "commands": {
     "deny": [{ "id": "git-history", "program": "git", "subcommand": ["filter-repo"], "terminate": true }],
     "ask": [{ "id": "git-push", "program": "git", "subcommand": ["push"], "reason": "updates the remote" }],
-    "allow": [{ "id": "push-lease", "program": "git", "subcommand": ["push"], "argvRegex": "--force-with-lease" }]
+    "allow": [{ "id": "git-status", "program": "git", "subcommand": ["status"] }]
   }
 }
 ```
@@ -110,7 +143,7 @@ The three rulesets that cover "runs another command". `dynamic-exec` asks when a
 | `id` | yes | identity for overrides, removals and diagnostics |
 | `program` | yes | program basename, or a list; `*` wildcard allowed (`mkfs.*`) |
 | `args` | no | matches when any of these is a positional argument |
-| `subcommand` | no | matches the first positional, after global options that take a value (`git -C dir push`) |
+| `subcommand` | no | alternatives: a first positional or a sequence of leading positionals after known options |
 | `anyFlag` | no | matches when any of these flags is present |
 | `allFlags` | no | matches only when all of these flags are present |
 | `unlessFlag` | no | never matches when any of these flags is present |
@@ -122,30 +155,31 @@ The three rulesets that cover "runs another command". `dynamic-exec` asks when a
 
 Matching notes:
 
+- `"subcommand": ["push", "commit"]` matches either verb. `"subcommand": [["pr", "create"], ["pr", "merge"]]` matches `gh -R org/repo pr merge 42`, not `gh pr view merge` or `gh "pr merge"`. A subcommand never skips an unknown word. In `git $(printf log) push` the verb is unknown; in `git -C $(pwd) push` only the option value is unknown. A sequence cannot cross `--`.
 - `-rf` is expanded to `-r` and `-f`; `--hard` is also available as `hard`; `--force-with-lease=origin/main` also answers to `--force-with-lease`.
 - `docker container exec` is judged as `docker exec`: object words (`container`, `image`, `volume`, `system`, `network`) are skipped by rules and by the unread test in the same way, for docker, podman and nerdctl.
 - Redirects, and the operands of read/write/delete programs, are paths by grammar: a bare name in a directory reached by `cd` is still a path. `grep` and `awk` take a pattern first, so their first operand is not one.
-- A target can live in a parameter: `dd if=`/`of=`, `curl -o`, `openssl -in`/`-out`, `unzip -d`, `sort -o`, and the destination of `git clone`. Other programs keep their option values as ordinary operands.
+- A target can live in a parameter: `dd if=`/`of=`, `curl -o`, `openssl -in`/`-out`, `unzip -d`, `sort -o`, `git commit -F`, `git add --pathspec-from-file`, `kubectl --client-key` (read), `kubectl --profile-output` (write) or the destination of `git clone`.
 - A value may be written after its option, against it, or at the end of a cluster, and the gate reads all three the same way: `curl -o out`, `curl -oout`, `curl -sSLo out`, `python3 -c '…'`, `python3 -c'…'`, `sed -i`, `sed -i.bak`, `git --git-dir=/repo/.git`. A spelling the program itself rejects stays opaque (`bash -c'…'` is an error in bash, `openssl -out/x` in openssl), so the gate does not read a command that would not run.
 - A program that runs what it reads on stdin is judged by that text: `ssh host < f`, `ssh host <<< '…'`, `ssh host <<EOF`, `mosh`, `at`, `batch`. The heredoc body is the same script as the redirect, and its paths go through the path rules. When the text cannot be read, it is a `script-stdin` fact.
-- A crontab is the exception: its stdin (`crontab -`, a pipe, a heredoc) holds cron lines, not shell, so the text is a `script-stdin` fact instead of being judged as a command line. `crontab -l`/`-e` read no file, and `crontab file` asks as a `script-file`.
+- A crontab is the exception: its stdin (`crontab -`, a pipe, a heredoc) holds cron lines, not shell, so the text is a `script-stdin` fact instead of being judged as a command line. `crontab -l`/`-e` read no file, and `crontab file` produces a `script-file` fact.
 - An assignment in the same command text is followed: `X=~/.ssh/id_rsa; cat "$X"` resolves, while a value from the environment does not. A quoted literal (`'$X'`) is not expanded.
-- `subcommand` is the safer choice for command families: a commit message or a flag value cannot pass for the subcommand. Options that take a value are skipped with their value, so `git -C dir push`, `docker --context prod exec`, `gh -R o/r pr create` and `npm -w pkg publish` still match their subcommand. The table covers git, docker/podman/nerdctl, gh, npm, pnpm, yarn, kubectl, helm, terraform and cargo; a program missing from it keeps the old behaviour, where an option value can take the subcommand's place.
+- Only known options have their values skipped. For example, `git -C dir push` matches `push`, but the message in `git commit -m --dry-run` is not a flag. Both `--message notes.md` and `--message=notes.md` are text; `--file=notes.md` is a file read. On Git commands with dry-run checks, a later `--no-dry-run` cancels the dry-run flag. Unknown options can leave their values in the positional list.
 - `args` matches any positional, so for programs without a value-flag table it also matches flag values. Use it for operands, not for subcommands.
 - One string can hold several commands (`&&`, `;`, `|`, substitutions); the strictest verdict wins.
 - `sh -c '...'` and other shell `-c` scripts are checked like top-level commands. The same text is judged once, so a script that names itself stops instead of repeating; there is no fixed depth. A `-c` script the shell builds (`sh -c "$DEPLOY"`, `bash -c "$(cat p.sh)"`) is a `script-expansion` fact.
 - A `trap` body is the command line the shell runs when it leaves, so it is judged like one, and its paths go through the path rules. `trap -`, `trap ''`, `trap -l` and `trap -p` carry no command. A body the shell gets from elsewhere (a function, a sourced file) is not in the text.
-- `$(...)`, backticks, `<(...)` and `>(...)` are parsed as commands and checked with the same rules, including inside double quotes. Single-quoted text stays text. The word a substitution builds keeps its place, so the option it belongs to and the subcommand after it are read where they are written (`git -C $(pwd) push` is a push). Where the gate reads that word — a flag or subcommand, the value of an option it reads, a shell's script, a redirect target — the loss is a `runtime-word` fact and asks; where no rule reads it (`echo $(date)`), it takes no part in the decision. A substitution glued into a word keeps the literal part, which is read as that path (`cat /tmp/$(…)`).
+- `$(...)`, backticks, `<(...)` and `>(...)` are parsed as commands and checked with the same rules, including inside double quotes. Single-quoted text stays text. The word a substitution builds keeps its place, so the option it belongs to and the subcommand after it are read where they are written (`git -C $(pwd) push` is a push). Where the gate reads that word — a flag or subcommand, the value of an option it reads, a shell's script, a redirect target — the loss is a `runtime-word` fact; where no rule reads it (`echo $(date)`), it takes no part in the decision. A substitution glued into a word keeps the literal part, which is read as that path (`cat /tmp/$(…)`).
 - Text the splitter cannot resolve — an unterminated quote, `$(` or heredoc — is a syntax error bash refuses to run, so it is not asked about. The splitter still reports it, and a heredoc body that was closed is judged like a command line.
-- Wrappers with a closed option table are peeled before matching, so the inner command decides: `time`, `nice`, `nohup`, `setsid`, `timeout`, `stdbuf`, `command`, and `env` when it only carries `VAR=VAL` words. A shape the table does not cover (`env -C dir`, `env -S`, `timeout -v`, `strace -o file`) is left whole and reaches the `dynamic-exec` rules, which ask.
+- Wrappers with a closed option table are peeled before matching, so the inner command decides: `time`, `nice`, `nohup`, `setsid`, `timeout`, `stdbuf`, `command`, and `env` when it only carries `VAR=VAL` words. A shape the table does not cover (`env -C dir`, `env -S`, `timeout -v`, `strace -o file`) is left whole. `dynamic-exec` asks about these forms when enabled.
 - Shell keywords are peeled too: `then`, `do`, `else`, `elif`, `if`, `while`, `until`, `!`, `{` and `coproc` precede a command; `for`, `in`, `case`, `fi`, `done`, `esac` and `}` never carry one. Word-exact and position zero only, so `cp a in` keeps its operand. A `)` ends the command before it, so a subshell or a `case` arm is judged like any other command.
 - Bash syntax that names the command is read the way bash reads it: `$(...)`, backticks, `<(...)` and `>(...)` are commands; `$'...'` is decoded; a backslash-newline joins lines; `2>file` is a descriptor, not an argument; `${x:-a)b}` stays one word; a lone `[` is the test builtin, not a glob.
-- A word containing an expansion, escape or glob cannot name a program: `"$CMD"`, `\rm` and `r[m]` ask instead of matching. A quoted name (`'git'`) is still a name.
+- A program word containing an expansion, escape or glob (`"$CMD"`, `\rm`, `r[m]`) produces a `program-name` fact. Quoting a literal name (`'git'`) does not.
 - A program's script input is judged when the gate can see it. When a here-string and a heredoc are on one command, the here-string is what the program reads.
   - a shell script in a file (`bash deploy.sh`) or a heredoc body on a shell (`bash <<EOF`) is tokenized and judged like the command line, and its paths go through the path rules;
-  - a script in another language (`python job.py`) is a `script-file` fact, and the ask shows what the file would run: its first lines and how many it did not show. Nothing is remembered: the next run asks again;
-  - inline code written in the command (`python3 - <<'PY'`) is a `script-heredoc` fact, because the text was on screen and can be approved;
-  - a script that arrives on stdin (`curl … | bash`, `bash < f`, `sh -s`, `<<<`, `<(…)`) is a `script-stdin` fact. A redirect or a here-string gives it a subject, so it can be remembered; a pipe does not.
+  - a script in another language (`python job.py`) produces a `script-file` fact;
+  - an inline heredoc in another language (`python3 - <<'PY'`) produces a `script-heredoc` fact;
+  - a script that arrives on stdin (`curl … | bash`, `bash < f`, `sh -s`, `<<<`, `<(…)`) produces a `script-stdin` fact.
 - `-c` names inline code and is followed instead of read; when that code also reads stdin (`bash -c 'sh' <<EOF`), it is a `script-stdin` fact. `-n`/`--noexec` parses without running, so neither the script nor its paths are followed. A clustered option keeps working: `bash -euo pipefail -c '…'` is still followed, and `bash -euo pipefail f.sh` still reads `f.sh`. The value against the flag is the same option where the program accepts it (`python3 -c'…'`, `fish -c'…'`, `sed -i.bak`); `bash` does not, so `bash -c'…'` is left opaque rather than judged. A bare operand that names a file is a script (`bash build`), and one that does not is left to the shell (`bash missing` is not a prompt).
 - Precedence inside one simple command: `deny` → `allow` → `ask` → `defaultPermission.commands`.
 - There is no session approval: a rule marked `ask` asks on every call, and the prompt offers one call only (allow, deny, deny and stop). A deny rule still blocks.
@@ -162,8 +196,7 @@ Some commands cannot be read: the program name is built at runtime, or the scrip
       {
         "id": "no-inline-code",
         "fact": "opaque-inline",
-        "reason": "inline code the gate cannot read",
-        "instead": "Put the logic in a file the ask can show, rewrite it as a shell script, or use codemode."
+        "reason": "inline, streamed or shell-built code is disabled"
       }
     ]
   }
@@ -206,11 +239,11 @@ A rule may name one of these kinds, or a group of them:
 
 A group says which facts a rule covers, never what to do with them: the section it sits in (`deny`/`ask`) still decides. A deny that names a group beats an ask that names one of its members.
 
-- With no fact rule the fact is still recorded in the trace, and the command is judged by the command rules alone: an empty config with `commands: "allow"` asks nothing.
+- Without a matching fact rule the fact remains in the trace. If no other rule matches, `defaultPermission.commands` decides for commands (including the PowerShell tool) and `defaultPermission.paths` for paths.
 - Facts are part of command gating: `enabled.commands: false` turns them off with the command rules.
 - `path-variable` and `option-path` are decided by the fact rules as well: a rule that names one of them asks or refuses where the path shows up, and the default permission closes the case when no rule names it.
-- `unreadable` binds one group rule, `opaque-code`, so every form the gate cannot read is asked in one place. The fact kinds outside that group are recorded the same way and fall to the default permission until a rule names them; a kind inside the group cannot be removed on its own, only the group rule with the whole ruleset.
-- An ask that names a script file shows a preview of it: the first lines, numbered, and how many it did not show. `powershell` text is recorded the same way; a fact rule may refuse it, and then the call is blocked instead of asked.
+- `unreadable` asks about each member of `opaque-code` with its own rule, named `unreadable-<fact>`. The group selector still works in custom rules. If you removed or overrode the old `unreadable-opaque` rule, remove the ruleset or target the new ids instead.
+- An ask from a `script-file` rule shows a preview when the interpreter's script was read. Removing that rule affects all `script-file` cases, including missing scripts and crontab files, not just Python and Node.
 - An unknown `fact` value is fatal: the loader reports it and every gated tool is blocked, because a rule nobody can honor would otherwise loosen the gate silently.
 
 ## Path rules
@@ -253,11 +286,11 @@ Matching:
 | anything else (`config/*.yml`) | the path relative to the project; never `../outside` |
 
 - The target is resolved to an absolute path first: `~` expanded, `..` normalized, and a path reached through `cd` in the same command pinned to that directory.
-- An `ops` list decides only the operations the gate knows. A path in an option of a program whose options it does not read arrives with an unknown operation and is judged by the `option-path` fact and by rules that name every operation; a rule written for `read` alone stays out of it.
+- A path in an option with an unknown operation (`git archive --output=build/x.tar`) produces an `option-path` fact. A rule for all operations can still deny the path, even if the fact asks. A rule for `read` alone does not apply.
 - If the path exists, its real path is matched as well, so symlinks do not bypass a rule. A symlink whose target does not exist yet is followed too.
 - `*` does not cross `/`; `**` does.
 
-For bash commands the gate reads redirections, path arguments of known programs, path-looking arguments of unknown ones, `sed -i`, `mv` sources (as deletes), nested `sh -c` and script files, stopping when a script repeats; `cd` inside the string changes the directory for later commands. Globs are expanded before matching, so `cat .env*` is caught for files that exist; `$VAR` operands match by basename only, with or without a file extension. A path in an option of a program whose options are not read (`git archive --output=x`) is recorded as `option-path` and left to the default permission.
+For bash commands the gate reads redirections, path arguments of known programs, path-looking arguments of unknown ones, `sed -i`, `mv` sources (as deletes), nested `sh -c` and script files, stopping when a script repeats; `cd` inside the string changes the directory for later commands. Globs are expanded before matching, so `cat .env*` is caught for files that exist; `$VAR` operands match by basename only, with or without a file extension.
 
 Every ask rule asks every time: approving one call does not approve the next, whatever it is about.
 
@@ -273,12 +306,11 @@ What happens when no rule matches:
 |---|---|---|
 | `allow` | run (default) | allowed (default) |
 | `ask` | prompt for the program | prompt for the path |
-| `deny` | only `allow` rules run | only `allow` path rules are reachable |
+| `deny` | block the unmatched command | block the unmatched path |
 
 - Config-level only: a ruleset that carries it is rejected, and a preset never has one.
 - No grants are remembered: every ask prompts, and the path fallback is no exception.
-- A path fallback prompt names one path; the answer applies to that call.
-- The path fallback does not bypass `outsideCwd`; that gate keeps its own `mode`.
+- Commands, paths and `outsideCwd` are independent. A block from any check stops the call. Otherwise all checks that ask share one prompt for that call. For example, with `commands: "deny"` and `paths: "ask"`, an unmatched `cat notes.txt` is blocked, not offered for approval.
 - With `paths: "deny"`, use an allow rule for the workspace: `{ "id": "workspace", "patterns": ["**"], "action": "allow" }`.
 
 ## `outsideCwd`

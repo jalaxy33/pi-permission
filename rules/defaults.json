@@ -24,67 +24,57 @@
   "presets": {
     "minimal": {
       "level": 1,
-      "description": "Unrecoverable damage, secrets, and commands the gate cannot read.",
+      "description": "Unrecoverable damage and sensitive files.",
       "include": [
         "irreversible",
-        "secrets",
-        "unreadable",
-        "dynamic-exec",
-        "remote-exec",
-        "runtime-args"
+        "secrets"
       ]
     },
     "standard": {
       "level": 2,
-      "description": "Adds privilege escalation. Quiet during normal work.",
+      "description": "Adds privilege escalation and execution on other machines or in containers.",
       "include": [
         "irreversible",
         "secrets",
         "privilege",
-        "unreadable",
-        "dynamic-exec",
-        "remote-exec",
-        "runtime-args"
+        "remote-exec"
       ]
     },
     "cautious": {
       "level": 3,
-      "description": "Adds bulk deletes, databases, infrastructure and remote writes.",
+      "description": "Adds bulk deletes, database and infrastructure changes, remote writes and publishing.",
       "include": [
         "irreversible",
         "secrets",
         "privilege",
+        "remote-exec",
         "bulk-delete",
         "database",
         "infra",
         "remote-write",
-        "publish",
-        "unreadable",
-        "dynamic-exec",
-        "remote-exec",
-        "runtime-args"
+        "publish"
       ]
     },
     "paranoid": {
       "level": 4,
-      "description": "Adds local git state changes: commit, merge, discard.",
+      "description": "Adds Git state changes, migrations, deployments, dynamic execution and unreadable code.",
       "include": [
         "irreversible",
         "secrets",
         "privilege",
+        "remote-exec",
         "bulk-delete",
         "database",
         "infra",
         "remote-write",
         "publish",
-        "unreadable",
-        "dynamic-exec",
-        "remote-exec",
-        "runtime-args",
         "record",
         "git-state",
         "migrate",
-        "deploy"
+        "deploy",
+        "dynamic-exec",
+        "runtime-args",
+        "unreadable"
       ]
     }
   },
