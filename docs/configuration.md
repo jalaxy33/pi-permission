@@ -389,10 +389,10 @@ A relative rule requires both the named path and its destination to be inside th
 - An invalid file URL is marked unresolved and falls to `defaultPermission.paths`. Pi rejects it before accessing a file.
 - `ls`, `find` and `grep` use the working directory when no path is supplied. Only `read` tries existing alternate spellings (screenshot spacing, decomposed Unicode and curly quotes) when the exact name is missing.
 - A path in an option with an unknown operation (`other --output=build/x.tar`) produces an `option-path` fact. Only a rule without `ops` can match that path. Explicitly listing all three known operations still excludes an unknown one.
-- If the path exists, its real path is matched as well, so symlinks do not bypass a rule. A symlink whose target does not exist yet is followed too.
+- Rules check both a link's name and its destination, even when the target file is missing. For `ask` and `deny`, an exception applies only to the name it matches: a link named `.env.example` pointing to `.env` is still protected. For `allow`, an exception on either name cancels the grant.
 - `*` does not cross `/`; `**` does.
 
-For bash commands the gate reads redirections, path arguments of known programs, path-looking arguments of unknown ones, `sed -i`, `mv` sources (as deletes), nested `sh -c` and script files. The path and command checks share the directory reached by `cd` or `pushd`. After `cd sub`, `./task.sh`, `bash task.sh` and `at -f task.sh now` all look for `sub/task.sh`. Globs are expanded before matching. When a variable leaves the parent unknown, only basename rules can match: `cat "$DIR/report.txt"` and `cd "$DIR" && cat report.txt` both retain `report.txt`. A known prefix such as `.env.` in `".env.$MODE"` can still match `.env.*`.
+For bash commands the gate reads redirections, path arguments of known programs, path-looking arguments of unknown ones, `sed -i`, `mv` sources (as deletes), nested `sh -c` and script files. The path and command checks share the directory reached by `cd` or `pushd`. After `cd sub`, `./task.sh`, `bash task.sh` and `at -f task.sh now` all look for `sub/task.sh`. Globs are expanded before matching. When a variable leaves the parent unknown, only basename rules can match: `cat "$DIR/report.txt"` and `cd "$DIR" && cat report.txt` both retain `report.txt` without following a local link of that name. A known prefix such as `.env.` in `".env.$MODE"` can still match `.env.*`.
 
 ### Command targets
 
@@ -437,6 +437,8 @@ With no `outsideCwd` in any config the guard has no opinion: it allows, and the 
 Only writes and deletes are checked. Reads outside the workspace are not gated, and `mode: block` does not stop them either; use a path rule for files that must never be read.
 
 The guard checks where the write lands, not the link used to reach it. For a linked workspace, `../shared/**` refers to a sibling of the real project directory, not a sibling of the link. On Windows, either separator works in `allowPaths`; `*` stays within one directory. An exception on another drive or share needs an absolute pattern.
+
+For a variable write, only the directory before the first unknown expansion can be resolved. `touch "../$OUT"` still checks the parent directory. `touch "$DIR/out"` does not follow a local link named `$DIR` or `out`. The guard cannot predict where a variable will point.
 
 ## `enabled`
 

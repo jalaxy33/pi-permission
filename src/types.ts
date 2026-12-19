@@ -240,6 +240,8 @@ export interface PathTarget {
   op: PathOp;
   /** Set when only the literal basename is known (e.g. `${HOME}/.env`). */
   basenameOnly?: boolean;
+  /** A variable write can still start in a known directory outside the workspace. */
+  prefix?: { directory: string; rest: string };
   /** The path cannot be resolved. A trace can also report an unexpanded operand here. */
   unresolved?: boolean;
   /**

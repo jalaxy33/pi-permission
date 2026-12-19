@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import * as fs from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { Args } from "./argv";
-import { parseCommands, type ParsedCommand, type PathWord, type ScriptReader } from "./commands";
+import { absoluteWord, parseCommands, pathSuffix, type ParsedCommand, type PathWord, type ScriptReader } from "./commands";
 import { tarMode } from "./scripts";
 import { AWK_PROGRAMS, SHELLS } from "./program";
 import { isRuntimeWord } from "./tokenize";
@@ -107,13 +107,8 @@ function expandGlob(value: string, cwd: string): string[] {
   }
 }
 
-/**
- * `$VAR` operands cannot be resolved: keep the literal basename for matching, so
- * `cat "$HOME/.ssh/id_rsa"` still reaches the rule for `id_rsa`.
- */
-function unresolvedBasename(value: string): string | undefined {
-  const cut = Math.max(value.lastIndexOf("/"), value.lastIndexOf(sep));
-  return value.slice(cut + 1) || undefined;
+function nameStart(value: string): number {
+  return 1 + Math.max(value.lastIndexOf("/"), value.lastIndexOf(sep));
 }
 
 /** A path by grammar, so no "looks like a path" guess is needed. */
@@ -127,16 +122,25 @@ function resolveTarget(word: PathWord, op: PathOp, cwd: PathWord, alwaysPath: bo
     return [];
   }
 
-  const variable = word.variable ?? (cwd.variable && !isAbsolute(value) ? "parent" : undefined);
-  if (variable) {
+  if (word.variable || (cwd.variable && !isAbsolute(value))) {
     // An unknown cwd does not make every argument a file. Keep a known
     // basename or prefix (e.g. .env.$MODE) available to basename rules.
     if (!word.variable && !alwaysPath && !looksLikePath(value)) return [];
-    const basename = !pattern && unresolvedBasename(value);
-    if (basename && (variable === "parent" || !basename.startsWith("$"))) {
-      return [{ path: basename, op, basenameOnly: true }];
+    const start = nameStart(value);
+    const basename = value.slice(start);
+    const variableName = word.variable && word.variable.last >= start && basename.startsWith("$");
+    const partial = !pattern && basename && !variableName;
+    if (!partial && !alwaysPath) return [];
+    const target: PathTarget = partial
+      ? { path: basename, op, basenameOnly: true }
+      : { path: value, op, unresolved: true };
+    // Only the directory before the first expansion can be resolved on disk.
+    const full = op === "read" ? undefined : absoluteWord(cwd, word);
+    if (full?.variable) {
+      const cut = nameStart(full.text.slice(0, full.variable.first));
+      target.prefix = { directory: full.text.slice(0, cut), rest: full.text.slice(cut) };
     }
-    return alwaysPath ? [{ path: value, op, unresolved: true }] : [];
+    return [target];
   }
 
   if (pattern !== undefined) {
@@ -158,22 +162,13 @@ function redirectTargets(call: ParsedCommand, omitted?: PathTarget[]): PathTarge
   );
 }
 
-// A flag can carry a path in the same word, e.g. --output='literal*'.
-function suffix(word: PathWord, text: string): PathWord {
-  return { text, variable: word.variable, pattern: word.pattern?.slice(word.text.length - text.length) };
-}
-
 /** tar's own grammar: the mode decides the archive, `-C` rebases later words. */
 function tarTargets(argv: PathWord[], cwd: PathWord): PathTarget[] {
   const targets: PathTarget[] = [];
   const mode = tarMode(argv.map(word => word.text));
   const archiveOp: PathOp = mode === "create" || mode === "append" ? "write" : "read";
   let base = cwd;
-  const absolute = ({ text, pattern, variable }: PathWord): PathWord => ({
-    text: resolve(base.text, text),
-    variable: variable ?? (base.variable && !isAbsolute(text) ? "parent" : undefined),
-    pattern: pattern && resolve(base.text, pattern),
-  });
+  const absolute = (word: PathWord) => absoluteWord(base, word);
   const members: PathWord[] = [];
   for (let index = 1; index < argv.length; index += 1) {
     const word = argv[index];
@@ -185,7 +180,7 @@ function tarTargets(argv: PathWord[], cwd: PathWord): PathTarget[] {
     if (token.startsWith("--")) {
       const equals = token.indexOf("=");
       const name = equals < 0 ? token : token.slice(0, equals);
-      const value = equals < 0 ? argv[++index] : suffix(word, token.slice(equals + 1));
+      const value = equals < 0 ? argv[++index] : pathSuffix(word, token.slice(equals + 1));
       if (name === "--directory" && value) base = absolute(value);
       else if (name === "--file" && value) targets.push(...resolveTarget(absolute(value), archiveOp, cwd, true));
       continue;
@@ -196,7 +191,7 @@ function tarTargets(argv: PathWord[], cwd: PathWord): PathTarget[] {
         const letter = letters[position];
         if (letter !== "f" && letter !== "C") continue;
         const rest = letters.slice(position + 1);
-        const value = rest ? suffix(word, rest) : argv[++index];
+        const value = rest ? pathSuffix(word, rest) : argv[++index];
         if (!value) break;
         if (letter === "C") base = absolute(value);
         else targets.push(...resolveTarget(absolute(value), archiveOp, cwd, true));
@@ -245,7 +240,7 @@ function targetsOf(call: ParsedCommand, args: Args, omitted: PathTarget[]): Path
   }
 
   for (const { path, role, index } of args.files) {
-    add(suffix(pathWords[index], path), role === "write" ? "write" : "read", true);
+    add(pathSuffix(pathWords[index], path), role === "write" ? "write" : "read", true);
   }
   if (NO_PATH_OPERANDS[args.program]?.has(args.positional[0] ?? "")) return targets;
   const operands = args.positionalIndices.map(index => pathWords[index]);
@@ -263,8 +258,8 @@ function targetsOf(call: ParsedCommand, args: Args, omitted: PathTarget[]): Path
   // `dd` names its files with `if=`/`of=`; a bare operand is not one.
   if (args.program === "dd") {
     for (const word of operands) {
-      if (word.text.startsWith("if=")) add(suffix(word, word.text.slice(3)), "read", true);
-      if (word.text.startsWith("of=")) add(suffix(word, word.text.slice(3)), "write", true);
+      if (word.text.startsWith("if=")) add(pathSuffix(word, word.text.slice(3)), "read", true);
+      if (word.text.startsWith("of=")) add(pathSuffix(word, word.text.slice(3)), "write", true);
     }
     return targets;
   }
@@ -314,7 +309,7 @@ function targetsOf(call: ParsedCommand, args: Args, omitted: PathTarget[]): Path
   // being counted as a read.
   for (const operand of operands) add(operand, "read");
   for (const { value, index } of args.unclassifiedValues) {
-    const word = suffix(pathWords[index], value);
+    const word = pathSuffix(pathWords[index], value);
     for (const target of resolveTarget(word, "read", cwd, false)) targets.push({ ...target, unclassified: true });
   }
 
@@ -343,7 +338,8 @@ export function collectTargets(
     for (const target of direct) {
       if (target.unresolved || target.basenameOnly) {
         targets.push(target);
-        preview.push(target);
+        const { prefix, ...visible } = target;
+        preview.push(visible);
         continue;
       }
       const pinned = { ...target, path: resolve(call.cwd.text, target.path) };

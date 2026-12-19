@@ -139,6 +139,17 @@ test("literal dollars name a file; only a variable can trigger the path-variable
   expect(evaluate(ask, "bash", { command: 'cd "$DIR" && git status' }, project).kind).toBe("allow");
 });
 
+test("a basename rule cannot invent the parent in a prompt or trace", () => {
+  const paths = compilePathRules([{ id: "review", action: "ask", patterns: ["*.txt"] }]).rules;
+  const input = { command: 'cat "$DIR/notes.txt"' };
+  const settings = { ...base, paths };
+  expect(evaluate(settings, "bash", input, project)).toMatchObject({
+    kind: "prompt", detail: 'read (basename only) "notes.txt"',
+  });
+  const { trace } = explain(settings, "bash", input, project);
+  expect(trace.find(entry => entry.where === "paths")?.subject).toBe("notes.txt");
+});
+
 test("a substitution in a redirect is not a write to its literal fragment", () => {
   for (const target of ["out$(name)", '"out$(name)"']) {
     const { trace } = explain(base, "bash", { command: `echo ok > ${target}` }, project);

@@ -25,8 +25,8 @@ interface ScriptFact {
 
 export interface PathWord {
   text: string;
-  /** Location of the last unknown parameter after substituting local assignments. */
-  variable?: "parent" | "name";
+  /** Offsets of the first and last unknown parameters, after local assignments. */
+  variable?: { first: number; last: number };
   /** Present only when this shell word performs pathname expansion. */
   pattern?: string;
 }
@@ -45,14 +45,35 @@ export interface ParsedCommand {
   targets?: PathTarget[];
 }
 
+// Flags and assignments can share a word with a path. Keep offsets relative to the value.
+export function pathSuffix(word: PathWord, text: string): PathWord {
+  const offset = word.text.length - text.length;
+  const { variable } = word;
+  return {
+    text,
+    variable: variable && { first: variable.first - offset, last: variable.last - offset },
+    pattern: word.pattern?.slice(offset),
+  };
+}
+
+export function absoluteWord(base: PathWord, word: PathWord): PathWord {
+  const pattern = word.pattern && resolve(base.text, word.pattern);
+  if (!word.variable && (!base.variable || isAbsolute(word.text))) return { text: resolve(base.text, word.text), pattern };
+  if (isAbsolute(word.text)) return word;
+
+  // Normalizing an unknown segment (e.g. $DIR/..) would erase its position.
+  const prefix = base.text.endsWith(sep) ? base.text : base.text + sep;
+  const variable = word.variable
+    ? { first: base.variable?.first ?? prefix.length + word.variable.first, last: prefix.length + word.variable.last }
+    : base.variable;
+  return { text: prefix + word.text, variable, pattern };
+}
+
 function cwdAfter({ pathArgs: args, pathWords, cwd }: ParsedCommand): PathWord {
   if (args?.program !== "cd" && args?.program !== "pushd") return cwd;
   const target = pathWords[args.positionalIndices[0]];
   if (!target?.text || target.text === "-") return cwd;
-  return {
-    text: resolve(cwd.text, target.text),
-    variable: target.variable ?? (isAbsolute(target.text) ? undefined : cwd.variable),
-  };
+  return absoluteWord(cwd, target);
 }
 
 // Quote removal loses which parts of a mixed word are glob syntax. Build the
@@ -67,7 +88,6 @@ function pathWord(word: string, meta: WordMeta, vars: Map<string, PathWord>): Pa
   let glob = false;
   let variable: PathWord["variable"];
   const append = (part: string, literal: boolean) => {
-    if (variable && (part.includes("/") || part.includes(sep))) variable = "parent";
     text += part;
     if (!literal && /[*?\[]/.test(part)) glob = true;
     pattern += literal ? part.replace(/[*?\[\]]/g, "[$&]") : part;
@@ -79,9 +99,11 @@ function pathWord(word: string, meta: WordMeta, vars: Map<string, PathWord>): Pa
     for (const match of part.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)|\$[0-9@*#?$!{-]/g)) {
       append(part.slice(start, match.index), quoted);
       const value = vars.get(match[1] ?? match[2]);
+      const unknown = value ? value.variable : { first: 0, last: 0 };
+      if (unknown) {
+        variable = { first: variable?.first ?? text.length + unknown.first, last: text.length + unknown.last };
+      }
       append(value?.text ?? match[0], quoted);
-      if (!value) variable = "name";
-      else if (value.variable) variable = value.variable;
       start = match.index + match[0].length;
     }
     append(part.slice(start), quoted);
@@ -115,9 +137,9 @@ function parseCommand(simple: SimpleCommand, cwd: PathWord, vars: Map<string, Pa
   const redirects = simple.redirects.map(({ op, target, meta }) => ({ op, word: pathWord(target, meta, vars) }));
   // Prefix assignments are not visible while the shell expands this command.
   if (program === -1 || ASSIGNMENT_BUILTINS.has(simple.argv[program].toLowerCase())) {
-    for (const { text, variable } of words) {
-      const match = ASSIGNMENT.exec(text);
-      if (match) vars.set(match[1], { text: text.slice(match[0].length), variable });
+    for (const word of words) {
+      const match = ASSIGNMENT.exec(word.text);
+      if (match) vars.set(match[1], pathSuffix(word, word.text.slice(match[0].length)));
     }
   }
   const changed = words.some((word, i) => word.text !== simple.argv[i]);
@@ -254,7 +276,7 @@ export function parseCommands(text: string, cwd: string, files: ScriptReader = {
   const seen = new Set<string>();
   const activeFiles = new Set<string>();
   function walk(body: string, dir: PathWord, file?: string) {
-    const key = (dir.variable ? "?" : "=") + dir.text + "\u0000" + body;
+    const key = (dir.variable?.first ?? "=") + "\u0000" + dir.text + "\u0000" + body;
     if (seen.has(key) || (file && activeFiles.has(file))) return;
     seen.add(key);
     if (file) activeFiles.add(file);

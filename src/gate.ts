@@ -106,11 +106,9 @@ function decidePaths(
     }
 
     // An unknown operation still has a path that an all-operations rule can deny.
-    const candidate = target.unresolved ? undefined : resolvePath(target.path);
-    const hits = candidate ? matchPath(config.paths, candidate, target.op, {
-      basenameOnly: target.basenameOnly,
-      opUnknown: target.unclassified === true,
-    }) : [];
+    const candidate = target.unresolved ? undefined
+      : target.basenameOnly ? { basename: target.path } : resolvePath(target.path);
+    const hits = candidate ? matchPath(config.paths, candidate, target.unclassified ? undefined : target.op) : [];
     const denied = hits.find((hit) => hit.action === "deny");
     if (denied) {
       trace?.({ where: "paths", action: "deny", source: { kind: "rule", section: "deny", id: denied.rule }, subject: target.path });
@@ -144,7 +142,7 @@ function decidePaths(
       continue;
     }
 
-    const path = candidate && !target.basenameOnly ? candidate.abs : target.path;
+    const path = candidate && "abs" in candidate ? candidate.abs : target.path;
     trace?.({
       where: "paths", action: fallback, source: { kind: "default", scope: "paths" }, subject: path,
       ...(!command && target.unresolved && { targets: [target] }),
@@ -220,9 +218,9 @@ export function evaluate(
   }
 
   for (const target of targets.paths) {
-    // A malformed file URL has no filesystem destination to compare with cwd.
-    if (!targets.commands && target.unresolved) continue;
-    const hit = checkOutside(config.outside, resolvePath(target.path), target.op);
+    if ((target.basenameOnly || target.unresolved) && !target.prefix) continue;
+    const path = resolvePath(target.prefix?.directory ?? target.path);
+    const hit = checkOutside(config.outside, path, target.op, target.prefix?.rest);
     if (!hit) continue;
     trace?.({
       where: "outside",

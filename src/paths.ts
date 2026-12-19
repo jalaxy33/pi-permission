@@ -5,8 +5,6 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, parse, relative, resolve, sep } from "node:path";
 import type { Action, CompiledPathRule, PathOp, PathRule, PathTarget } from "./types";
 
-const ALL_OPS: PathOp[] = ["read", "write", "delete"];
-
 export function expandTilde(path: string): string {
   if (path === "~") return homedir();
   if (path.startsWith("~/") || path.startsWith(`~${sep}`)) return join(homedir(), path.slice(2));
@@ -181,18 +179,22 @@ export function createPathResolver(cwd: string): PathResolver {
   };
 }
 
+type PathName = PathCandidate | { basename: string };
+
 function patternMatches(
-  pattern: { value: string; kind: "base" | "abs" | "rel"; re: RegExp },
-  candidate: PathCandidate,
+  pattern: CompiledPathRule["compiled"][number],
+  candidate: PathName,
+  real: boolean,
 ): boolean {
+  if ("basename" in candidate) return pattern.kind === "base" && pattern.re.test(candidate.basename);
   const matches = (value: string) => pattern.re.test(normalizeSeparators(value));
   if (pattern.kind === "rel") {
     // A workspace rule requires both the written name and the destination inside.
     if (!insideWorkspace(candidate.rel) || !insideWorkspace(candidate.relReal)) return false;
-    return matches(candidate.rel) || matches(candidate.relReal);
+    return matches(real ? candidate.relReal : candidate.rel);
   }
-  if (pattern.kind === "base") return matches(basename(candidate.abs)) || matches(basename(candidate.real));
-  return matches(candidate.abs) || matches(candidate.real);
+  const path = real ? candidate.real : candidate.abs;
+  return matches(pattern.kind === "base" ? basename(path) : path);
 }
 
 export function formatTarget(target: PathTarget): string {
@@ -211,26 +213,29 @@ export interface PathHit {
 /** All matching rules for the operation, in rule order. */
 export function matchPath(
   rules: CompiledPathRule[],
-  candidate: PathCandidate,
-  op: PathOp,
-  options: { basenameOnly?: boolean; opUnknown?: boolean } = {},
+  candidate: PathName,
+  op: PathOp | undefined,
 ): PathHit[] {
-  const testable = (pattern: CompiledPathRule["compiled"][number]) =>
-    !options.basenameOnly || pattern.kind === "base";
-
+  const path = "basename" in candidate ? candidate.basename : candidate.abs;
   const hits: PathHit[] = [];
   for (const rule of rules) {
-    const ops = rule.ops ?? ALL_OPS;
     // An explicit list covers known operations only; an unclassified option has none.
-    if (options.opUnknown === true ? rule.ops !== undefined : !ops.includes(op)) continue;
-    if (rule.onlyIfExists && !candidate.exists && !options.basenameOnly) continue;
-    if (rule.compiledExcept.some((pattern) => testable(pattern) && patternMatches(pattern, candidate))) continue;
-    if (!rule.compiled.some((pattern) => testable(pattern) && patternMatches(pattern, candidate))) continue;
+    if (rule.ops && (op === undefined || !rule.ops.includes(op))) continue;
+    if (rule.onlyIfExists && "exists" in candidate && !candidate.exists) continue;
+
+    // An exception on one name cannot silence protection on the other.
+    // For a grant, either name can veto it.
+    const applies = (real: boolean) =>
+      rule.compiled.some((p) => patternMatches(p, candidate, real)) &&
+      !rule.compiledExcept.some((p) => patternMatches(p, candidate, real) ||
+        (rule.action === "allow" && patternMatches(p, candidate, !real)));
+    const matched = applies(false) || ("real" in candidate && applies(true));
+    if (!matched) continue;
     hits.push({
       rule: rule.id,
-      path: candidate.abs,
+      path,
       action: rule.action ?? "deny",
-      reason: rule.reason?.trim() || `pi-permission: ${rule.id} protects ${candidate.abs}`,
+      reason: rule.reason?.trim() || `pi-permission: ${rule.id} protects ${path}`,
     });
   }
 

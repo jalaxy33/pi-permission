@@ -22,6 +22,23 @@ test("file links retain both basename and absolute protection", () => {
     expect(evaluate(config, "read", { path }, item.project).kind).toBe("block");
     expect(evaluate({ ...config, paths }, "read", { path }, item.project).kind).toBe("prompt");
   }
+  expect(evaluate(config, "bash", { command: 'cat "$DIR/link"' }, item.project).kind).toBe("allow");
+});
+
+test("a path exception cannot hide the protected name on the other end of a link", () => {
+  item.config(onlyRulesets("secrets"));
+  const config = item.load();
+  const allow = {
+    ...config,
+    paths: compilePathRules([{ id: "public", action: "allow", patterns: ["*"], except: [".env"] }]).rules,
+    defaultPermission: { ...config.defaultPermission, paths: "deny" as const },
+  };
+  for (const [path, name] of [[".env.example", ".env"], [".env", ".env.example"]]) {
+    item.file("sub/" + name, "fixture");
+    symlinkSync(join(item.project, "sub", name), join(item.project, path), "file");
+    expect(evaluate(config, "read", { path }, item.project).kind, path).toBe("block");
+    expect(evaluate(allow, "read", { path }, item.project).kind, path).toBe("block");
+  }
 });
 
 test("a missing file under a linked ancestor still has a real destination", () => {
@@ -47,6 +64,12 @@ test("a file link out of the project is outside for writes, not reads", () => {
   const config = item.load();
   expect(evaluate(config, "write", { path }, item.project)).toMatchObject({ kind: "prompt", label: `write ${path}` });
   expect(evaluate(config, "read", { path }, item.project).kind).toBe("allow");
+  const write = (operand: string) => evaluate(config, "bash", { command: `touch ${operand}` }, item.project).kind;
+  expect(write('"$DIR/external"')).toBe("allow");
+  symlinkSync(join(item.root, "missing.txt"), join(item.project, "$OUT"), "file");
+  expect(write("'$OUT'")).toBe("prompt");
+  expect(write('"$OUT"')).toBe("allow");
+  expect(write('"../$OUT"')).toBe("prompt");
 });
 
 test("workspace rules recognize both roots without granting unrelated links", () => {
@@ -72,6 +95,17 @@ test("workspace rules recognize both roots without granting unrelated links", ()
   const noGuard = { ...config, outside: compileOutside() };
   expect(evaluate(noGuard, "write", { path: "external/new.txt" }, alias).kind).toBe("prompt");
   expect(write(join(other, "sub/new.txt")).kind).toBe("prompt");
+});
+
+test("only the known prefix of a variable path follows directory links", () => {
+  symlinkSync(item.home, join(item.project, "$DIR"), "junction");
+  const config = { ...item.load(), outside: compileOutside({ mode: "block" }) };
+  const write = (command: string) => evaluate(config, "bash", { command }, item.project).kind;
+  expect(write('touch "$DIR/$OUT"')).toBe("allow");
+  expect(write('touch "$DIR/../$OUT"')).toBe("allow");
+  expect(write(`touch '$DIR'/"$OUT"`)).toBe("block");
+  expect(write('cd .. && touch "$OUT"')).toBe("block");
+  expect(write('touch "../$DIR/$OUT"')).toBe("block");
 });
 
 test("relative exceptions start at the real workspace and match the real destination", () => {
