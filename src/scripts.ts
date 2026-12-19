@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { onlyFlag, type Args } from "./argv";
 import { optionValue, tableOf, takesNextWord } from "./options";
 import { normalizeProgram, programFamily, SHELLS } from "./program";
-import { isRuntimeWord } from "./tokenize";
+import { ASSIGNMENT, isRuntimeWord } from "./tokenize";
 
 export { programFamily };
 
@@ -289,7 +289,7 @@ export function commandInOption(program: string, argv: string[]): string | undef
   const flags = COMMAND_FLAGS[name];
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index] as string;
-    const assignment = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(token);
+    const assignment = ASSIGNMENT.exec(token);
     if (assignment && COMMAND_VARIABLES.has(assignment[1] as string)) return token;
     if (name === "git" && token === "-c") {
       const value = argv[index + 1] ?? "";
@@ -400,14 +400,14 @@ export function isSyntaxCheck(program: string, argv: string[]): boolean {
 }
 
 /**
- * The positional that names source code. `bash --init-file safe.sh danger.sh`
+ * Index of the positional that names source code. `bash --init-file safe.sh danger.sh`
  * names `danger.sh`; `bun test x.ts` and `python -m pytest x.py` name none.
  */
-export function scriptOperand(
+export function scriptOperandIndex(
   program: string,
   argv: string[],
-  isFile?: (path: string) => boolean,
-): string | undefined {
+  isFile?: (index: number) => boolean,
+): number | undefined {
   const index = firstOperandIndex(program, argv);
   if (index === -1) return undefined;
   const moduleFlags = MODULE_FLAGS[programFamily(program)];
@@ -415,11 +415,11 @@ export function scriptOperand(
   const token = argv[index] as string;
   if (RUNNER_SUBCOMMANDS[programFamily(program)]?.has(token) === true) return undefined;
   if (SCRIPT_NAME.test(token) || token.startsWith("./") || token.startsWith("../") || token.startsWith("/")) {
-    return token;
+    return index;
   }
   // `bash build` runs a file called build. A name that is not a file is not a
   // script: bash reports it, and asking about it would be noise.
-  return isFile?.(token) === true ? token : undefined;
+  return isFile?.(index) === true ? index : undefined;
 }
 
 export function scriptHash(text: string): string {

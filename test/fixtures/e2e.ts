@@ -7,7 +7,8 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "../../src/config.ts";
 
-const work = process.env.PERMIT_E2E_WORK ?? "/tmp/pi-permission-e2e";
+const work = process.env.PERMIT_E2E_WORK ?? "";
+if (!work) throw new Error("Run this fixture through test/integration.test.ts");
 const home = join(work, "home");
 const globalPath = join(home, ".pi", "agent", "permission.json");
 let failures = 0;

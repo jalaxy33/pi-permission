@@ -1,7 +1,10 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { globalConfigPath, projectConfigPath } from "../src/config";
 import { cleanup, workspace } from "./support";
 
+const defaults = join(import.meta.dirname, "..", "rules", "defaults.json");
 const created: Array<ReturnType<typeof workspace>> = [];
 
 afterAll(() => {
@@ -49,13 +52,14 @@ describe("config", () => {
     expect(config.facts.ask).toEqual([]);
     expect(config.commands.allow).toEqual([]);
     expect(config.paths.length).toBe(2);
-    expect(config.sources).toEqual([config.sources[0]!]);
-    expect(config.sources[0]?.endsWith("rules/defaults.json")).toBe(true);
+    expect(config.sources).toEqual([defaults]);
   });
 
   test("resolves config paths next to pi's own settings", () => {
-    expect(globalConfigPath().endsWith("/.pi/agent/permission.json")).toBe(true);
-    expect(projectConfigPath("/work")).toBe("/work/.pi/permission.json");
+    const home = process.env.PI_PERMISSION_HOME ?? homedir();
+    expect(globalConfigPath()).toBe(join(home, ".pi", "agent", "permission.json"));
+    const item = project();
+    expect(projectConfigPath(item.project)).toBe(item.projectPath);
   });
 
   test("does not read project config when the project is not trusted", () => {
@@ -63,8 +67,7 @@ describe("config", () => {
     item.config({ preset: "minimal" });
     const trusted = item.load(true);
     const untrusted = item.load(false);
-    expect(untrusted.sources).toEqual([untrusted.sources[0]!]);
-    expect(untrusted.sources[0]?.endsWith("rules/defaults.json")).toBe(true);
+    expect(untrusted.sources).toEqual([defaults]);
     expect(untrusted.preset).toEqual({ name: "standard", level: 2 });
     expect(trusted.preset).toEqual({ name: "minimal", level: 1 });
   });

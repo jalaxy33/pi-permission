@@ -4,14 +4,14 @@
  */
 
 import { readFileSync, statSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
 import { decideFact, decide } from "./decide";
 import { parseCommands, type ParsedCommand, type ScriptReader } from "./commands";
 import { collectTargets } from "./ops";
 import { checkOutside } from "./outside";
-import { expandTilde, formatTarget, matchPath, resolveCandidate } from "./paths";
+import { createPathResolver, formatTarget, matchPath, type PathResolver } from "./paths";
 import { scriptHash } from "./scripts";
-import type { FactKind, PathOp, PathTarget, ResolvedConfig, Trace } from "./types";
+import { FILE_TOOLS, resolveToolPath } from "./tool-paths";
+import type { FactKind, PathTarget, ResolvedConfig, Trace } from "./types";
 
 export const GATED_TOOLS = new Set(["bash", "powershell"]);
 
@@ -22,39 +22,24 @@ export const GATED_TOOLS = new Set(["bash", "powershell"]);
  */
 const MAX_SCRIPT_BYTES = 1024 * 1024;
 
-function scriptPath(path: string, cwd: string): string {
-  const expanded = expandTilde(path);
-  return isAbsolute(expanded) ? expanded : resolve(cwd, expanded);
-}
-
-function readScript(path: string, cwd: string): string | undefined {
+function readScript(path: string): string | undefined {
   try {
-    const absolute = scriptPath(path, cwd);
-    const stats = statSync(absolute);
+    const stats = statSync(path);
     if (!stats.isFile() || stats.size > MAX_SCRIPT_BYTES) return undefined;
-    return readFileSync(absolute, "utf8");
+    return readFileSync(path, "utf8");
   } catch {
     return undefined;
   }
 }
 
 /** Whether a bare operand names a file: `bash build` runs the file `build`. */
-function isScriptFile(path: string, cwd: string): boolean {
+function isScriptFile(path: string): boolean {
   try {
-    return statSync(scriptPath(path, cwd)).isFile();
+    return statSync(path).isFile();
   } catch {
     return false;
   }
 }
-
-const FILE_TOOL_OPS: Record<string, PathOp> = {
-  read: "read",
-  grep: "read",
-  find: "read",
-  ls: "read",
-  write: "write",
-  edit: "write",
-};
 
 export type GateDecision =
   | { kind: "allow" }
@@ -72,11 +57,13 @@ function toolTargets(
   cwd: string,
   files: ScriptReader,
 ): { paths: PathTarget[]; label: string; commands?: ParsedCommand[] } | undefined {
-  const fileOp = FILE_TOOL_OPS[toolName];
-  if (fileOp) {
-    const raw = String(input.path ?? input.file_path ?? "").trim();
-    if (!raw) return undefined;
-    return { paths: [{ path: raw, op: fileOp }], label: `${toolName} ${raw}` };
+  const file = FILE_TOOLS.get(toolName);
+  if (file) {
+    const raw = input.path ?? input.file_path ?? file.defaultPath;
+    if (typeof raw !== "string") return undefined;
+    const path = resolveToolPath(toolName, raw, cwd);
+    const target = path === undefined ? { path: raw, op: file.op, unresolved: true } : { path, op: file.op };
+    return { paths: [target], label: `${toolName} ${target.path}` };
   }
 
   const command = input.command;
@@ -101,7 +88,7 @@ interface PathAsk {
 function decidePaths(
   config: ResolvedConfig,
   targets: PathTarget[],
-  cwd: string,
+  resolvePath: PathResolver,
   command: string | undefined,
   trace?: Trace,
 ): GateDecision | undefined {
@@ -110,7 +97,8 @@ function decidePaths(
 
   const fallback = config.defaultPermission.paths;
   for (const target of targets) {
-    const fact = target.unresolved ? PATH_FACTS.unresolved : target.unclassified ? PATH_FACTS.unclassified : undefined;
+    const fact = command && target.unresolved ? PATH_FACTS.unresolved
+      : target.unclassified ? PATH_FACTS.unclassified : undefined;
     const recorded = fact && decideFact(config.facts, fact, target.path, trace, "paths");
     if (recorded?.action === "deny") {
       denyReasons.push(...recorded.reasons);
@@ -118,10 +106,11 @@ function decidePaths(
     }
 
     // An unknown operation still has a path that an all-operations rule can deny.
-    const hits = target.unresolved ? [] : matchPath(config.paths, target.path, cwd, target.op, {
+    const candidate = target.unresolved ? undefined : resolvePath(target.path);
+    const hits = candidate ? matchPath(config.paths, candidate, target.op, {
       basenameOnly: target.basenameOnly,
       opUnknown: target.unclassified === true,
-    });
+    }) : [];
     const denied = hits.find((hit) => hit.action === "deny");
     if (denied) {
       trace?.({ where: "paths", action: "deny", source: { kind: "rule", section: "deny", id: denied.rule }, subject: target.path });
@@ -155,8 +144,11 @@ function decidePaths(
       continue;
     }
 
-    const path = target.unresolved || target.basenameOnly ? target.path : resolveCandidate(target.path, cwd).abs;
-    trace?.({ where: "paths", action: fallback, source: { kind: "default", scope: "paths" }, subject: path });
+    const path = candidate && !target.basenameOnly ? candidate.abs : target.path;
+    trace?.({
+      where: "paths", action: fallback, source: { kind: "default", scope: "paths" }, subject: path,
+      ...(!command && target.unresolved && { targets: [target] }),
+    });
     if (fallback === "allow") continue;
     const reason = `no path rule allows ${target.op} ${path}`;
     if (fallback === "deny") {
@@ -175,7 +167,7 @@ function decidePaths(
     kind: "prompt",
     title: asks.some((ask) => ask.fromRule) ? "Protected path" : "Unlisted path",
     reason: [...reasons].join("; "),
-    label: command ?? `${first.op} ${first.path}`,
+    label: command ?? (first.unresolved ? formatTarget(first) : `${first.op} ${first.path}`),
     ...(command && { detail: [...new Set(asks.map(({ target }) => formatTarget(target)))].join("\n") }),
   };
 }
@@ -188,7 +180,8 @@ export function evaluate(
   trace?: Trace,
   files = { readScript, isScriptFile },
 ): GateDecision {
-  if (!GATED_TOOLS.has(toolName) && !Object.hasOwn(FILE_TOOL_OPS, toolName)) return { kind: "allow" };
+  const file = FILE_TOOLS.get(toolName);
+  if (!file && !GATED_TOOLS.has(toolName)) return { kind: "allow" };
   if (config.fatal) {
     trace?.({ where: "fatal", action: "deny", source: { kind: "fatal" }, subject: config.fatal });
     return { kind: "block", reason: config.fatal };
@@ -212,23 +205,24 @@ export function evaluate(
     return { kind: "prompt", title: "Unparsed shell", reason, label: command };
   }
 
+  if (!config.enabled.paths && file?.op === "read") return { kind: "allow" };
   if (!config.enabled.commands && !config.enabled.paths && config.outside.mode === "allow") return { kind: "allow" };
-  const targets = toolTargets(toolName, input, cwd, {
-    readScript: (path) => files.readScript(path, cwd),
-    isFile: (path) => files.isScriptFile(path, cwd),
-  });
+  const targets = toolTargets(toolName, input, cwd, { readScript: files.readScript, isFile: files.isScriptFile });
   if (!targets) return { kind: "allow" };
 
   // An ask is pending until every independent check has had a chance to block.
   const prompts: Extract<GateDecision, { kind: "prompt" }>[] = [];
+  const resolvePath = createPathResolver(cwd);
   if (config.enabled.paths) {
-    const decision = decidePaths(config, targets.paths, cwd, targets.commands ? targets.label : undefined, trace);
+    const decision = decidePaths(config, targets.paths, resolvePath, targets.commands ? targets.label : undefined, trace);
     if (decision?.kind === "block") return decision;
     if (decision?.kind === "prompt") prompts.push(decision);
   }
 
   for (const target of targets.paths) {
-    const hit = checkOutside(config.outside, target.path, cwd, target.op);
+    // A malformed file URL has no filesystem destination to compare with cwd.
+    if (!targets.commands && target.unresolved) continue;
+    const hit = checkOutside(config.outside, resolvePath(target.path), target.op);
     if (!hit) continue;
     trace?.({
       where: "outside",

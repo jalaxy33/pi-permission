@@ -1,12 +1,12 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { answer, questions } from "../src/board";
 import permit from "../index";
-import { onlyRulesets } from "./support";
+import { bashPath, onlyRulesets, tempDir } from "./support";
 
-const root = mkdtempSync(join(tmpdir(), "pi-permission-ext-"));
+const root = tempDir("pi-permission-ext-");
+process.env.PI_PERMISSION_BOARD = join(root, "board");
 const opened: Array<() => void> = [];
 
 afterEach(() => {
@@ -26,7 +26,7 @@ async function setup(options: { hasUI: boolean; keys?: string[]; mode?: string; 
   mkdirSync(join(home, ".pi", "agent"), { recursive: true });
   writeFileSync(join(project, ".pi", "permission.json"), JSON.stringify({
     ...onlyRulesets("publish", "infra", "irreversible", "bulk-delete", "secrets"),
-    outsideCwd: { mode: "ask" },
+    outsideCwd: { mode: "ask", allowPaths: [] },
   }));
   process.env.PI_PERMISSION_HOME = home;
   if (options.askTo === undefined) delete process.env.PI_PERMISSION_ASK_TO;
@@ -158,16 +158,17 @@ describe("extension", () => {
     expect(await env.check("git commit -m fix")).toStartWith("PROMPT");
 
     const checks = "checks: commands=off, paths=off, outsideCwd=ask";
+    const shared = join("..", "shared", "**");
     await env.reload({
       ...base, enabled: { commands: false, paths: false },
-      outsideCwd: { mode: "ask", allowPaths: ["../shared/**"] },
+      outsideCwd: { mode: "ask", allowPaths: [shared] },
     });
     expect(env.notes.at(-1)).toContain(checks);
     await env.showPermission();
     const summary = env.notes.at(-1)!;
     expect(summary).toContain("loaded");
     expect(summary).toContain(checks);
-    expect(summary).toContain("../shared/**");
+    expect(summary).toContain(JSON.stringify(shared));
     expect(summary).toContain("ask timeout: 250 milliseconds");
     const preview = await env.check("git commit -m fix");
     expect(preview).toStartWith("ALLOW");
@@ -208,8 +209,8 @@ describe("extension", () => {
     await env.call(command);
     expect(env.asked).toHaveLength(1);
     expect(env.asked[0]).toContain(command);
-    expect(env.asked[0]).toContain(`read "${join(env.project, "first.txt")}"`);
-    expect(env.asked[0]).toContain(`write "${join(env.project, "second.txt")}"`);
+    expect(env.asked[0]).toContain(`read ${JSON.stringify(join(env.project, "first.txt"))}`);
+    expect(env.asked[0]).toContain(`write ${JSON.stringify(join(env.project, "second.txt"))}`);
   });
 
   test("changing one ruleset changes only its step in a development task", async () => {
@@ -283,9 +284,9 @@ describe("extension", () => {
     await env.call(command);
     expect(env.asked).toHaveLength(1);
     expect(env.asked[0]).toContain(command);
-    expect(env.asked[0]).toContain(`rm: delete "${join(env.project, "cache")}"`);
-    expect(env.asked[0]).toContain(`rm: delete "${join(env.project, "logs")}"`);
-    expect(env.asked[0]).not.toContain(join(env.project, "notes"));
+    expect(env.asked[0]).toContain(`rm: delete ${JSON.stringify(join(env.project, "cache"))}`);
+    expect(env.asked[0]).toContain(`rm: delete ${JSON.stringify(join(env.project, "logs"))}`);
+    expect(env.asked[0]).not.toContain(JSON.stringify(join(env.project, "notes")));
   });
 
   test("a block names the rule that denied", async () => {
@@ -355,19 +356,19 @@ describe("path rules", () => {
 
   test("blocks reading .env as a bash operand", async () => {
     const env = await setup({ hasUI: true, keys: [] });
-    expect((await env.call(`cat ${join(env.project, ".env")}`))?.block).toBe(true);
+    expect((await env.call(`cat ${bashPath(join(env.project, ".env"))}`))?.block).toBe(true);
   });
 
   test("blocks deleting .env", async () => {
     const env = await setup({ hasUI: true, keys: [] });
-    expect((await env.call(`rm -f ${join(env.project, ".env")}`))?.block).toBe(true);
+    expect((await env.call(`rm -f ${bashPath(join(env.project, ".env"))}`))?.block).toBe(true);
   });
 
   test("blocks a copy into .env", async () => {
     const env = await setup({ hasUI: true, keys: [] });
-    expect(
-      (await env.call(`cp ${join(env.project, ".env.example")} ${join(env.project, ".env")}`))?.block,
-    ).toBe(true);
+    const source = bashPath(join(env.project, ".env.example"));
+    const target = bashPath(join(env.project, ".env"));
+    expect((await env.call(`cp ${source} ${target}`))?.block).toBe(true);
   });
 
   test("leaves unrelated paths alone", async () => {
@@ -377,7 +378,7 @@ describe("path rules", () => {
 });
 
 describe("outside workspace gate", () => {
-  const outside = "/pi-permission-outside-file.txt";
+  const outside = join(root, "outside.txt");
 
   test("asks before writing outside the workspace", async () => {
     const env = await setup({ hasUI: true, keys: ["n"] });

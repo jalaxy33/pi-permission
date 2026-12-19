@@ -25,8 +25,7 @@ afterEach(() => {
 
 function startResponder(session: string, label: string): void {
   children.push(
-    Bun.spawn(["bun", "test/fixtures/board-responder.ts"], {
-      cwd: new URL("..", import.meta.url).pathname,
+    Bun.spawn([process.execPath, join(import.meta.dirname, "fixtures", "board-responder.ts")], {
       env: { ...process.env, BOARD_LABEL: label, BOARD_SESSION: session, BOARD_TTL_MS: "10000" },
       stdout: "ignore",
       stderr: "inherit",

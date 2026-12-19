@@ -5,7 +5,7 @@ import Ajv from "ajv/dist/2020";
 import { FIELDS } from "../src/validate";
 import { FACT_KINDS } from "../src/types";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = join(import.meta.dirname, "..");
 const schema = JSON.parse(readFileSync(join(root, "schema.json"), "utf8"));
 const ajv = new Ajv({ allErrors: true, strict: false });
 const validate = ajv.compile(schema);

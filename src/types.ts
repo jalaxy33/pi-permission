@@ -110,7 +110,7 @@ export interface TraceEntry {
   source: TraceSource;
   /** What the decision was about: a program, a path, a content hash. */
   subject: string;
-  /** Direct path operands and redirects of this simple command, not its neighbours. */
+  /** This command's operands and redirects, or an unresolved file tool argument. */
   targets?: readonly PathTarget[];
 }
 

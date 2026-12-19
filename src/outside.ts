@@ -1,8 +1,7 @@
 /** Gate for paths outside the session working directory. */
 
-import { realpathSync } from "node:fs";
-import { isAbsolute, sep } from "node:path";
-import { expandTilde, globToRegExp, resolveCandidate } from "./paths";
+import { isAbsolute } from "node:path";
+import { expandTilde, globToRegExp, insideWorkspace, normalizeSeparators, type PathCandidate } from "./paths";
 import type { OutsideCwdConfig, OutsideMode, OutsideRule, PathOp } from "./types";
 
 /**
@@ -17,22 +16,9 @@ export function compileOutside(config?: OutsideCwdConfig): OutsideRule {
     allow: patterns.map((pattern) => ({
       value: pattern,
       kind: pattern.startsWith("~") || isAbsolute(pattern) ? "abs" : "rel",
-      re: globToRegExp(expandTilde(pattern)),
+      re: globToRegExp(normalizeSeparators(expandTilde(pattern))),
     })),
   };
-}
-
-function insideCwd(abs: string, cwd: string): boolean {
-  return abs === cwd || abs.startsWith(cwd.endsWith(sep) ? cwd : `${cwd}${sep}`);
-}
-
-/** The workspace as the filesystem sees it, so a symlinked cwd is not "outside". */
-function realCwdOf(cwd: string): string | undefined {
-  try {
-    return realpathSync(cwd);
-  } catch {
-    return undefined;
-  }
 }
 
 export interface OutsideHit {
@@ -46,25 +32,16 @@ export interface OutsideHit {
  */
 export function checkOutside(
   rule: OutsideRule,
-  rawPath: string,
-  cwd: string,
+  candidate: PathCandidate,
   op: PathOp,
 ): OutsideHit | undefined {
   if (rule.mode === "allow" || op === "read") return undefined;
 
-  const candidate = resolveCandidate(rawPath, cwd);
-  const realCwd = realCwdOf(cwd);
-  const inside = (path: string | undefined) =>
-    typeof path === "string" &&
-    (insideCwd(path, cwd) || (realCwd !== undefined && insideCwd(path, realCwd)));
-  // Where the write lands is the real path; a symlink to outside is outside.
-  const outside = !inside(candidate.real ?? candidate.abs);
-  if (!outside) return undefined;
-
-  // Match the allow list against where the write lands, so a symlink out of /tmp stays gated.
+  // Unlike workspace rules, the outside guard considers only where the write lands.
+  if (insideWorkspace(candidate.relReal)) return undefined;
   const allowed = rule.allow.some((pattern) => {
-    const target = pattern.kind === "abs" ? candidate.real ?? candidate.abs : candidate.relReal ?? candidate.rel;
-    return pattern.re.test(target);
+    if (pattern.kind === "rel" && isAbsolute(candidate.relReal)) return false;
+    return pattern.re.test(normalizeSeparators(pattern.kind === "abs" ? candidate.real : candidate.relReal));
   });
 
   return allowed ? undefined : { path: candidate.abs, mode: rule.mode };

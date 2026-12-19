@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { evaluate } from "../src/gate";
 import { compilePathRules } from "../src/paths";
 import type { PathRule, ResolvedConfig } from "../src/types";
@@ -11,12 +11,11 @@ afterAll(() => cleanup(item));
 
 writeFileSync(join(item.project, ".env"), "SECRET=1\n");
 writeFileSync(join(item.project, "notes.txt"), "notes\n");
-const outside = "/pi-permission-gate-outside.txt";
-const outsideDir = dirname(outside);
+const outside = join(item.root, "outside.txt");
 
 item.config({
   ...onlyRulesets("secrets", "irreversible", "remote-write", "remote-exec", "bulk-delete"),
-  outsideCwd: { mode: "ask" },
+  outsideCwd: { mode: "ask", allowPaths: [] },
 });
 const config = item.load();
 
@@ -252,7 +251,7 @@ describe("path fallback", () => {
     expect(evaluate(ask, "read", { path: join(item.project, "notes.txt") }, item.project)).toEqual({
       kind: "allow",
     });
-    expect(evaluate(ask, "read", { path: "/pi-permission-unlisted" }, item.project)).toMatchObject({
+    expect(evaluate(ask, "read", { path: outside }, item.project)).toMatchObject({
       kind: "prompt",
       title: "Unlisted path",
     });
@@ -293,8 +292,8 @@ describe("outside workspace", () => {
 
   test("every write outside the workspace asks", () => {
     expect(run("write", { path: outside })).toMatchObject({ kind: "prompt" });
-    expect(run("write", { path: join(outsideDir, "sibling.txt") })).toMatchObject({ kind: "prompt" });
-    expect(run("write", { path: join(outsideDir, "nested", "deeper.txt") })).toMatchObject({ kind: "prompt" });
+    expect(run("write", { path: join(item.root, "sibling.txt") })).toMatchObject({ kind: "prompt" });
+    expect(run("write", { path: join(item.root, "nested", "deeper.txt") })).toMatchObject({ kind: "prompt" });
   });
 
   test("mode block rejects without prompting", () => {
@@ -334,7 +333,7 @@ describe("order", () => {
     const settings = withConfig({
       paths: pathRules([{ id: "notes", patterns: ["notes.txt"], action: "ask" }]),
     });
-    for (const path of ["notes.txt", outside]) {
+    for (const path of ["notes.txt", "../outside.txt"]) {
       const command = `git filter-branch > ${path}`;
       expect(evaluate(settings, "bash", { command }, item.project)).toMatchObject({ kind: "block", terminate: true });
     }
@@ -393,7 +392,7 @@ describe("order", () => {
     const result = evaluate(c, "bash", { command }, item.project);
     if (result.kind !== "prompt") throw new Error("expected a prompt");
     expect(result.label).toBe(command);
-    expect(result.detail).toContain(join(item.project, "out.txt"));
+    expect(result.detail).toContain(JSON.stringify(join(item.project, "out.txt")));
     expect(result.detail).toContain("print(123)");
   });
 
@@ -408,8 +407,8 @@ describe("order", () => {
     if (result.kind !== "prompt") throw new Error("expected a prompt");
     expect(result.reason).toContain("review input");
     expect(result.reason).toContain("review output");
-    expect(result.detail).toContain(join(item.project, "first.txt"));
-    expect(result.detail).toContain(join(item.project, "second.txt"));
+    expect(result.detail).toContain(JSON.stringify(join(item.project, "first.txt")));
+    expect(result.detail).toContain(JSON.stringify(join(item.project, "second.txt")));
   });
 
   test("outside checks do not stop reporting after the first requested write", () => {
@@ -423,7 +422,7 @@ describe("order", () => {
 
   test("one prompt covers the whole command and the pending checks", () => {
     const settings = withConfig({ defaultPermission: { commands: "allow", paths: "ask" } });
-    const command = `git push > ${outside}`;
+    const command = "git push > ../outside.txt";
     const decision = evaluate(settings, "bash", { command }, item.project);
     expect(decision).toMatchObject({ kind: "prompt", label: command });
     if (decision.kind !== "prompt") throw new Error("expected a prompt");
@@ -433,7 +432,7 @@ describe("order", () => {
   });
 
   test("path rules win over the outside prompt", () => {
-    const decision = run("bash", { command: `cat ${outside}/../pi-permission-gate-outside.txt/.env` });
+    const decision = run("bash", { command: "echo ok > ../nested/../.env" });
     expect(decision.kind).toBe("block");
   });
 });

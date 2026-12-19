@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { loadConfig } from "./config";
 import { evaluate, type GateDecision } from "./gate";
 import { formatTarget } from "./paths";
+import { FILE_TOOLS } from "./tool-paths";
 import type { ResolvedConfig, TraceEntry, TraceSource } from "./types";
 
 export interface Composition {
@@ -182,12 +183,15 @@ function parseCli(argv: string[]): { options: CliOptions; command: string } {
 
 if (import.meta.main) {
   const { options, command } = parseCli(process.argv.slice(2));
-  if (command.trim() === "") {
-    console.error("usage: bun src/explain.ts [--json] [--tool bash] [--cwd DIR] [--home DIR] [--trusted] -- <command>");
+  const file = FILE_TOOLS.get(options.tool);
+  const argument = command || file?.defaultPath;
+  if (!argument || (!file && !argument.trim())) {
+    console.error("usage: bun src/explain.ts [--json] [--tool TOOL] [--cwd DIR] [--home DIR] [--trusted] -- <command-or-path>");
     process.exit(2);
   }
   const globalPath = options.home ? join(options.home, ".pi", "agent", "permission.json") : undefined;
   const config = loadConfig(options.cwd, options.trusted, globalPath ? { globalPath } : {});
-  const explanation = explain(config, options.tool, { command }, options.cwd);
-  console.log(options.json ? JSON.stringify(explanation, null, 2) : formatExplanation(explanation, command));
+  const input = file ? { path: argument } : { command: argument };
+  const explanation = explain(config, options.tool, input, options.cwd);
+  console.log(options.json ? JSON.stringify(explanation, null, 2) : formatExplanation(explanation, argument));
 }

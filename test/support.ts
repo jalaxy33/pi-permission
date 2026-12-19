@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config";
@@ -27,8 +27,17 @@ export interface Workspace {
   load: (trusted?: boolean) => ReturnType<typeof loadConfig>;
 }
 
+// Only tests that create a directory link should depend on a linked workspace.
+export function tempDir(prefix: string): string {
+  return mkdtempSync(join(realpathSync(tmpdir()), prefix));
+}
+
+export function bashPath(path: string): string {
+  return `'${path.replaceAll("'", "'\\''")}'`;
+}
+
 export function workspace(prefix = "pi-permission-test-"): Workspace {
-  const root = mkdtempSync(join(tmpdir(), prefix));
+  const root = tempDir(prefix);
   const home = join(root, "home");
   const project = join(root, "project");
   mkdirSync(join(home, ".pi", "agent"), { recursive: true });

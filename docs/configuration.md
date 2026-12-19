@@ -273,7 +273,8 @@ Matching notes:
 - A value may be written after its option, against it, or at the end of a cluster, and the gate reads all three the same way: `curl -o out`, `curl -oout`, `curl -sSLo out`, `python3 -c '…'`, `python3 -c'…'`, `sed -i`, `sed -i.bak`, `git --git-dir=/repo/.git`. A spelling the program itself rejects stays opaque (`bash -c'…'` is an error in bash, `openssl -out/x` in openssl), so the gate does not read a command that would not run.
 - A program that runs what it reads on stdin is judged by that text: `ssh host < f`, `ssh host <<< '…'`, `ssh host <<EOF`, `mosh`, `at`, `batch`. The heredoc body is the same script as the redirect, and its paths go through the path rules. When the text cannot be read, it is a `script-stdin` fact.
 - A crontab is the exception: its stdin (`crontab -`, a pipe, a heredoc) holds cron lines, not shell, so the text is a `script-stdin` fact instead of being judged as a command line. `crontab -l`/`-e` read no file, and `crontab file` produces a `script-file` fact.
-- An assignment in the same command text is followed: `X=~/.ssh/id_rsa; cat "$X"` resolves, while a value from the environment does not. A quoted literal (`'$X'`) is not expanded.
+- The gate follows assignments in the same command text: `X=~/notes; cat "$X"` resolves. It does not read environment variables to guess a path. `cat '$X'`, `cat \$X` and `cat "\$X"` name a file literally called `$X`. A dollar in an assigned value is not expanded a second time. If a script's name or parent depends on an unknown variable, the gate does not open a similarly named local file to inspect it.
+- In Bash paths, `~/notes` starts at home even after `cd`; `'~/notes'` starts in a directory named `~` under the current directory. Quoted or escaped glob characters are literal: `cat '*.txt' *.txt` checks the literal name and the expanded matches separately. This does not change glob syntax in permission rules.
 - Only known options have their values skipped. For example, `git -C dir push` matches `push`, but the message in `git commit -m --dry-run` is not a flag. Both `--message notes.md` and `--message=notes.md` are text; `--file=notes.md` is a file read. On Git commands with dry-run checks, a later `--no-dry-run` cancels the dry-run flag. Unknown options can leave their values in the positional list.
 - `args` matches any positional, so for programs without a value-flag table it also matches flag values. Use it for operands, not for subcommands.
 - One string can hold several commands (`&&`, `;`, `|`, substitutions); the strictest verdict wins.
@@ -327,7 +328,7 @@ A fact describes what the gate could not inspect. Each rule names one fact. If b
 | `option-command` | a command is carried in an option, a variable or a git config write (`tar --to-command=…`, `rsync -e …`, `git -c core.pager=…`, `git config core.pager …`, `GIT_PAGER=… cmd`) |
 | `option-path` | a path sits in an option of a program whose options the gate does not read (`other --output=x`, `prog --include=.env`); read or write is not known |
 | `archive-extract` | `tar` extracts paths named by the archive (`tar -xf a.tar`); what it writes is not known until it runs |
-| `path-variable` | a path is built from a variable and nothing of it is literal (`cat "$KEY"`, `> "$OUT"`) |
+| `path-variable` | a variable leaves no usable filename for matching (`cat "$KEY"`, `> "$OUT"`); a quoted or escaped literal dollar does not produce this fact |
 | `script-file` | a script file is not shell code, or cannot be read (`python job.py`, `bash missing.sh`); also a program file named by an option (`gawk -f`, `sed -f`, `vim -S`), and a `crontab` file. That file is a path read as well, so a path rule on it still decides. `at -f`/`batch -f` name a shell script, so they are read and judged like one, and are `script-file` only when the file cannot be read |
 | `script-heredoc` | inline code in another language (`python3 - <<'PY'`) |
 | `script-stdin` | the script arrives on stdin: a pipe, `-s`, `-`, `<(…)`, or inline code that also reads stdin |
@@ -372,7 +373,7 @@ Conditions inside `when`:
 
 Precedence for one path: **deny → allow → ask → `defaultPermission.paths`**. A deny rule on the same path beats an allow or ask rule wherever either sits in the array. A rule that an `allow` rule matches is not asked about.
 
-Matching:
+Use `/` in portable patterns. On Windows, `\\` in a JSON string also denotes a separator. On POSIX a backslash is part of the filename: `docs/*.md` matches `docs/report.md`, not `docs\report.md`. The same distinction applies to `except` and `outsideCwd.allowPaths`.
 
 | Pattern | Compared against |
 |---|---|
@@ -381,12 +382,17 @@ Matching:
 | starts with `~`, `/`, `C:/` or `//` | the absolute path |
 | anything else (`config/*.yml`) | the path relative to the project; never `../outside` |
 
+A relative rule requires both the named path and its destination to be inside the project. If the working directory is a link, its name and its real location both identify the project. Other links into it do not extend a workspace grant.
+
 - The target is resolved to an absolute path first: `~` expanded, `..` normalized, and a path reached through `cd` in the same command pinned to that directory.
+- For Pi file tools, the gate checks the path Pi selects. It strips one leading `@`, normalizes Unicode spaces, decodes `file://` URLs and, on Windows, recognizes drive paths such as `/c/`, `/mnt/c/` and `/cygdrive/c/`. These conventions do not apply to Bash operands or rule patterns.
+- An invalid file URL is marked unresolved and falls to `defaultPermission.paths`. Pi rejects it before accessing a file.
+- `ls`, `find` and `grep` use the working directory when no path is supplied. Only `read` tries existing alternate spellings (screenshot spacing, decomposed Unicode and curly quotes) when the exact name is missing.
 - A path in an option with an unknown operation (`other --output=build/x.tar`) produces an `option-path` fact. Only a rule without `ops` can match that path. Explicitly listing all three known operations still excludes an unknown one.
 - If the path exists, its real path is matched as well, so symlinks do not bypass a rule. A symlink whose target does not exist yet is followed too.
 - `*` does not cross `/`; `**` does.
 
-For bash commands the gate reads redirections, path arguments of known programs, path-looking arguments of unknown ones, `sed -i`, `mv` sources (as deletes), nested `sh -c` and script files. The path and command checks share the directory reached by `cd` or `pushd`. After `cd sub`, `./task.sh`, `bash task.sh` and `at -f task.sh now` all look for `sub/task.sh`. Globs are expanded before matching, so `cat .env*` is caught for files that exist; `$VAR` operands match by basename only, with or without a file extension.
+For bash commands the gate reads redirections, path arguments of known programs, path-looking arguments of unknown ones, `sed -i`, `mv` sources (as deletes), nested `sh -c` and script files. The path and command checks share the directory reached by `cd` or `pushd`. After `cd sub`, `./task.sh`, `bash task.sh` and `at -f task.sh now` all look for `sub/task.sh`. Globs are expanded before matching. When a variable leaves the parent unknown, only basename rules can match: `cat "$DIR/report.txt"` and `cd "$DIR" && cat report.txt` both retain `report.txt`. A known prefix such as `.env.` in `".env.$MODE"` can still match `.env.*`.
 
 ### Command targets
 
@@ -430,7 +436,7 @@ With no `outsideCwd` in any config the guard has no opinion: it allows, and the 
 
 Only writes and deletes are checked. Reads outside the workspace are not gated, and `mode: block` does not stop them either; use a path rule for files that must never be read.
 
-Paths are resolved to their real location first, so a symlink inside the workspace that points outside is outside, and the allow list is matched against where the write lands rather than the link itself. A symlinked workspace stays inside. With `ask` or `block`, a directory you want quiet belongs in `outsideCwd.allowPaths`, where it is written down and visible.
+The guard checks where the write lands, not the link used to reach it. For a linked workspace, `../shared/**` refers to a sibling of the real project directory, not a sibling of the link. On Windows, either separator works in `allowPaths`; `*` stays within one directory. An exception on another drive or share needs an absolute pattern.
 
 ## `enabled`
 

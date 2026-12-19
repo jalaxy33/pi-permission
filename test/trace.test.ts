@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { decide } from "../src/decide";
 import { evaluate } from "../src/gate";
 import { compileRules } from "../src/match";
@@ -304,12 +306,12 @@ describe("the gate traces the layers above the command", () => {
       defaultPermission: { commands: "allow", paths: "ask" },
     };
     const { trace, sink } = collect();
-    evaluate(config, "bash", { command: "cat .env" }, "/tmp", sink);
+    evaluate(config, "bash", { command: "cat .env" }, tmpdir(), sink);
     expect(trace).toContainEqual({
       where: "paths",
       action: "ask",
       source: { kind: "rule", section: "ask", id: "secrets-env" },
-      subject: "/tmp/.env",
+      subject: join(tmpdir(), ".env"),
     });
   });
 

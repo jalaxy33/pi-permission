@@ -1,10 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { collectTargets, looksLikePath } from "../src/ops";
+import { bashPath, tempDir } from "./support";
 
-const root = mkdtempSync(join(tmpdir(), "pi-permission-ops-"));
+const root = tempDir("pi's ops-");
 const project = join(root, "project");
 mkdirSync(join(project, "src"), { recursive: true });
 mkdirSync(join(project, "build"), { recursive: true });
@@ -24,7 +25,7 @@ describe("looksLikePath", () => {
     expect(looksLikePath("notes", project)).toBe(true); // exists on disk
     expect(looksLikePath("--force", project)).toBe(false);
     expect(looksLikePath("*.env", project)).toBe(false);
-    expect(looksLikePath("$HOME/.env", project)).toBe(false);
+    expect(looksLikePath("cost$day.txt", project)).toBe(true);
   });
 });
 
@@ -157,7 +158,8 @@ describe("gap fixes", () => {
   });
 
   test("expands a variable assigned in the same command text", () => {
-    expect(collectTargets('X=~/.ssh/id_rsa; cat "$X"', project)).toEqual([{ path: "~/.ssh/id_rsa", op: "read" }]);
+    expect(targets('X=~/.ssh/id_rsa; cat "$X"')).toEqual([{ path: join(homedir(), ".ssh", "id_rsa"), op: "read" }]);
+    expect(targets('X="~/notes"; cat "$X"')).toEqual([{ path: join(project, "~", "notes"), op: "read" }]);
   });
 
   test("does not expand a prefix assignment", () => {
@@ -165,13 +167,19 @@ describe("gap fixes", () => {
     expect(collectTargets('X=~/.ssh/id_rsa cat "$X"', project)).toEqual([{ path: "$X", op: "read", unresolved: true }]);
   });
 
-  test("leaves a quoted variable literal", () => {
-    expect(collectTargets("X=.env; cat '$X'", project)).toEqual([{ path: "$X", op: "read", unresolved: true }]);
+  test("single quotes, escapes and assigned literals do not introduce another expansion", () => {
+    for (const command of ["X=other; cat '$X'", "cat \\$X", 'cat "\\$X"', "cat $'$X'", "F='$X'; cat \"$F\""]) {
+      expect(targets(command), command).toEqual([{ path: "$X", op: "read" }]);
+    }
+    expect(targets('D=src; X=wrong; cat "$D/\\$X"')).toEqual([{ path: "src/$X", op: "read" }]);
+    expect(targets('F="$UNKNOWN"; cat "$F"')).toEqual([{ path: "$UNKNOWN", op: "read", unresolved: true }]);
+    expect(targets('cat "$DIR/\\$X"')).toEqual([{ path: "$X", op: "read", basenameOnly: true }]);
   });
 
   test("follows tar's -C and the archive's direction", () => {
-    expect(collectTargets("tar -C protected -cf /tmp/x.tar secret.txt", project)).toEqual([
-      { path: "/tmp/x.tar", op: "write" },
+    const archive = join(root, "x.tar");
+    expect(collectTargets(`tar -C protected -cf ${bashPath(archive)} secret.txt`, project)).toEqual([
+      { path: archive, op: "write" },
       { path: join(project, "protected", "secret.txt"), op: "read" },
     ]);
     expect(collectTargets("tar -xf a.tar", project)).toEqual([{ path: join(project, "a.tar"), op: "read" }]);
@@ -179,6 +187,27 @@ describe("gap fixes", () => {
 
   test("expands visible globs", () => {
     expect(collectTargets("cat *.pem", project)).toEqual([{ path: "server.pem", op: "read" }]);
+  });
+
+  test("equal spellings keep separate glob intent through wrappers and assignments", () => {
+    const literal = { path: "*.pem", op: "read" } as const;
+    const expanded = { path: "server.pem", op: "read" } as const;
+    expect(targets("env LANG=C cat '*.pem' *.pem")).toEqual([literal, expanded]);
+    expect(targets("cat *.pem \\*.pem")).toEqual([expanded, literal]);
+    expect(targets('X="*.pem"; cat "$X" $X')).toEqual([literal, expanded]);
+  });
+
+  test("literal brackets stay literal next to an active wildcard", () => {
+    writeFileSync(join(project, "log[1].txt"), "demo");
+    writeFileSync(join(project, "log1.txt"), "demo");
+    expect(targets("cat 'log[1]'*.txt")).toEqual([{ path: "log[1].txt", op: "read" }]);
+  });
+
+  test("quoted output paths stay literal in redirects and file options", () => {
+    for (const command of ["echo ok > '*.pem'", ">> \\*.pem", 'curl -o "*.pem"', "curl --output='*.pem'", "dd of='*.pem'"]) {
+      expect(targets(command), command).toEqual([{ path: "*.pem", op: "write" }]);
+    }
+    expect(targets("cd build && echo ok > ~/out")).toEqual([{ path: join(homedir(), "out"), op: "write" }]);
   });
 
   test("expands dotfile globs", () => {
@@ -212,7 +241,7 @@ describe("gap fixes", () => {
 });
 
 test("absolute cd replaces an earlier directory and ordinary commands preserve it", () => {
-  expect(targets(`cd src && cd ${root} && echo ok && cat notes`)).toEqual([
+  expect(targets(`cd src && cd ${bashPath(root)} && echo ok && cat notes`)).toEqual([
     { op: "read", path: join(root, "notes") },
   ]);
 });

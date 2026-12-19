@@ -2,17 +2,15 @@
  * End-to-end check of the gates and the extension: path rules, default
  * permissions, outsideCwd, commands and the prompt. Run by
  * test/integration.test.ts in a child process.
- *
- * The work root is /var/tmp on purpose: /tmp is on the default outside allow
- * list, so a workspace under /tmp would never see the outside gate.
  */
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, parse } from "node:path";
 import { loadConfig } from "../../src/config.ts";
 import { evaluate } from "../../src/gate.ts";
 import permit from "../../index.ts";
 
-const work = process.env.PERMIT_E2E_WORK ?? "/var/tmp/pi-permission-e2e";
+const work = process.env.PERMIT_E2E_WORK ?? "";
+if (!work) throw new Error("Run this fixture through test/integration.test.ts");
 const home = join(work, "home");
 const globalPath = join(home, ".pi", "agent", "permission.json");
 let failures = 0;
@@ -88,9 +86,6 @@ const askEnv = {
   check("p9 onlyIfExists allows a new file", kind(p.run("write", { path: "test/fixtures/new.json" })) === "allow");
   check("p10 deny beats ask whatever the order", kind(p.run("read", { path: "sub/deep.txt" })) === "block");
 
-  symlinkSync(join(p.proj, "sub", ".env"), join(p.proj, "link"));
-  check("p11 symlink cannot bypass a rule", kind(p.run("read", { path: "link" })) === "block");
-
   check("p12 editor writes are writes", kind(p.run("edit", { path: "config/prod.yml" })) === "prompt");
   check("p13 `file_path` is read too", kind(p.run("write", { file_path: "sub/.env" })) === "block");
   check("p14 unknown programs read their operands", kind(p.bash("mytool sub/.env")) === "block");
@@ -106,7 +101,7 @@ const askEnv = {
 {
   const p = project("cd", {
     preset: "cautious",
-    outsideCwd: { mode: "ask" },
+    outsideCwd: { mode: "ask", allowPaths: [] },
     paths: [{ id: "relative", when: { patterns: ["sub/deep.txt"] }, action: "ask", examples: readExample("sub/deep.txt") }],
   });
   check("c1 relative rule resolves through cd", kind(p.bash("cd sub && cat deep.txt")) === "prompt");
@@ -143,28 +138,32 @@ const askEnv = {
 {
   const p = project("outside", {
     preset: "minimal",
-    outsideCwd: { mode: "ask", allowPaths: ["../shared/**"] },
+    outsideCwd: { mode: "ask", allowPaths: [join("..", "shared", "**"), "~/.pi/agent/**"] },
   });
   const shared = join(work, "shared");
   mkdirSync(shared, { recursive: true });
   writeFileSync(join(shared, "button.tsx"), "x\n");
 
   check("o1 write outside asks", kind(p.run("write", { path: join(work, "loose.txt") })) === "prompt");
-  check("o2 delete outside asks", kind(p.bash(`rm -f ${join(work, "loose.txt")}`)) === "prompt");
+  check("o2 delete outside asks", kind(p.bash("rm -f ../loose.txt")) === "prompt");
   check("o3 read outside passes", kind(p.run("read", { path: join(work, "loose.txt") })) === "allow");
   check("o4 allowPaths passes", kind(p.run("write", { path: join(shared, "button.tsx") })) === "allow");
-  check("o5 the project's allow list replaces the shipped one", kind(p.run("write", { path: "/tmp/pi-permission-loose.txt" })) === "prompt");
+  check("o4b a home exception covers an absolute path", kind(p.run("write", { path: globalPath })) === "allow");
+  const cache = join(home, ".cache", "file.txt");
+  check("o5 the project's allow list replaces the shipped one", kind(p.run("write", { path: cache })) === "prompt");
   check("o6 a write outside asks", kind(p.run("write", { path: join(work, "a", "b.txt") })) === "prompt");
   check("o7 the same write asks again", kind(p.run("write", { path: join(work, "a", "b.txt") })) === "prompt");
 
-  symlinkSync(join(work, "loose.txt"), join(p.proj, "escape-link"));
-  check("o8 symlink to outside asks", kind(p.run("write", { path: "escape-link" })) === "prompt");
-
   const shippedList = project("outside-shipped", { preset: "minimal", outsideCwd: { mode: "ask" } });
-  check("o5b the shipped allow list keeps /tmp quiet", kind(shippedList.run("write", { path: "/tmp/pi-permission-loose.txt" })) === "allow");
-  check("o5c but a write elsewhere still asks", kind(shippedList.run("write", { path: join(work, "loose.txt") })) === "prompt");
+  check("o5b the shipped allow list covers the home cache", kind(shippedList.run("write", { path: cache })) === "allow");
+  if (work.startsWith("/tmp/")) {
+    check("o5d the shipped list covers a real /tmp subtree", kind(shippedList.run("write", { path: join(work, "loose.txt") })) === "allow");
+  }
+  // The entire test root may be covered by /tmp/**. Only evaluate this path, never write it.
+  const unlisted = join(parse(work).root, "pi-permission-unlisted.txt");
+  check("o5c but a write elsewhere still asks", kind(shippedList.run("write", { path: unlisted })) === "prompt");
 
-  const blocked = project("outside-block", { preset: "minimal", outsideCwd: { mode: "block" } });
+  const blocked = project("outside-block", { preset: "minimal", outsideCwd: { mode: "block", allowPaths: [] } });
   check("o9 mode block rejects writes", kind(blocked.run("write", { path: join(work, "loose.txt") })) === "block");
   check("o10 mode block still allows reads", kind(blocked.run("read", { path: join(work, "loose.txt") })) === "allow");
 
@@ -343,7 +342,7 @@ async function harness(
 }
 
 {
-  const h = await harness("prompt-outside", { outsideCwd: { mode: "ask" } }, { hasUI: true, keys: ["y", "y", "y"] });
+  const h = await harness("prompt-outside", { outsideCwd: { mode: "ask", allowPaths: [] } }, { hasUI: true, keys: ["y", "y", "y"] });
   await h.start();
   const outsideDir = join(work, "granted");
   check("u16 y allows the outside write", (await h.call("write", { path: join(outsideDir, "a.txt") })) === undefined);

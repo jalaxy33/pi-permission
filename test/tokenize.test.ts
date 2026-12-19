@@ -14,12 +14,19 @@ describe("tokenize", () => {
   test("records redirects outside argv", () => {
     const [first] = tokenize("printf x > /tmp/f");
     expect(first?.argv).toEqual(["printf", "x"]);
-    expect(first?.redirects).toEqual([{ op: ">", target: "/tmp/f" }]);
+    expect(first?.redirects).toMatchObject([{ op: ">", target: "/tmp/f" }]);
   });
 
   test("appends redirect operator", () => {
     const [first] = tokenize("printf x >> /tmp/f");
-    expect(first?.redirects).toEqual([{ op: ">>", target: "/tmp/f" }]);
+    expect(first?.redirects).toMatchObject([{ op: ">>", target: "/tmp/f" }]);
+  });
+
+  test("descriptor redirects do not add commands or consume adjacent filenames", () => {
+    const commands = tokenize("echo ok <&0 2>&1 > out && cat notes 2>&-");
+    expect(commands.map(c => c.argv)).toEqual([["echo", "ok"], ["cat", "notes"]]);
+    expect(commands.flatMap(c => c.redirects)).toMatchObject([{ op: ">", target: "out" }]);
+    expect(tokenize("echo ok 2>1")[0].redirects).toMatchObject([{ op: ">", target: "1" }]);
   });
 
   test("skips heredoc bodies", () => {

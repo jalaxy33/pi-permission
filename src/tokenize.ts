@@ -15,13 +15,17 @@
 export interface Redirect {
   op: ">" | ">>" | "<";
   target: string;
+  meta: WordMeta;
 }
 
 /** What a word went through before it became text. */
 export interface WordMeta {
   /** `$(...)`, backticks, process substitution, `$VAR`, `$((...))`, `$'...'`. */
   expansion: boolean;
-  quote: boolean;
+  /** Offsets in the decoded word, including backslash-escaped characters. */
+  quoted?: { start: number; end: number; expansion: boolean }[];
+  /** An unquoted home prefix at the start of a word or assignment value. */
+  home?: number;
   escape: boolean;
   /** Unquoted `*`, `?` or `[`. */
   glob: boolean;
@@ -64,6 +68,8 @@ export function visible(argv: string[]): string[] {
   return argv.map((word) => (isRuntimeWord(word) ? "$(…)" : word));
 }
 
+export const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)=/;
+
 const BLANK = /\s/;
 
 function isSeparator(ch: string): boolean {
@@ -76,7 +82,7 @@ function isGrouping(ch: string): boolean {
 }
 
 function blankMeta(): WordMeta {
-  return { expansion: false, quote: false, escape: false, glob: false };
+  return { expansion: false, escape: false, glob: false };
 }
 
 interface Scanned {
@@ -131,6 +137,7 @@ interface Quoted {
   subs: string[];
   /** The quoted text holds an expansion, so its value is not literal. */
   expansion: boolean;
+  escapedDollars?: number[];
   unterminated: boolean;
 }
 
@@ -143,6 +150,7 @@ function readQuoted(input: string, start: number): Quoted {
   const quote = input[start] as string;
   const subs: string[] = [];
   let expansion = false;
+  let escapedDollars: number[] | undefined;
   let text = "";
   let i = start + 1;
 
@@ -154,6 +162,7 @@ function readQuoted(input: string, start: number): Quoted {
         // Everywhere else it stays, which is what keeps `"C:\\repo"` intact.
         const next = input[i + 1];
         if (next !== undefined && "$`\"\\\n".includes(next)) {
+          if (next === "$") (escapedDollars ??= []).push(text.length);
           text += next;
           i += 2;
           continue;
@@ -195,7 +204,7 @@ function readQuoted(input: string, start: number): Quoted {
   }
 
   if (i >= input.length) return { text, next: input.length, subs, expansion: true, unterminated: true };
-  return { text, next: i + 1, subs, expansion, unterminated: false };
+  return { text, next: i + 1, subs, expansion, escapedDollars, unterminated: false };
 }
 
 const ANSI_C: Record<string, string> = {
@@ -283,14 +292,27 @@ export function tokenizeDetailed(input: string): Tokenized {
   let piped = false;
   let processSub = false;
   let pendingStdin: string | undefined;
+  let redirect: Redirect["op"] | "<<<" | undefined;
   let heredocs: Array<{ delimiter: string; owner?: SimpleCommand }> = [];
+
+  const appendQuoted = (text: string, expansion = false) => {
+    (meta.quoted ??= []).push({ start: word.length, end: word.length + text.length, expansion });
+    word += text;
+    if (expansion) meta.expansion = true;
+    inWord = true;
+  };
 
   const flushWord = () => {
     if (inWord) {
       // `[ -f x ]` starts with the test builtin, not a brace expression.
       if (word === "[" || word === "[[") meta.glob = false;
-      argv.push(word);
-      words.push(meta);
+      if (redirect === "<<<") pendingStdin = word;
+      else if (redirect) redirects.push({ op: redirect, target: word, meta });
+      else {
+        argv.push(word);
+        words.push(meta);
+      }
+      redirect = undefined;
       word = "";
       meta = blankMeta();
       inWord = false;
@@ -299,15 +321,22 @@ export function tokenizeDetailed(input: string): Tokenized {
 
   // A whole-word substitution has no text: the slot keeps its place so the
   // words after it are read where they are written.
-  const pushRuntimeWord = () => {
-    flushWord();
-    argv.push(RUNTIME_WORD);
-    words.push({ ...blankMeta(), expansion: true });
+  const markSubstitution = () => {
+    if (redirect) {
+      word += RUNTIME_WORD;
+      meta.expansion = true;
+      inWord = true;
+    } else if (inWord) {
+      meta.expansion = true;
+    } else {
+      argv.push(RUNTIME_WORD);
+      words.push({ ...blankMeta(), expansion: true });
+    }
   };
 
   // `2>file` names a descriptor; that digit is not an argument.
   const dropFileDescriptor = () => {
-    if (inWord && /^\d+$/.test(word)) {
+    if (!redirect && inWord && !meta.quoted && /^\d+$/.test(word)) {
       word = "";
       meta = blankMeta();
       inWord = false;
@@ -332,6 +361,7 @@ export function tokenizeDetailed(input: string): Tokenized {
     argv = [];
     words = [];
     redirects = [];
+    redirect = undefined;
     processSub = false;
     // A substitution that ended the segment leaves no word behind: without
     // this, its expansion mark lands on the next command's first word.
@@ -359,42 +389,6 @@ export function tokenizeDetailed(input: string): Tokenized {
     return { next: input.length, found: false, body: input.slice(from) };
   };
 
-  const readRedirTarget = (from: number): { target: string; next: number; subs: string[] } => {
-    let i = from;
-    while (i < input.length && (input[i] === " " || input[i] === "\t")) i++;
-    let target = "";
-    const found: string[] = [];
-    while (i < input.length && !BLANK.test(input[i] as string) && !isSeparator(input[i] as string)) {
-      const ch = input[i] as string;
-      if (ch === "'" || ch === '"') {
-        const quoted = readQuoted(input, i);
-        target += quoted.text;
-        found.push(...quoted.subs);
-        i = quoted.next;
-        continue;
-      }
-      // `> $(cmd)` writes wherever the shell decides: the target is not readable
-      // text, but the command inside it still runs.
-      const sub = ch === "$" && input[i + 1] === "(" && input[i + 2] !== "(" ? scanParen(input, i + 1) : undefined;
-      if (sub) {
-        found.push(sub.inner);
-        target += RUNTIME_WORD;
-        i = sub.next;
-        continue;
-      }
-      const backtick = ch === "`" ? scanBacktick(input, i) : undefined;
-      if (backtick) {
-        found.push(backtick.inner);
-        target += RUNTIME_WORD;
-        i = backtick.next;
-        continue;
-      }
-      target += ch;
-      i++;
-    }
-    return { target, next: i, subs: found };
-  };
-
   let i = 0;
   while (i < input.length) {
     const ch = input[i] as string;
@@ -405,9 +399,8 @@ export function tokenizeDetailed(input: string): Tokenized {
         i += 2;
         continue;
       }
-      word += input[i + 1] ?? "";
+      appendQuoted(input[i + 1] ?? "");
       meta.escape = true;
-      inWord = true;
       i += 2;
       continue;
     }
@@ -416,10 +409,16 @@ export function tokenizeDetailed(input: string): Tokenized {
       const quoted = readQuoted(input, i);
       if (quoted.unterminated) hazards.push("unterminated quote");
       subs.push(...quoted.subs);
-      word += quoted.text;
-      meta.quote = true;
-      if (quoted.expansion) meta.expansion = true;
-      inWord = true;
+      // In "$dir/\\$name" only the first dollar introduces a parameter.
+      let start = 0;
+      for (const offset of quoted.escapedDollars ?? []) {
+        appendQuoted(quoted.text.slice(start, offset), quoted.expansion);
+        appendQuoted("$");
+        start = offset + 1;
+      }
+      appendQuoted(quoted.text.slice(start), quoted.expansion);
+      // Double quotes suppress globbing, not command substitution.
+      if (redirect && redirect !== "<<<" && quoted.subs.length) markSubstitution();
       i = quoted.next;
       continue;
     }
@@ -432,8 +431,7 @@ export function tokenizeDetailed(input: string): Tokenized {
         continue;
       }
       subs.push(found.inner);
-      if (inWord) meta.expansion = true;
-      else pushRuntimeWord();
+      markSubstitution();
       i = found.next;
       continue;
     }
@@ -445,9 +443,7 @@ export function tokenizeDetailed(input: string): Tokenized {
         i = input.length;
         continue;
       }
-      word += found.text;
-      meta.quote = true;
-      inWord = true;
+      appendQuoted(found.text);
       i = found.next;
       continue;
     }
@@ -472,8 +468,7 @@ export function tokenizeDetailed(input: string): Tokenized {
         continue;
       }
       subs.push(found.inner);
-      if (inWord) meta.expansion = true;
-      else pushRuntimeWord();
+      markSubstitution();
       i = found.next;
       continue;
     }
@@ -487,8 +482,7 @@ export function tokenizeDetailed(input: string): Tokenized {
         continue;
       }
       subs.push(found.inner);
-      if (inWord) meta.expansion = true;
-      else pushRuntimeWord();
+      markSubstitution();
       processSub = true;
       i = found.next;
       continue;
@@ -517,7 +511,7 @@ export function tokenizeDetailed(input: string): Tokenized {
 
     if (ch === "$") {
       // `$VAR` and `$'...'`: the word's value is decided at runtime.
-      if (/[A-Za-z_@*#?$!'-]/.test(input[i + 1] ?? "")) meta.expansion = true;
+      if (/[A-Za-z_0-9@*#?$!'-]/.test(input[i + 1] ?? "")) meta.expansion = true;
       word += ch;
       inWord = true;
       i++;
@@ -528,10 +522,9 @@ export function tokenizeDetailed(input: string): Tokenized {
       // `<<<word` feeds `word` on stdin. It is not an operand, so it is read
       // here and attached to the command as data.
       if (input[i + 2] === "<") {
-        const redir = readRedirTarget(i + 3);
-        subs.push(...redir.subs);
-        pendingStdin = redir.target;
-        i = redir.next;
+        flushWord();
+        redirect = "<<<";
+        i += 3;
         continue;
       }
       let j = i + 2;
@@ -553,37 +546,23 @@ export function tokenizeDetailed(input: string): Tokenized {
       continue;
     }
 
-    if (ch === "&" && input[i + 1] === ">") {
-      // `&>file` / `&>>file` redirect both streams; the `&` belongs to the redirect.
-      const append = input[i + 2] === ">";
+    // A redirect consumes the next shell word, with the same quoting as argv.
+    if (ch === ">" || ch === "<" || (ch === "&" && input[i + 1] === ">")) {
+      if (ch === "&") i++;
+      else dropFileDescriptor();
       flushWord();
-      const redir = readRedirTarget(i + (append ? 3 : 2));
-      subs.push(...redir.subs);
-      redirects.push({ op: append ? ">>" : ">", target: redir.target });
-      i = redir.next;
-      continue;
-    }
-
-    if (ch === ">") {
-      const append = input[i + 1] === ">";
-      // `>|` overrides noclobber and is the same write.
-      const clobber = input[i + 1] === "|";
-      dropFileDescriptor();
-      flushWord();
-      const redir = readRedirTarget(i + (append || clobber ? 2 : 1));
-      subs.push(...redir.subs);
-      redirects.push({ op: append ? ">>" : ">", target: redir.target });
-      i = redir.next;
-      continue;
-    }
-
-    if (ch === "<") {
-      dropFileDescriptor();
-      flushWord();
-      const redir = readRedirTarget(i + 1);
-      subs.push(...redir.subs);
-      redirects.push({ op: "<", target: redir.target });
-      i = redir.next;
+      // In 2>&1 the ampersand is part of the redirect, not a command separator.
+      if (ch !== "&" && input[i + 1] === "&") {
+        const fd = /^&(?:\d+-?|-)(?=$|[\s&|;()<>])/.exec(input.slice(i + 1));
+        if (fd) {
+          i += 1 + fd[0].length;
+          continue;
+        }
+      }
+      const op = input[i] as "<" | ">";
+      const append = op === ">" && input[i + 1] === ">";
+      redirect = append ? ">>" : op;
+      i += append || (op === ">" && input[i + 1] === "|") ? 2 : 1;
       continue;
     }
 
@@ -630,6 +609,12 @@ export function tokenizeDetailed(input: string): Tokenized {
       continue;
     }
 
+    if (ch === "~" && (!inWord || (!meta.quoted && ASSIGNMENT.exec(word)?.[0] === word))) {
+      const next = input[i + 1];
+      if (!next || next === "/" || BLANK.test(next) || isSeparator(next) || isGrouping(next) || next === "<" || next === ">") {
+        meta.home = word.length;
+      }
+    }
     if (ch === "*" || ch === "?" || ch === "[") meta.glob = true;
     word += ch;
     inWord = true;

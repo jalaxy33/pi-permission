@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import { compilePolicy } from "../src/config";
 import { decide } from "../src/decide";
 import { evaluate } from "../src/gate";
-import { matchPath } from "../src/paths";
+import { createPathResolver, matchPath } from "../src/paths";
 import { defaultConfigPath, loadRuleSetRef, readJson } from "../src/rulesets";
 import { RULE_KINDS, type RuleKind } from "../src/types";
 import type { CommandCondition, CommandDeclaration, FactExample, MatchResult, PathExample, RuleSet } from "../src/types";
@@ -47,9 +47,10 @@ function check(kind: RuleKind, declaration: NonNullable<RuleSet[RuleKind]>[numbe
   const policy = compilePolicy({ [kind]: [declaration] });
   if (policy.warnings.length) return { ...report, problem: policy.warnings.join("; ") };
 
+  const resolvePath = createPathResolver(cwd);
   function observe(input: Input): MatchResult {
     if (typeof input === "object" && "op" in input) {
-      return matchPath(policy.paths, input.path, cwd, input.op).length ? "match" : "noMatch";
+      return matchPath(policy.paths, resolvePath(input.path), input.op).length ? "match" : "noMatch";
     }
     if (kind === "commands" && typeof input === "string") {
       let result: MatchResult = "noMatch";

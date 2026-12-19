@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { decide } from "../src/decide";
 import { evaluate } from "../src/gate";
-import { compilePathRules, expandTilde, globToRegExp, normalizeSeparators } from "../src/paths";
+import { compilePathRules, expandTilde } from "../src/paths";
 import { normalizeProgram } from "../src/program";
 import { tokenize } from "../src/tokenize";
 import { allRulesets, cleanup, workspace } from "./support";
@@ -21,7 +21,7 @@ function action(command: string): string {
 describe("program names from other shells", () => {
   test("a Windows suffix does not hide the program", () => {
     expect(normalizeProgram("bash.exe")).toBe("bash");
-    expect(normalizeProgram("CMD.EXE")).toBe("CMD");
+    expect(normalizeProgram("CMD.EXE")).toBe(process.platform === "win32" ? "cmd" : "CMD");
     expect(normalizeProgram("/c/Windows/System32/cmd.exe")).toBe("cmd");
     expect(normalizeProgram("C:\\Program Files\\Git\\bin\\bash.exe")).toBe("bash");
     expect(normalizeProgram("git")).toBe("git");
@@ -62,24 +62,33 @@ describe("backslashes the way bash reads them", () => {
 });
 
 describe("path patterns across separators", () => {
-  test("a slash pattern matches a backslash path", () => {
-    const re = globToRegExp(normalizeSeparators("config/*.yml"));
-    expect(re.test(normalizeSeparators("config/prod.yml"))).toBe(true);
-    expect(re.test(normalizeSeparators("config\\prod.yml"))).toBe(true);
-    expect(re.test(normalizeSeparators("config\\nested\\prod.yml"))).toBe(false);
+  test("paths and patterns use native separators without merging different files", () => {
+    const nested = "config/prod.yml";
+    const backslash = "config\\prod.yml";
+    item.file(nested, "nested");
+    if (sep === "/") item.file(backslash, "literal");
+    for (const [pattern, matching] of [["config/*.yml", nested], ["config\\*.yml", backslash]]) {
+      const paths = compilePathRules([{ id: "review", action: "ask", patterns: [pattern] }]).rules;
+      for (const path of [nested, backslash]) {
+        const expected = sep === "\\" || path === matching ? "prompt" : "allow";
+        expect(evaluate({ ...config, paths }, "read", { path }, item.project).kind, pattern).toBe(expected);
+        expect(evaluate({ ...config, paths }, "bash", { command: `cat '${path}'` }, item.project).kind, pattern).toBe(expected);
+      }
+    }
   });
 
-  test("a drive and a UNC pattern are absolute, not relative", () => {
+  test("backslash drive and UNC patterns are rooted only on Windows", () => {
     const kinds = compilePathRules([
       { id: "drive", action: "deny", patterns: ["C:\\work\\**"] },
       { id: "unc", action: "deny", patterns: ["\\\\server\\share\\**"] },
       { id: "tilde", action: "deny", patterns: ["~/work/**"] },
     ]).rules.map((rule) => rule.compiled[0]?.kind);
-    expect(kinds).toEqual(["abs", "abs", "abs"]);
+    expect(kinds).toEqual(sep === "\\" ? ["abs", "abs", "abs"] : ["base", "base", "abs"]);
   });
 
-  test("~\\ is a home path", () => {
-    expect(expandTilde("~\\work")).toBe(join(homedir(), "work"));
+  test("only a native separator or slash starts a home path", () => {
+    expect(expandTilde("~/work")).toBe(join(homedir(), "work"));
+    expect(expandTilde("~\\work")).toBe(sep === "\\" ? join(homedir(), "work") : "~\\work");
   });
 });
 

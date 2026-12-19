@@ -7,8 +7,9 @@
  * that ask about it.
  */
 
-import { ASSIGNMENT, programWordIndex } from "./argv";
+import { programWordIndex } from "./argv";
 import { normalizeProgram } from "./program";
+import { ASSIGNMENT } from "./tokenize";
 
 interface PrefixSpec {
   /** Flags that take no value. */

@@ -127,6 +127,7 @@ describe("unresolved variables keep their basename", () => {
     expect(gate(`cat "$HOME/.ssh/id_rsa"`)).toBe("block");
     expect(gate("cat ${DIR}/id_rsa")).toBe("block");
     expect(gate(`cat "$HOME/.env"`)).toBe("block");
+    expect(gate(`cat ".env.$MODE"`)).toBe("block");
     expect(gate(`rm "$HOME/.ssh/id_ed25519"`)).toBe("block");
   });
 

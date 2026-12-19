@@ -2,17 +2,19 @@
 
 import { expandOption, readOption, tableOf, type FileRole } from "./options";
 import { normalizeProgram } from "./program";
-import { isRuntimeWord, RUNTIME_WORD } from "./tokenize";
+import { ASSIGNMENT, isRuntimeWord, RUNTIME_WORD } from "./tokenize";
 
 export interface Args {
   program: string;
   programIndex: number;
   positional: string[];
+  /** Keep each operand tied to its own shell word, even for identical spellings. */
+  positionalIndices: number[];
   /** Leading positionals, ending at a separator or with the first unknown word. */
   prefix: string[];
-  files: { path: string; role: FileRole }[];
+  files: { path: string; role: FileRole; index: number }[];
   /** Values written as flag=value whose role is unknown. */
-  unclassifiedValues: string[];
+  unclassifiedValues: { value: string; index: number }[];
   /** Flags whose values the shell builds, not unknown positional words. */
   runtimeOptions: string[];
   /** A runtime word in option position, not an option value or a forwarded argument. */
@@ -28,8 +30,6 @@ export interface Args {
    */
   dynamic: number[];
 }
-
-export const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 /** Index of the word that names the program; -1 for a line of assignments only. */
 export function programWordIndex(argv: string[], start = 0): number {
@@ -73,11 +73,16 @@ export function parseArgs(argv: string[]): Args | undefined {
   const program = normalizeProgram(argv[programIndex]);
 
   const positional: string[] = [];
+  const positionalIndices: number[] = [];
+  const operand = (value: string, index: number) => {
+    positional.push(value);
+    positionalIndices.push(index);
+  };
   const flags = new Set<string>();
   const dynamic: number[] = [];
   const runtimeOptions: string[] = [];
   const files: Args["files"] = [];
-  const unclassifiedValues: string[] = [];
+  const unclassifiedValues: Args["unclassifiedValues"] = [];
   let prefix: string[] | undefined;
   let lastOperand = programIndex;
   let trailingFlag: string | undefined;
@@ -100,7 +105,7 @@ export function parseArgs(argv: string[]): Args | undefined {
       continue;
     }
     if (afterDoubleDash) {
-      positional.push(token);
+      operand(token, i);
       continue;
     }
     if (token === "--") {
@@ -116,7 +121,7 @@ export function parseArgs(argv: string[]): Args | undefined {
       if (verb && !prefix && positional.length === 0) {
         flags.add(token);
         if (token.startsWith("--")) flags.add(token.slice(2));
-        positional.push(verb);
+        operand(verb, i);
         afterDoubleDash = true;
         continue;
       }
@@ -127,7 +132,7 @@ export function parseArgs(argv: string[]): Args | undefined {
       const text = option && table?.text?.includes(option.flag);
       if (!role && !text) {
         const equals = token.indexOf("=");
-        if (equals > 0) unclassifiedValues.push(token.slice(equals + 1));
+        if (equals > 0) unclassifiedValues.push({ value: token.slice(equals + 1), index: i });
       }
       for (const flag of table?.cancels?.[expanded] ?? []) {
         flags.delete(flag);
@@ -142,7 +147,7 @@ export function parseArgs(argv: string[]): Args | undefined {
         if (option.flag.startsWith("--")) flags.add(option.flag.slice(2));
         for (const letter of option.letters) flags.add(letter);
         const value = option.takesWord ? argv[++i] : option.inline;
-        if (role && value !== undefined) files.push({ path: value, role });
+        if (role && value !== undefined) files.push({ path: value, role, index: i });
         if (text && value !== undefined && !isRuntimeWord(value)) flags.add(`${option.flag}=${value}`);
         if (option.takesWord && value !== undefined && isRuntimeWord(value)) {
           dynamic.push(i);
@@ -159,7 +164,7 @@ export function parseArgs(argv: string[]): Args | undefined {
       continue;
     }
     lastOperand = i;
-    positional.push(token);
+    operand(token, i);
     if (subcommands && Object.hasOwn(subcommands, token)) {
       table = subcommands[token];
       subcommands = table.subcommands;
@@ -173,6 +178,7 @@ export function parseArgs(argv: string[]): Args | undefined {
     program,
     programIndex,
     positional,
+    positionalIndices,
     prefix: prefix ?? positional,
     flags,
     trailingFlag,

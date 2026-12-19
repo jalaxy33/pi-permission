@@ -2,24 +2,20 @@
 
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, parse, relative, resolve, sep } from "node:path";
 import type { Action, CompiledPathRule, PathOp, PathRule, PathTarget } from "./types";
 
 const ALL_OPS: PathOp[] = ["read", "write", "delete"];
 
 export function expandTilde(path: string): string {
   if (path === "~") return homedir();
-  if (path.startsWith("~/") || path.startsWith("~\\")) return resolve(homedir(), path.slice(2));
+  if (path.startsWith("~/") || path.startsWith(`~${sep}`)) return join(homedir(), path.slice(2));
   return path;
 }
 
-/**
- * Glob matching works on one separator. A pattern written with `/` has to match
- * the `\` that `node:path` produces on Windows, so both sides go through here
- * before they meet a RegExp.
- */
+// Glob syntax uses slash. On POSIX a backslash belongs to the filename.
 export function normalizeSeparators(value: string): string {
-  return value.replace(/\\/g, "/");
+  return sep === "/" ? value : value.replaceAll(sep, "/");
 }
 
 export function globToRegExp(glob: string): RegExp {
@@ -44,7 +40,7 @@ export function globToRegExp(glob: string): RegExp {
   return new RegExp(`^${out}$`);
 }
 
-/** Windows drive (`C:/x`), UNC (`//server/share`) or MSYS (`/c/x`) root. */
+/** Slash-written Windows roots stay absolute when the config is read on POSIX. */
 function hasWindowsRoot(pattern: string): boolean {
   return /^[A-Za-z]:\//.test(pattern) || pattern.startsWith("//");
 }
@@ -85,14 +81,26 @@ export function compilePathRules(rules: PathRule[]): { rules: CompiledPathRule[]
   return { rules: compiled, warnings };
 }
 
-interface Candidate {
-  abs: string;
-  real?: string;
-  rel: string;
-  relReal?: string;
-  base: string;
-  baseReal?: string;
-  exists: boolean;
+export interface PathCandidate {
+  readonly abs: string;
+  readonly real: string;
+  readonly rel: string;
+  readonly relReal: string;
+  readonly exists: boolean;
+}
+
+function relativeTo(root: string, abs: string): string {
+  // win32.relative can report "..\\..\\other" between two shares on one server.
+  // Treat that as a change of root, just like a different drive.
+  if (sep === "\\" && root.startsWith("\\\\")) {
+    const share = (path: string) => parse(normalize(path)).root.toLowerCase();
+    if (share(root) !== share(abs)) return abs;
+  }
+  return relative(root, abs);
+}
+
+export function insideWorkspace(rel: string): boolean {
+  return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
 }
 
 /**
@@ -100,19 +108,24 @@ interface Candidate {
  * and so is a symlink whose own target is missing, since a write follows it there.
  * The missing tail is appended unchanged.
  */
-function realPathOf(abs: string, seen = new Set<string>()): string | undefined {
+function realPathOf(abs: string, resolved: Map<string, string>, seen = new Set<string>()): string | undefined {
   let current = abs;
   const tail: string[] = [];
   for (;;) {
     try {
-      const real = realpathSync(current);
+      // Missing siblings may share an existing parent, including the workspace root.
+      let real = resolved.get(current);
+      if (real === undefined) {
+        real = realpathSync(current);
+        resolved.set(current, real);
+      }
       return tail.length > 0 ? join(real, ...tail.reverse()) : real;
     } catch {
       if (!seen.has(current) && seen.size < 16) {
         try {
           if (lstatSync(current).isSymbolicLink()) {
             seen.add(current);
-            const target = realPathOf(resolve(dirname(current), readlinkSync(current)), seen);
+            const target = realPathOf(resolve(dirname(current), readlinkSync(current)), resolved, seen);
             if (target) return tail.length > 0 ? join(target, ...tail.reverse()) : target;
           }
         } catch {
@@ -127,40 +140,59 @@ function realPathOf(abs: string, seen = new Set<string>()): string | undefined {
   }
 }
 
-export function resolveCandidate(rawPath: string, cwd: string): Candidate {
-  const expanded = expandTilde(rawPath);
-  const abs = normalize(isAbsolute(expanded) ? expanded : resolve(cwd, expanded));
-  const exists = existsSync(abs);
-  const real = realPathOf(abs);
-  return {
-    abs,
-    real,
-    rel: relative(cwd, abs),
-    relReal: real ? relative(cwd, real) : undefined,
-    base: basename(abs),
-    baseReal: real ? basename(real) : undefined,
-    exists,
+export type PathResolver = (rawPath: string) => PathCandidate;
+
+// Share filesystem facts for one tool call, never matches or permissions.
+// A default alone needs only the absolute name, not a filesystem probe.
+export function createPathResolver(cwd: string): PathResolver {
+  const root = resolve(cwd);
+  const paths = new Map<string, PathCandidate>();
+  const resolved = new Map<string, string>();
+  let physicalRoot: string | undefined;
+  const realRoot = () => physicalRoot ??= realPathOf(root, resolved) ?? root;
+
+  return (rawPath) => {
+    const expanded = expandTilde(rawPath);
+    const abs = isAbsolute(expanded) ? normalize(expanded) : resolve(root, expanded);
+    const cached = paths.get(abs);
+    if (cached) return cached;
+
+    let real: string | undefined;
+    let exists: boolean | undefined;
+    let rel: string | undefined;
+    let relReal: string | undefined;
+    const candidate: PathCandidate = {
+      abs,
+      get real() { return real ??= realPathOf(abs, resolved) ?? abs; },
+      get exists() { return exists ??= existsSync(abs); },
+      get rel() {
+        // The workspace can be named by its entry point or its physical root.
+        // A separate link into it is not a third spelling of the workspace.
+        if (rel === undefined) {
+          rel = relativeTo(root, abs);
+          if (!insideWorkspace(rel)) rel = relativeTo(realRoot(), abs);
+        }
+        return rel;
+      },
+      get relReal() { return relReal ??= relativeTo(realRoot(), this.real); },
+    };
+    paths.set(abs, candidate);
+    return candidate;
   };
 }
 
 function patternMatches(
   pattern: { value: string; kind: "base" | "abs" | "rel"; re: RegExp },
-  candidate: Candidate,
+  candidate: PathCandidate,
 ): boolean {
+  const matches = (value: string) => pattern.re.test(normalizeSeparators(value));
   if (pattern.kind === "rel") {
-    // A relative pattern describes paths under the project, never `../outside`.
-    // Both the written path and the real path must stay inside, so a symlink in
-    // the workspace cannot make an allow rule cover an outside file.
-    const inside = (value: string) => value !== ".." && !value.startsWith(`..${sep}`);
-    if (!inside(candidate.rel)) return false;
-    if (candidate.relReal !== undefined && !inside(candidate.relReal)) return false;
-    const rel = normalizeSeparators(candidate.rel);
-    const relReal = candidate.relReal === undefined ? undefined : normalizeSeparators(candidate.relReal);
-    return pattern.re.test(rel) || (relReal !== undefined && pattern.re.test(relReal));
+    // A workspace rule requires both the written name and the destination inside.
+    if (!insideWorkspace(candidate.rel) || !insideWorkspace(candidate.relReal)) return false;
+    return matches(candidate.rel) || matches(candidate.relReal);
   }
-  const raw = pattern.kind === "base" ? [candidate.base, candidate.baseReal] : [candidate.abs, candidate.real];
-  const paths = raw.filter((value): value is string => typeof value === "string").map(normalizeSeparators);
-  return paths.some((value) => pattern.re.test(value));
+  if (pattern.kind === "base") return matches(basename(candidate.abs)) || matches(basename(candidate.real));
+  return matches(candidate.abs) || matches(candidate.real);
 }
 
 export function formatTarget(target: PathTarget): string {
@@ -179,12 +211,10 @@ export interface PathHit {
 /** All matching rules for the operation, in rule order. */
 export function matchPath(
   rules: CompiledPathRule[],
-  rawPath: string,
-  cwd: string,
+  candidate: PathCandidate,
   op: PathOp,
   options: { basenameOnly?: boolean; opUnknown?: boolean } = {},
 ): PathHit[] {
-  const candidate = resolveCandidate(rawPath, cwd);
   const testable = (pattern: CompiledPathRule["compiled"][number]) =>
     !options.basenameOnly || pattern.kind === "base";
 

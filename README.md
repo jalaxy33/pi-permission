@@ -141,20 +141,29 @@ A guard, not a sandbox: it reads the command line, not what the program does.
 - **Programs named by path.** A non-shell executable such as `./x.py` with a Python shebang produces `program-path`. Running it as `python3 x.py` produces `script-file`. Only the latter is covered by `unreadable`.
 - **Policy, not capability.** Reads outside the workspace pass; only a path rule stops them. `rm` without `-r` is not named (`rm -r` is `bulk-delete` in cautious and above). A fact with no fact rule falls to the default permission. Writes outside follow `outsideCwd` (see the shipped defaults); a path inside an option of a program whose options the gate does not read (`other --output=x`) is recorded as `option-path` and not itself followed, so a write it names is stopped only by a path rule or by binding that fact.
 - **Config errors.** A config file that exists but cannot be read blocks every gated tool. An unreadable script is a fact, not a config error.
-- **Scope.** Only `bash`, `powershell` and the file tools are inspected. Every prompt the plugin shows is bounded by `askTimeoutMs`; Windows is not verified. A handler that runs after this one (an extension loaded later) can rewrite a command this gate already allowed before it executes, so the verdict covers the text that was judged, not the text that runs.
+- **Scope.** Only `bash`, `powershell` and the file tools are inspected. Every prompt the plugin shows is bounded by `askTimeoutMs`. A handler that runs after this one (an extension loaded later) can rewrite a command this gate already allowed before it executes, so the verdict covers the text that was judged, not the text that runs.
 
 ## Development
 
+From a clean checkout (tested with Bun 1.4.5):
+
 ```bash
-bun test
+bun install --frozen-lockfile --ignore-scripts
 bun run typecheck
+bun run audit --conditions --failed
+bun test
 ```
+
+Pi supplies the runtime peers. The development dependencies pin Pi and its TUI to the same version for tests; no global installation or manual symlinks are required. With the packages already cached, add `--offline` to the install command.
 
 Run `bun run audit` for individual declarations, `bun run audit --conditions` to [check what the examples distinguish](docs/configuration.md#checking-examples), and `bun test test/behavior.test.ts` for decisions with and without each ruleset and across shipped presets. The examples are inputs, not shell commands to execute. `bun run typecheck` checks the extension, tests and fixtures.
 
-From a source checkout, `bun run src/explain.ts -- '<command>'` prints the same decision and trace outside a session; `--json`, `--tool`, `--cwd DIR`, `--home DIR` and `--trusted` are available.
+From a source checkout, `bun run src/explain.ts -- '<command>'` prints the decision and trace outside a session. For a file tool, pass a path instead: `bun run src/explain.ts --tool read -- '@notes.txt'`. Options include `--json`, `--cwd DIR`, `--home DIR` and `--trusted`.
 
-`pi-tui`, `pi-coding-agent` and `ajv` are symlinks in `node_modules/`; the first two are peer dependencies that pi provides at runtime.
+Linux has been tested natively. The Windows path fixture simulates path syntax, not NTFS or Git Bash. Native Windows and macOS remain unverified.
+
+- Link tests create real file and directory links. Missing privileges fail those tests, not the rest of the suite. For a **partial** run without links, use `bun test --path-ignore-patterns="**/links.test.ts"`.
+- With just Bun and the `src/`, `rules/` and `test/` directories, run `bun test/audit.ts --conditions --failed` for the rules. For a **partial** suite without Pi or Ajv, use `bun test --path-ignore-patterns="**/{extension,integration,prompt,schema}.test.ts"`.
 
 What a change is checked against is in [`docs/principles.md`](docs/principles.md).
 

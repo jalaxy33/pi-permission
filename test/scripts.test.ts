@@ -1,10 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { decide } from "../src/decide";
 import { evaluate } from "../src/gate";
 import { looksBinary, shebangProgram } from "../src/scripts";
 import type { TraceEntry } from "../src/types";
-import { allRulesets, cleanup, onlyRulesets, workspace } from "./support";
+import { allRulesets, bashPath, cleanup, onlyRulesets, workspace } from "./support";
 
 const item = workspace("pi-permission-scripts-");
 afterAll(() => cleanup(item));
@@ -217,6 +218,20 @@ describe("a command runs in the directory it reached", () => {
     expect(action("S=sub/deploy.sh; bash '$S'")).toBe("allow");
   });
 
+  test("a literal file is not the script selected by an unknown variable", () => {
+    item.file("$DIR/job.sh", "git push");
+    item.file("$FILE.sh", "git push");
+    const settings = { ...config, facts: { ask: [], deny: [] } };
+    const run = (command: string) => evaluate(settings, "bash", { command }, item.project).kind;
+    for (const command of ["bash", "at -f"]) {
+      expect(run(`${command} '$FILE.sh'`)).toBe("prompt");
+      expect(run(`${command} "$FILE.sh"`)).toBe("allow");
+    }
+    expect(run("cd '$DIR' && bash job.sh")).toBe("prompt");
+    expect(run('cd "$DIR" && bash job.sh')).toBe("allow");
+    expect(action('bash "$FILE.sh"')).toBe("prompt");
+  });
+
   test("the same file is read once but can run in two directories", () => {
     const reads: string[] = [];
     const result = decide("cd a && bash ../shared.sh && cd ../b && bash ../shared.sh", config.commands, "allow", {
@@ -235,7 +250,7 @@ describe("a command runs in the directory it reached", () => {
     const file = join(item.project, "loop.sh");
     const result = decide("bash loop.sh", config.commands, "allow", {
       cwd: item.project,
-      readScript: () => `cd sub && bash "${file}" && git push`,
+      readScript: () => `cd sub && bash ${bashPath(file)} && git push`,
     });
     expect(result.action).toBe("ask");
   });
@@ -246,17 +261,17 @@ describe("a command runs in the directory it reached", () => {
     expect(action("bash deploy")).toBe("allow");
   });
 
-  test("a home path is left for the reader to expand", () => {
+  test("script reads distinguish home from a quoted directory named tilde", () => {
     const seen: string[] = [];
-    decide("bash ~/deploy.sh", config.commands, "allow", {
-      cwd: "/tmp/elsewhere",
+    decide("cd sub && bash ~/deploy.sh && bash '~/deploy.sh'", config.commands, "allow", {
+      cwd: item.project,
       facts: config.facts,
       readScript: (path) => {
         seen.push(path);
         return "echo hi\n";
       },
     });
-    expect(seen).toEqual(["~/deploy.sh"]);
+    expect(seen).toEqual([join(homedir(), "deploy.sh"), join(item.project, "sub", "~", "deploy.sh")]);
   });
 
   test("an unreadable script is looked for in the directory the command reached", () => {

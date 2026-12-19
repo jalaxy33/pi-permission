@@ -32,6 +32,17 @@ describe("explain explains the decision it reports", () => {
     );
   });
 
+  test("the CLI passes a file tool's path, not a shell command", () => {
+    const result = Bun.spawnSync([
+      process.execPath, join(import.meta.dirname, "..", "src", "explain.ts"),
+      "--json", "--home", item.home, "--cwd", item.project, "--tool", "read", "--", "@report #1.txt",
+    ]);
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    expect(JSON.parse(result.stdout.toString()).trace).toMatchObject([
+      { where: "paths", subject: join(item.project, "report #1.txt") },
+    ]);
+  });
+
   test("the same command is explained the same way twice", () => {
     expect(explain(config, "bash", { command: "git push" }, item.project).verdict).toBe("prompt");
     expect(explain(config, "bash", { command: "git push" }, item.project).verdict).toBe("prompt");
@@ -92,7 +103,7 @@ describe("explain explains the decision it reports", () => {
       { op: "write", path: join(item.project, "clean.log") },
       { op: "delete", path: join(item.project, "work/cache") },
     ]);
-    expect(formatExplanation(result, command)).toContain(`delete "${join(item.project, "work/cache")}"`);
+    expect(formatExplanation(result, command)).toContain(`delete ${JSON.stringify(join(item.project, "work/cache"))}`);
   });
 
   test("showing a target does not turn a variable into a path under the working directory", () => {
@@ -114,7 +125,7 @@ describe("explain explains the decision it reports", () => {
     const command = 'rm -r -- cache "$(printf other)" missing/*';
     const result = explain(config, "bash", { command }, item.project);
     const detail = promptDetail(result.trace);
-    expect(detail).toContain(`delete "${join(item.project, "cache")}"`);
+    expect(detail).toContain(`delete ${JSON.stringify(join(item.project, "cache"))}`);
     expect(detail).toContain('delete (unresolved) "$(…)"');
     expect(detail).toContain('delete (unresolved) "missing/*"');
     expect(result.trace.filter((entry) => entry.where === "paths")).toHaveLength(1);
@@ -125,8 +136,8 @@ describe("explain explains the decision it reports", () => {
     const result = explain(config, "bash", { command }, item.project);
     const detail = promptDetail(result.trace);
     expect(detail).toContain('delete (unresolved) "work/"');
-    expect(detail).toContain(`delete "${join(item.project, "notes")}"`);
-    expect(detail).not.toContain(`delete "${join(item.project, "work")}"`);
+    expect(detail).toContain(`delete ${JSON.stringify(join(item.project, "notes"))}`);
+    expect(detail).not.toContain(`delete ${JSON.stringify(join(item.project, "work"))}`);
   });
 
   test("a path-like ref is not presented as a known file read", () => {

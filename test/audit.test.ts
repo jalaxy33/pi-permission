@@ -3,7 +3,7 @@ import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { decide } from "../src/decide";
 import { evaluate } from "../src/gate";
-import { matchPath } from "../src/paths";
+import { createPathResolver, matchPath } from "../src/paths";
 import { defaultConfigPath } from "../src/rulesets";
 import type { CommandDeclaration, FactExample, MatchResult, PathExample, ResolvedConfig, TraceEntry } from "../src/types";
 import { audit, auditSet, failed } from "./audit";
@@ -56,9 +56,10 @@ test("each shipped rule contributes a distinct check within its own ruleset", ()
     ...onlyRulesets(),
     defaultPermission: { commands: "allow", paths: "allow" },
   };
+  const resolvePath = createPathResolver(item.project);
   function covered(config: ResolvedConfig, input: FactExample | PathExample) {
     if (typeof input === "object" && "op" in input) {
-      return matchPath(config.paths, input.path, item.project, input.op).length > 0;
+      return matchPath(config.paths, resolvePath(input.path), input.op).length > 0;
     }
     const { tool, command } = typeof input === "string" ? { tool: "bash", command: input } : input;
     return evaluate(config, tool, { command }, item.project, undefined, {
