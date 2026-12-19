@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { optionValue, takesNextWord } from "../src/options";
+import { optionValue, takesNextWord } from "../src/shell/options";
 
 describe("an option's value, however it is written", () => {
   test.each([

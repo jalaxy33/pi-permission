@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { decide } from "../src/decide";
 import { evaluate } from "../src/gate";
-import { looksBinary, shebangProgram } from "../src/scripts";
+import { looksBinary, shebangProgram } from "../src/shell/scripts";
 import type { TraceEntry } from "../src/types";
 import { allRulesets, bashPath, cleanup, onlyRulesets, workspace } from "./support";
 

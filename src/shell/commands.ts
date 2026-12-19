@@ -8,7 +8,7 @@ import {
   shellCommand, shebangProgram, STDIN_EXECUTORS, STDIN_FILES, trapBody,
 } from "./scripts";
 import { ASSIGNMENT, isRuntimeWord, tokenize, type Redirect, type SimpleCommand, type WordMeta } from "./tokenize";
-import type { FactKind, PathTarget } from "./types";
+import type { FactKind, PathTarget } from "../types";
 import { unlayer } from "./unlayer";
 
 export interface ScriptReader {

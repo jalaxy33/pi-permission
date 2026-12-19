@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { decide } from "../src/decide";
 import { evaluate } from "../src/gate";
 import { compileRules } from "../src/match";
-import { scriptHash } from "../src/scripts";
+import { scriptHash } from "../src/shell/scripts";
 import { allRulesets, cleanup, onlyRulesets, workspace } from "./support";
 import type { Action, FactRule, ResolvedConfig, TraceEntry } from "../src/types";
 

@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { collectTargets, looksLikePath } from "../src/ops";
+import { collectTargets, looksLikePath } from "../src/shell/ops";
 import { bashPath, tempDir } from "./support";
 
 const root = tempDir("pi's ops-");

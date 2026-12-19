@@ -4,8 +4,8 @@ import { join, sep } from "node:path";
 import { decide } from "../src/decide";
 import { evaluate } from "../src/gate";
 import { compilePathRules, expandTilde } from "../src/paths";
-import { normalizeProgram } from "../src/program";
-import { tokenize } from "../src/tokenize";
+import { normalizeProgram } from "../src/shell/program";
+import { tokenize } from "../src/shell/tokenize";
 import { allRulesets, cleanup, workspace } from "./support";
 
 const item = workspace("pi-permission-platform-");

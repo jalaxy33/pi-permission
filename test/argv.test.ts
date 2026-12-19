@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseArgs } from "../src/argv";
+import { parseArgs } from "../src/shell/argv";
 
 describe("parseArgs", () => {
   test("keeps positionals and expands short flags", () => {

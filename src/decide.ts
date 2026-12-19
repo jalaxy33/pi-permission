@@ -1,11 +1,11 @@
-import { parseArgs, type Args } from "./argv";
-import { parseCommands, type ParsedCommand, type ScriptReader } from "./commands";
+import { parseArgs, type Args } from "./shell/argv";
+import { parseCommands, type ParsedCommand, type ScriptReader } from "./shell/commands";
 import { matchCommands, type ObserveMatch } from "./match";
 import {
   commandConfigKey, commandInOption, optionValueIsRead, readsFirstOperand,
   runsItsOperands, scriptPreview, tarMode,
-} from "./scripts";
-import { isRuntimeWord, RUNTIME_WORD, visible, type SimpleCommand, type WordMeta } from "./tokenize";
+} from "./shell/scripts";
+import { isRuntimeWord, RUNTIME_WORD, visible, type SimpleCommand, type WordMeta } from "./shell/tokenize";
 import type { Action, FactKind, FactsSection, GateRules, Trace, TraceEntry, Verdict } from "./types";
 
 const RANK: Record<Action, number> = { allow: 0, ask: 1, deny: 2 };

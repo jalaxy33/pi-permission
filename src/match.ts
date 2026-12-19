@@ -1,7 +1,7 @@
-import { onlyFlag, type Args } from "./argv";
-import { tableOf } from "./options";
-import { normalizeProgram } from "./program";
-import { RUNTIME_WORD } from "./tokenize";
+import { onlyFlag, type Args } from "./shell/argv";
+import { tableOf } from "./shell/options";
+import { normalizeProgram } from "./shell/program";
+import { RUNTIME_WORD } from "./shell/tokenize";
 import type { CompiledRule, CompileResult, GateRules, MatchResult, Rule } from "./types";
 
 function wildcardRegex(pattern: string): RegExp {

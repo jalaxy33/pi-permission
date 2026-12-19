@@ -8,8 +8,8 @@ import { absoluteWord, parseCommands, pathSuffix, type ParsedCommand, type PathW
 import { tarMode } from "./scripts";
 import { AWK_PROGRAMS, SHELLS } from "./program";
 import { isRuntimeWord } from "./tokenize";
-import type { PathOp, PathTarget } from "./types";
-export type { PathTarget } from "./types";
+import type { PathOp, PathTarget } from "../types";
+export type { PathTarget } from "../types";
 
 /** Programs whose first operand is a pattern, not a path. */
 const PATTERN_PROGRAMS = new Set(["grep", "egrep", "rg", "ag", ...AWK_PROGRAMS]);

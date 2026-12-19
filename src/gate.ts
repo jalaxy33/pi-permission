@@ -5,11 +5,11 @@
 
 import { readFileSync, statSync } from "node:fs";
 import { decideFact, decide } from "./decide";
-import { parseCommands, type ParsedCommand, type ScriptReader } from "./commands";
-import { collectTargets } from "./ops";
+import { parseCommands, type ParsedCommand, type ScriptReader } from "./shell/commands";
+import { collectTargets } from "./shell/ops";
 import { checkOutside } from "./outside";
 import { createPathResolver, formatTarget, matchPath, type PathResolver } from "./paths";
-import { scriptHash } from "./scripts";
+import { scriptHash } from "./shell/scripts";
 import { FILE_TOOLS, resolveToolPath } from "./tool-paths";
 import type { FactKind, PathTarget, ResolvedConfig, Trace } from "./types";
 

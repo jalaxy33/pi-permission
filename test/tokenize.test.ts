@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { RUNTIME_WORD, tokenize, tokenizeDetailed, visible } from "../src/tokenize";
+import { RUNTIME_WORD, tokenize, tokenizeDetailed, visible } from "../src/shell/tokenize";
 
 describe("tokenize", () => {
   test("splits on separators", () => {

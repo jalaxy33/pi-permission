@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseArgs } from "../src/argv";
+import { parseArgs } from "../src/shell/argv";
 import { compileRules, matchRule } from "../src/match";
 import type { Rule } from "../src/types";
 
