@@ -38,7 +38,9 @@
           "docker exec app tool --help",
           "docker exec -u root app --help",
           "docker container exec web pwd",
-          "docker container exec app tool --help"
+          "docker container exec app tool --help",
+          "podman exec service pwd",
+          "nerdctl container exec service id"
         ],
         "noMatch": [
           "docker inspect exec",
@@ -75,7 +77,9 @@
           "docker compose --profile=dev run web echo ok",
           "docker compose -f compose.yml exec web pwd",
           "docker compose exec web echo --dry-run",
-          "docker compose run web tool --help"
+          "docker compose run web tool --help",
+          "podman compose exec app pwd",
+          "nerdctl compose run app id"
         ],
         "noMatch": [
           "docker compose ps run",
@@ -90,7 +94,10 @@
       "when": { "program": "docker-compose", "subcommand": ["run", "exec"], "unlessFlag": ["--help"] },
       "action": "ask",
       "reason": "runs a command inside a container",
-      "examples": { "match": ["docker-compose run web pwd"], "noMatch": ["docker-compose logs run"] }
+      "examples": {
+        "match": ["docker-compose run web pwd", "docker-compose exec web pwd"],
+        "noMatch": ["docker-compose logs run", "docker-compose run --help"]
+      }
     }
   ]
 }

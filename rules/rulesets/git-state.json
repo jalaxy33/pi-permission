@@ -28,7 +28,10 @@
           "git branch --list topic",
           "git branch -d topic",
           "git branch --delete --force --no-force topic",
-          "git branch -D --help"
+          "git branch -D --help",
+          "git push --force --delete origin topic",
+          "git branch --force topic HEAD",
+          "git branch -D -h"
         ]
       }
     },
@@ -50,7 +53,9 @@
           "git tag -m --delete v1",
           "git tag --message -d v1",
           "git tag -Fdelete v1",
-          "git tag -d --help"
+          "git tag -d --help",
+          "git branch -d topic",
+          "git tag -d -h"
         ]
       }
     },
@@ -71,7 +76,10 @@
           "git rebase --show-current-patch",
           "git rebase --help",
           "git rebase -h",
-          "git -h rebase"
+          "git -h rebase",
+          "git rebase --abort",
+          "git rebase --skip",
+          "git rebase --quit"
         ]
       }
     },
@@ -87,7 +95,14 @@
       "reason": "adds a commit that undoes another",
       "examples": {
         "match": ["git revert HEAD"],
-        "noMatch": ["git revert --continue", "git revert --help", "git revert -h"]
+        "noMatch": [
+          "git revert --continue",
+          "git revert --help",
+          "git revert -h",
+          "git revert --abort",
+          "git revert --skip",
+          "git revert --quit"
+        ]
       }
     },
     {
@@ -102,7 +117,14 @@
       "reason": "copies commits onto this branch",
       "examples": {
         "match": ["git cherry-pick HEAD"],
-        "noMatch": ["git cherry-pick --continue", "git cherry-pick --help", "git cherry-pick -h"]
+        "noMatch": [
+          "git cherry-pick --continue",
+          "git cherry-pick --help",
+          "git cherry-pick -h",
+          "git cherry-pick --abort",
+          "git cherry-pick --skip",
+          "git cherry-pick --quit"
+        ]
       }
     }
   ]

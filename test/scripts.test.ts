@@ -1,17 +1,15 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decide } from "../src/decide";
 import { evaluate } from "../src/gate";
-import { looksBinary, programFile, programFileFlags, shebangProgram } from "../src/scripts";
-import { optionValue } from "../src/options";
+import { looksBinary, shebangProgram } from "../src/scripts";
 import type { TraceEntry } from "../src/types";
-import { cleanup, workspace } from "./support";
+import { allRulesets, cleanup, onlyRulesets, workspace } from "./support";
 
 const item = workspace("pi-permission-scripts-");
 afterAll(() => cleanup(item));
 
-item.config({ preset: "paranoid" });
+item.config(allRulesets);
 const config = item.load();
 
 const gate = (command: string) => evaluate(config, "bash", { command }, item.project);
@@ -89,7 +87,7 @@ describe("a script the command feeds to an interpreter", () => {
   ] as const)("unmatched scripts and in-place edits follow the %s command default", (commands, expected) => {
     const ws = workspace("pi-permission-script-default-");
     try {
-      ws.config({ preset: "cautious", defaultPermission: { commands } });
+      ws.config({ ...onlyRulesets(), defaultPermission: { commands } });
       ws.file("job.py", "print(1)\n");
       ws.file("job.js", "console.log(1)\n");
       const policy = ws.load();
@@ -321,7 +319,7 @@ describe("code the runner wrote into its own command", () => {
     const bound = workspace("pi-permission-inline-");
     afterAll(() => cleanup(bound));
     bound.config({
-      preset: "paranoid",
+      ...onlyRulesets("unreadable"),
       facts: [{
         id: "no-inline", when: { fact: "script-inline" }, action: "deny", examples: { match: ["python -c 'print(1)'"] },
       }],
@@ -394,7 +392,7 @@ describe("a fact rule that refuses an unparsed shell", () => {  test("the shell 
     const guarded = workspace("pi-permission-pwsh-");
     afterAll(() => cleanup(guarded));
     guarded.config({
-      preset: "paranoid",
+      ...onlyRulesets("unreadable"),
       facts: [{
         id: "no-shell", when: { fact: "unparsed-tool" }, action: "deny",
         examples: { match: [{ tool: "powershell", command: "Get-Date" }] },
@@ -408,25 +406,36 @@ describe("a fact rule that refuses an unparsed shell", () => {  test("the shell 
 });
 
 describe("a program file named by an option", () => {
-  // Both tables must agree: the file is only reachable when the option table
-  // knows the flag takes a word. `at -f`, `gawk -f` and `vim -S` were listed in
-  // one table and missing from the other, so the file was never read.
-  test("every program file flag is an option the gate reads", () => {
-    for (const { program, flags } of programFileFlags()) {
-      for (const flag of flags) {
-        expect({ program, flag, takesWord: optionValue(program, flag)?.takesWord }).toEqual({
-          program,
-          flag,
-          takesWord: true,
-        });
-        expect(programFile(program, [program, flag, "script.txt"], ["script.txt"])).toBe("script.txt");
-      }
+  test("separate and attached options report each script in execution order", () => {
+    for (const [command, expected] of [
+      ["sed -f a.sed -fb.sed --file=c.sed input", ["a.sed", "b.sed", "c.sed"]],
+      ["gawk -f a.awk --file b.awk data", ["a.awk", "b.awk"]],
+      ["awk -fa.awk data", ["a.awk"]],
+      ["mawk -f a.awk data", ["a.awk"]],
+      ["nawk -f a.awk data", ["a.awk"]],
+      ["vim -S init.vim notes", ["init.vim"]],
+      ["nvim -S init.vim notes", ["init.vim"]],
+      ["at -ftask.sh now", ["task.sh"]],
+      ["batch -f task.sh", ["task.sh"]],
+      ["crontab -u alice schedule", ["schedule"]],
+    ] as const) {
+      const trace: TraceEntry[] = [];
+      expect(evaluate(config, "bash", { command }, item.project, (entry) => trace.push(entry)).kind, command).toBe("prompt");
+      const scripts = trace.filter(({ source }) => source.kind === "rule" && source.id === "unreadable-script-file");
+      expect(scripts.map(({ subject }) => subject), command).toEqual(expected.map((path) => join(item.project, path)));
     }
   });
 
-  test("the attached spelling names the same file", () => {
-    expect(programFile("at", ["at", "-fjob.sh", "now"], ["now"])).toBe("job.sh");
-    expect(programFile("sed", ["sed", "-frules.sed", "f"], ["f"])).toBe("rules.sed");
+  test("option values and words after -- never supply a script flag", () => {
+    for (const command of ["sed -e '-f' data.txt", "vim -c '-S' notes.txt", "awk -- '-f' data.txt", "crontab -u alice -l"]) {
+      expect(action(command), command).toBe("allow");
+    }
+  });
+
+  test("an unread script ask does not replace path checks on subsequent files", () => {
+    for (const command of ["sed -f rules.sed -f .env notes", "awk -f rules.awk -f .env data"]) {
+      expect(action(command), command).toBe("block");
+    }
   });
 });
 

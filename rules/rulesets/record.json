@@ -52,8 +52,15 @@
       "action": "ask",
       "reason": "stages a file .gitignore excludes",
       "examples": {
-        "match": ["git add -f build.log", "git add -f -- --help"],
-        "noMatch": ["git add -fn build.log", "git add -f --help"]
+        "match": ["git add -f build.log", "git add -f -- --help", "git add --force build.log"],
+        "noMatch": [
+          "git add -fn build.log",
+          "git add -f --help",
+          "git add src/main.ts",
+          "git fetch -f origin",
+          "git add --force --dry-run notes.txt",
+          "git add -f -h"
+        ]
       }
     },
     {
@@ -88,14 +95,20 @@
           "git tag --local-user=signer v1",
           "git tag --trailer Release=demo v1",
           "git tag -m\"two words\" v1",
-          "git tag --message --help v1"
+          "git tag --message --help v1",
+          "git tag -a v1",
+          "git tag --annotate v2",
+          "git tag --sign v3",
+          "git tag -s v4"
         ],
         "noMatch": [
           "git tag --list",
           "git tag --list -n3",
           "git tag --list --sort=-taggerdate",
           "git tag -l --format=\"%(refname)\"",
-          "git tag -a --help"
+          "git tag -a --help",
+          "git commit -m note",
+          "git tag -a -h"
         ]
       }
     }

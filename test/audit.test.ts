@@ -7,11 +7,11 @@ import { matchPath } from "../src/paths";
 import { defaultConfigPath } from "../src/rulesets";
 import type { CommandDeclaration, FactExample, MatchResult, PathExample, ResolvedConfig, TraceEntry } from "../src/types";
 import { audit, auditSet, failed } from "./audit";
-import { cleanup, workspace } from "./support";
+import { allRulesets, builtin, cleanup, onlyRulesets, workspace } from "./support";
 
 const item = workspace("pi-permission-audit-");
 afterAll(() => cleanup(item));
-const reports = audit();
+const reports = audit(undefined, { conditions: true });
 
 test("every shipped declaration passes its own examples, including unselected rulesets", () => {
   const files = readdirSync(join(dirname(defaultConfigPath()), "rulesets"))
@@ -27,17 +27,20 @@ test("preset membership and actions are independent of matching examples", () =>
     cautious: ["bulk-delete", "database", "infra", "remote-write", "publish"],
     paranoid: ["record", "git-state", "migrate", "deploy", "dynamic-exec", "runtime-args", "unreadable"],
   };
+  expect(Object.keys(builtin.presets ?? {}).sort()).toEqual(Object.keys(levels).sort());
   const denied = new Set(["git-history", "git-reflog", "git-update-ref", "git-gc-prune", "secrets-env", "private-keys"]);
   const active = new Set<string>();
-  for (const [preset, added] of Object.entries(levels)) {
+  for (const [i, [preset, added]] of Object.entries(levels).entries()) {
     item.config({ preset });
     const config = item.load();
+    expect(config.preset).toEqual({ name: preset, level: i + 1 });
     for (const name of added) active.add(name);
     expect(config.rulesets.map((set) => set.id).sort()).toEqual([...active].sort());
     const expected = reports.filter((set) => active.has(set.name)).flatMap((set) =>
       set.rules.map(({ kind, id }) => `${kind}:${id}:${denied.has(id) ? "deny" : "ask"}`));
     const actual = [
-      ...Object.entries(config.commands).flatMap(([action, rules]) => rules.map(({ id }) => `commands:${id}:${action}`)),
+      ...(["deny", "ask", "allow"] as const).flatMap((action) =>
+        config.commands[action].map(({ id }) => `commands:${id}:${action}`)),
       ...Object.entries(config.facts).flatMap(([action, rules]) => rules.map(({ id }) => `facts:${id}:${action}`)),
       ...config.paths.map(({ id, action }) => `paths:${id}:${action}`),
     ];
@@ -50,7 +53,7 @@ test("preset membership and actions are independent of matching examples", () =>
 // ruleset, require an example for which removing the rule actually matters.
 test("each shipped rule contributes a distinct check within its own ruleset", () => {
   const base = {
-    preset: { id: "paranoid", remove: reports.map((report) => report.name) },
+    ...onlyRulesets(),
     defaultPermission: { commands: "allow", paths: "allow" },
   };
   function covered(config: ResolvedConfig, input: FactExample | PathExample) {
@@ -81,11 +84,14 @@ test("each shipped rule contributes a distinct check within its own ruleset", ()
   expect(missing).toEqual([]);
 });
 
-test("removing a rule leaves every other declaration in its preset", () => {
+test("removing one rule leaves every other shipped declaration intact", () => {
   const all = reports.flatMap((set) => set.rules.map(({ id }) => id)).sort();
   for (const { name, rules } of reports) {
     for (const { id } of rules) {
-      item.config({ preset: "paranoid", include: [{ id: name, remove: [id] }] });
+      item.config({
+        ...allRulesets,
+        include: allRulesets.include.map((entry) => entry === name ? { id: name, remove: [id] } : entry),
+      });
       const c = item.load();
       expect(c.warnings).toEqual([]);
       const rest = [...Object.values(c.commands).flat(), ...Object.values(c.facts).flat(), ...c.paths];
@@ -152,9 +158,13 @@ test("invalid policy fields block instead of silently dropping or widening a rul
     { commands: { deny: [] } },
     { commands: [{ ...review, action: "maybe" }] },
     { commands: [{ ...review, when: { program: "git", subcomand: ["status"] } }] },
+    { commands: [{ ...review, when: { program: "git", unlessPrefix: [["git"]] } }] },
     { commands: [{ ...review, when: { program: "git", argvRegex: "[" } }] },
+    { commands: [{ ...review, when: { program: "git", ignoreArgRegex: "demo" } }] },
+    { commands: [{ ...review, when: { program: "git", argvRegex: "demo", ignoreArgRegex: "[" } }] },
     { facts: [{ id: "bad", action: "allow", when: { fact: "script-file" } }] },
     { paths: [{ id: "bad", action: "deny", patterns: [".env"] }] },
+    { paths: [{ id: "missing-action", when: { patterns: ["report.txt"] } }] },
   ]) {
     item.config(input);
     expect(item.load().fatal).toBeDefined();

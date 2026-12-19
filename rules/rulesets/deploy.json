@@ -16,16 +16,58 @@
           "scale",
           "create"
         ],
+        "unlessPrefix": [["kubectl", "set", "env"]],
         "unlessFlag": ["--dry-run", "--help"]
       },
       "action": "ask",
       "reason": "changes cluster state",
       "examples": {
-        "match": ["kubectl patch deployment web -p patch", "kubectl rollout restart deployment/web"],
+        "match": [
+          "kubectl patch deployment web -p patch",
+          "kubectl rollout restart deployment/web",
+          "kubectl set image deployment/web web=demo",
+          "kubectl set image deployment/web web=demo --list",
+          "kubectl rollout pause deployment/web",
+          "kubectl rollout resume deployment/web",
+          "kubectl rollout undo deployment/web",
+          "kubectl scale deployment/web --replicas=2",
+          "kubectl create -f job.yaml"
+        ],
         "noMatch": [
           "kubectl rollout status deploy/app",
           "kubectl apply -f manifest.yml",
-          "kubectl scale deploy/web --dry-run=client"
+          "kubectl scale deploy/web --dry-run=client",
+          "kubectl set env deployment/web --list",
+          "kubectl patch --help"
+        ]
+      }
+    },
+    {
+      "id": "kubectl-set-env",
+      "when": {
+        "program": "kubectl",
+        "subcommand": [["set", "env"]],
+        "unlessFlag": ["--list", "--dry-run", "--help"]
+      },
+      "action": "ask",
+      "reason": "changes environment variables on a cluster resource",
+      "examples": {
+        "match": [
+          "kubectl set env deployment/web MODE=prod",
+          "kubectl set env deployment/web MODE=prod --list=false",
+          "kubectl --list=false set env deployment/web MODE=prod",
+          "kubectl set env deployment/web MODE=prod -- --list",
+          "kubectl set env deployment/web MODE=prod --list --list=false",
+          "kubectl set env deployment/web --prefix --list --from=configmap/settings",
+          "kubectl set env deployment/web MODE=prod --list=\"$SHOW\""
+        ],
+        "noMatch": [
+          "kubectl set env deployment/web --list",
+          "kubectl -n staging set env deployment/web --list=true",
+          "kubectl set env deployment/web MODE=prod --list=false --list",
+          "kubectl set env deployment/web MODE=prod --dry-run=client",
+          "kubectl set env --help",
+          "kubectl set image deployment/web web=demo"
         ]
       }
     },
@@ -34,6 +76,7 @@
       "when": {
         "program": "kubectl",
         "subcommand": ["apply", "replace"],
+        "unlessPrefix": [["kubectl", "apply", "view-last-applied"]],
         "unlessFlag": ["--dry-run", "--help", "--force", "--prune"]
       },
       "action": "ask",
@@ -41,6 +84,9 @@
       "examples": {
         "match": [
           "kubectl apply -f deployment.yaml",
+          "kubectl apply -f view-last-applied",
+          "kubectl apply edit-last-applied deployment/web",
+          "kubectl apply set-last-applied -f pod.yaml",
           "kubectl apply -f deployment.yaml --dry-run=none",
           "kubectl apply --dry-run=server --dry-run=none -f manifest.yaml",
           "kubectl replace -f app.yaml",
@@ -49,10 +95,14 @@
           "kubectl apply --prune=false -f app.yaml"
         ],
         "noMatch": [
+          "kubectl apply view-last-applied deployment/web",
+          "kubectl -n app apply view-last-applied -f deployment.yaml",
           "kubectl apply -f deployment.yaml --dry-run=client",
           "kubectl apply -f deployment.yaml --dry-run=server",
           "kubectl replace --force -f app.yaml",
-          "kubectl apply --prune -f deploy/"
+          "kubectl apply --prune -f deploy/",
+          "kubectl get pods",
+          "kubectl replace --help"
         ]
       }
     },
@@ -70,13 +120,16 @@
           "helm upgrade sample chart",
           "helm upgrade demo chart --dry-run=none",
           "helm upgrade demo chart --dry-run=false",
-          "helm upgrade demo chart --set-string --dry-run"
+          "helm upgrade demo chart --set-string --dry-run",
+          "helm install web ./chart",
+          "helm rollback web 3"
         ],
         "noMatch": [
           "helm list",
           "helm upgrade demo chart --dry-run",
           "helm install demo chart --dry-run=client",
-          "helm upgrade demo chart --dry-run=server"
+          "helm upgrade demo chart --dry-run=server",
+          "helm upgrade --help"
         ]
       }
     }

@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { evaluate } from "../src/gate";
 import { compilePathRules } from "../src/paths";
 import type { PathRule, ResolvedConfig } from "../src/types";
-import { cleanup, workspace } from "./support";
+import { cleanup, onlyRulesets, workspace } from "./support";
 
 const item = workspace("pi-permission-gate-");
 afterAll(() => cleanup(item));
@@ -14,7 +14,10 @@ writeFileSync(join(item.project, "notes.txt"), "notes\n");
 const outside = "/pi-permission-gate-outside.txt";
 const outsideDir = dirname(outside);
 
-item.config({ preset: "cautious", outsideCwd: { mode: "ask" } });
+item.config({
+  ...onlyRulesets("secrets", "irreversible", "remote-write", "remote-exec", "bulk-delete"),
+  outsideCwd: { mode: "ask" },
+});
 const config = item.load();
 
 const run = (toolName: string, input: Record<string, unknown>) =>
@@ -305,14 +308,24 @@ describe("outside workspace", () => {
 });
 
 describe("order", () => {
-  test("each unmatched layer uses its own default before the call is decided", () => {
-    for (const commands of ["allow", "ask", "deny"] as const) {
-      for (const paths of ["allow", "ask", "deny"] as const) {
-        const settings = withConfig({ defaultPermission: { commands, paths } });
-        const decision = evaluate(settings, "bash", { command: "cat notes.txt" }, item.project);
-        const actions = [commands, paths];
-        const expected = actions.includes("deny") ? "block" : actions.includes("ask") ? "prompt" : "allow";
-        expect([commands, paths, decision.kind]).toEqual([commands, paths, expected]);
+  test("disabled checks do not contribute defaults or disable the outside check", () => {
+    const command = "git status > ../report.txt";
+    const switches = [true, false];
+    const defaults = ["allow", "ask", "deny"] as const;
+    for (const mode of ["allow", "ask", "block"] as const) {
+      for (const commands of defaults) for (const paths of defaults) {
+        for (const checkCommands of switches) for (const checkPaths of switches) {
+          const settings = withConfig({
+            enabled: { commands: checkCommands, paths: checkPaths },
+            defaultPermission: { commands, paths },
+            outside: { mode, allow: [] },
+          });
+          const actions = [checkCommands && commands, checkPaths && paths];
+          const expected = mode === "block" || actions.includes("deny") ? "block"
+            : mode === "ask" || actions.includes("ask") ? "prompt" : "allow";
+          const decision = evaluate(settings, "bash", { command }, item.project);
+          expect(decision.kind, JSON.stringify({ mode, commands, paths, checkCommands, checkPaths })).toBe(expected);
+        }
       }
     }
   });
@@ -347,6 +360,27 @@ describe("order", () => {
     });
     expect(result.kind).toBe("block");
     expect(reads).toEqual([]);
+  });
+
+  test("interpreter previews are read only for a final script-file prompt", () => {
+    const reads: string[] = [];
+    const files = {
+      readScript: (path: string) => { reads.push(path); return "print(42)"; },
+      isScriptFile: () => true,
+    };
+    const script = { id: "script", fact: "script-file" } as const;
+    const ask = withConfig({ facts: { ask: [script], deny: [] } });
+    const deny = withConfig({ facts: { ask: [script], deny: [script] } });
+    const command = "python job.py";
+    const run = (policy: ResolvedConfig, text = command) =>
+      evaluate(policy, "bash", { command: text }, item.project, undefined, files);
+    expect(run(config).kind).toBe("allow");
+    expect(run(deny).kind).toBe("block");
+    expect(run(ask, command + " && git filter-repo").kind).toBe("block");
+    expect(run(config, command + " && git push").kind).toBe("prompt");
+    expect(reads).toEqual([]);
+    expect(run(ask, command + " && " + command)).toMatchObject({ kind: "prompt", detail: expect.stringContaining("print(42)") });
+    expect(reads).toEqual([join(item.project, "job.py")]);
   });
 
   test("a command prompt retains pending path details and the script preview", () => {

@@ -18,7 +18,9 @@
           "sudo -u root sh -c id",
           "sudo -s",
           "sudo -h example.org id",
-          "sudo sh --help"
+          "sudo sh --help",
+          "doas id",
+          "pkexec id"
         ],
         "noMatch": ["id -u", "sudo --version", "sudo -V", "sudo --help", "sudo -h"]
       }
@@ -53,7 +55,10 @@
           "docker run --privileged image echo --help",
           "docker run -e MODE=test --privileged image",
           "docker run --net host web",
-          "docker run --use-api-socket web"
+          "docker run --use-api-socket web",
+          "podman run --userns=host app",
+          "nerdctl container create --ipc=host app",
+          "docker run --uts=host app"
         ],
         "noMatch": [
           "docker run image",
@@ -66,7 +71,8 @@
           "docker ps --format \"run --privileged\"",
           "docker run --use-api-socket=false web",
           "docker run --privileged --help",
-          "docker run --env=$SETTING image"
+          "docker run --env=$SETTING image",
+          "docker exec --privileged web id"
         ],
         "unknown": [
           "docker run \"$FLAGS\" image",
@@ -90,12 +96,17 @@
       "examples": {
         "match": [
           "docker run -v /var/run/docker.sock:/docker.sock web",
-          "docker run --mount=type=bind,source=/run/docker.sock,target=/sock web"
+          "docker run --mount=type=bind,source=/run/docker.sock,target=/sock web",
+          "podman create --volume /run/docker.sock:/sock web",
+          "nerdctl container create -v /var/run/docker.sock:/sock web",
+          "docker container run --volume=/run/docker.sock:/sock web"
         ],
         "noMatch": [
           "docker run web echo /var/run/docker.sock",
           "docker run -v /data:/data web",
-          "docker run web echo -v /var/run/docker.sock:/sock"
+          "docker run web echo -v /var/run/docker.sock:/sock",
+          "docker inspect \"$IMAGE\"",
+          "docker run -v /run/docker.sock:/sock --help"
         ]
       }
     },
@@ -108,14 +119,20 @@
       },
       "action": "ask",
       "reason": "insecure recursive permissions",
-      "examples": { "match": ["chmod -R 777 build"], "noMatch": ["chmod -R 755 build"] }
+      "examples": {
+        "match": ["chmod -R 777 build", "chmod --recursive a+rwx build"],
+        "noMatch": ["chmod -R 755 build", "chmod 777 build"]
+      }
     },
     {
       "id": "chown-recursive",
       "when": { "program": "chown", "anyFlag": ["-R", "--recursive"] },
       "action": "ask",
       "reason": "recursive ownership change",
-      "examples": { "match": ["chown -R app build"], "noMatch": ["chown app README.md"] }
+      "examples": {
+        "match": ["chown -R app build", "chown --recursive app data"],
+        "noMatch": ["chown app README.md"]
+      }
     }
   ]
 }

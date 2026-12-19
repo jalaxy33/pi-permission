@@ -12,6 +12,9 @@
 
 import { normalizeProgram, programFamily } from "./program";
 
+/** Both kinds of script are reads. Only shell bodies can be followed. */
+export type FileRole = "read" | "write" | "script" | "shell";
+
 export interface OptionTable {
   /** The flag takes a value, but we do not know whether it names a file. */
   value?: string[];
@@ -26,7 +29,7 @@ export interface OptionTable {
   /** Letters that take a value as they end a cluster: `-euo pipefail`, `-lc '…'`. */
   cluster?: string[];
   /** Operations on files named by option values. */
-  files?: Record<string, "read" | "write">;
+  files?: Record<string, FileRole>;
   abbreviate?: boolean;
   /** A wrapper's remaining words belong to the command it runs. */
   stopAtOperand?: boolean;
@@ -124,6 +127,21 @@ const KUBECTL_VALUE_FLAGS = [
   "--storage-driver-buffer-duration", "--storage-driver-db", "--storage-driver-host",
   "--storage-driver-password", "--storage-driver-table", "--storage-driver-user",
 ];
+const KUBECTL = {
+  value: KUBECTL_VALUE_FLAGS,
+  switches: [DRY_RUN_MODES, ["--help", "-h"], ["--force"], ["--prune"], ["--list"]],
+  text: ["-l", "--selector", "--field-selector", "-o", "--output", "--field-manager", "--patch", "-p",
+    "--timeout", "--grace-period", "--cascade", "--template", "--pod-selector"],
+  files: {
+    "-f": "read", "--filename": "read", "-k": "read", "--kustomize": "read", "--patch-file": "read",
+    "--certificate-authority": "read", "--client-certificate": "read", "--client-key": "read",
+    "--kuberc": "read", "--profile-output": "write",
+  },
+} satisfies OptionTable;
+const KUBECTL_SET_ENV: OptionTable = {
+  ...KUBECTL,
+  text: [...KUBECTL.text, "-c", "--containers", "--from", "--prefix", "-e", "--env", "--keys"],
+};
 const HELM_VALUE_FLAGS = [
   "--kube-context",
   "--kubeconfig",
@@ -152,6 +170,10 @@ const PNPM_OPTIONS = {
   value: ["-C", "--dir", "--filter", "-F"],
   switches: [["--recursive", "-r"], ["--dry-run"], ["--help", "-h"]],
 };
+
+const SCRIPT_FILES = { "-f": "script", "--file": "script" } as const;
+const SCHEDULED_SCRIPT: OptionTable = { files: { "-f": "shell" }, attached: ["f"] };
+const VIM: OptionTable = { files: { "-S": "script" }, value: ["--cmd", "-c", "-u"] };
 
 const TABLES: Record<string, OptionTable> = {
   shell: { value: SHELL_VALUE_FLAGS, cluster: SHELL_CLUSTER_LETTERS },
@@ -323,15 +345,8 @@ const TABLES: Record<string, OptionTable> = {
   },
   yarn: { value: ["--cwd"] },
   kubectl: {
-    value: KUBECTL_VALUE_FLAGS,
-    switches: [DRY_RUN_MODES, ["--help", "-h"], ["--force"], ["--prune"]],
-    text: ["-l", "--selector", "--field-selector", "-o", "--output", "--field-manager", "--patch", "-p",
-      "--timeout", "--grace-period", "--cascade", "--template", "--pod-selector"],
-    files: {
-      "-f": "read", "--filename": "read", "-k": "read", "--kustomize": "read", "--patch-file": "read",
-      "--certificate-authority": "read", "--client-certificate": "read", "--client-key": "read",
-      "--kuberc": "read", "--profile-output": "write",
-    },
+    ...KUBECTL,
+    subcommands: { set: { ...KUBECTL, subcommands: { env: KUBECTL_SET_ENV } } },
   },
   helm: {
     value: HELM_VALUE_FLAGS,
@@ -372,21 +387,19 @@ const TABLES: Record<string, OptionTable> = {
   egrep: { value: PATTERN_VALUE_FLAGS, attached: ["e", "f"] },
   rg: { value: PATTERN_VALUE_FLAGS, attached: ["e", "f"] },
   ag: { value: PATTERN_VALUE_FLAGS, attached: ["e", "f"] },
-  // The awk family takes its script from `-f`; `gawk`/`mawk`/`nawk` are the
-  // same syntax, and without these entries the named file is unreadable.
-  awk: { value: ["-f", "--file"], attached: ["f"] },
-  gawk: { value: ["-f", "--file"], attached: ["f"] },
-  mawk: { value: ["-f", "--file"], attached: ["f"] },
-  nawk: { value: ["-f", "--file"], attached: ["f"] },
-  // `at -f file` and `batch -f file` hand the file to a shell; without the
-  // entry the file is neither read nor recorded.
-  at: { value: ["-f"], attached: ["f"] },
-  batch: { value: ["-f"], attached: ["f"] },
-  // The editor runs the script `-S` names.
-  vim: { value: ["-S", "--cmd", "-c", "-u"] },
-  nvim: { value: ["-S", "--cmd", "-c", "-u"] },
+  awk: {
+    files: SCRIPT_FILES,
+    text: ["-v", "--assign", "-F", "--field-separator", "-e", "--source"],
+    attached: ["f", "v", "F", "e"],
+  },
+  at: SCHEDULED_SCRIPT,
+  batch: SCHEDULED_SCRIPT,
+  crontab: { text: ["-u"], attached: ["u"] },
+  vim: VIM,
+  nvim: VIM,
   sed: {
-    value: ["-e", "-f", "--expression", "--file"],
+    files: SCRIPT_FILES,
+    text: ["-e", "--expression"],
     attached: ["e", "f", "i"],
     cluster: ["e", "f"],
   },

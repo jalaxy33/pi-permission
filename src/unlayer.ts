@@ -12,7 +12,7 @@
  * runtime, so they stay whole and remain a reason to ask.
  */
 
-import { stripPrefixes } from "./prefixes";
+import { wrappedCommandIndex } from "./prefixes";
 
 /** Segments that never carry a command of their own. */
 const SKIP_WORDS = new Set(["for", "in", "case", "fi", "done", "esac", "}"]);
@@ -26,23 +26,19 @@ const PREFIX_WORDS = new Set(["then", "do", "else", "elif", "if", "while", "unti
  * as an operand.
  */
 export function unlayer(argv: string[]): string[] | undefined {
-  let current = argv;
-
-  for (let step = 0; step < 4; step += 1) {
-    const head = current[0];
-    if (head === undefined) return current;
+  // Every step consumes a keyword or at least one wrapper word. Keep an
+  // untouched suffix so word metadata still lines up with the original argv.
+  let start = 0;
+  while (start < argv.length) {
+    const head = argv[start];
     if (SKIP_WORDS.has(head)) return undefined;
     if (PREFIX_WORDS.has(head)) {
-      current = current.slice(1);
+      start++;
       continue;
     }
-    const stripped = stripPrefixes(current);
-    if (stripped !== current && stripped.length > 0) {
-      current = stripped;
-      continue;
-    }
-    return current;
+    const inner = wrappedCommandIndex(argv, start);
+    if (inner === undefined) break;
+    start = inner;
   }
-
-  return current;
+  return start ? argv.slice(start) : argv;
 }

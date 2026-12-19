@@ -113,6 +113,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["program"],
+      "dependentRequired": { "ignoreArgRegex": ["argvRegex"] },
       "properties": {
         "program": {
           "description": "Program name(s); `*` wildcard allowed (e.g. mkfs.*).",
@@ -133,6 +134,11 @@
           },
           "minItems": 1
         },
+        "unlessPrefix": {
+          "description": "Exclude a literal program name followed by one or more leading positional words, after known options.",
+          "type": "array", "minItems": 1,
+          "items": { "type": "array", "minItems": 2, "items": { "type": "string", "pattern": "\\S" } }
+        },
         "anyFlag": { "type": "array", "items": { "type": "string", "pattern": "\\S" }, "minItems": 1 },
         "allFlags": { "type": "array", "items": { "type": "string", "pattern": "\\S" }, "minItems": 1 },
         "unlessFlag": { "type": "array", "items": { "type": "string", "pattern": "\\S" }, "minItems": 1 },
@@ -146,6 +152,11 @@
           "additionalProperties": false,
           "properties": { "min": { "type": "integer", "minimum": 0 }, "max": { "type": "integer", "minimum": 0 } },
           "minProperties": 1
+        },
+        "ignoreArgRegex": {
+          "description": "Mask arguments matching this entire pattern for this rule's argvRegex only.",
+          "type": "string",
+          "pattern": "\\S"
         },
         "argvRegex": {
           "description": "Regex over the joined argv of one simple command, with a built word written `$(…)`. A command in which the shell builds a word never matches: the text has a hole in it, and the loss is a `runtime-word` fact.",

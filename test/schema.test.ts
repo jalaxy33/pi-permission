@@ -58,6 +58,13 @@ describe("schema", () => {
     }
     const examples = { match: ["git"], unknown: ["$CMD"] };
     expect(validate({ commands: [{ ...rule, examples }] })).toBe(true);
+    for (const when of [
+      { program: "git", ignoreArgRegex: "demo" },
+      { program: "git", argvRegex: "demo", ignoreArgRegex: "" },
+    ]) expect(validate({ commands: [{ ...rule, when, examples }] })).toBe(false);
+    for (const unlessPrefix of [[], ["git", "status"], [["git"]], [["git", ""]]]) {
+      expect(validate({ commands: [{ ...rule, when: { ...rule.when, unlessPrefix }, examples }] })).toBe(false);
+    }
     for (const unlessOnlyFlag of [true, "--help", [], [""]]) {
       expect(validate({ commands: [{ ...rule, when: { ...rule.when, unlessOnlyFlag }, examples }] })).toBe(false);
     }
@@ -76,22 +83,24 @@ describe("schema", () => {
   });
 
   test("runtime field lists match the schema", () => {
-    const keys = (value: { properties?: object }) => Object.keys(value.properties ?? {}).sort();
-    expect([...FIELDS.config].sort()).toEqual(Object.keys(schema.properties).sort());
-    expect([...FIELDS.enabled].sort()).toEqual(keys(schema.properties.enabled));
-    expect([...FIELDS.outside].sort()).toEqual(keys(schema.$defs.outsideCwd));
-    expect([...FIELDS.defaults].sort()).toEqual(keys(schema.$defs.defaultPermission));
-    expect([...FIELDS.commands].sort()).toEqual(keys(schema.$defs.commandCondition));
-    expect([...FIELDS.rule].sort()).toEqual(keys(schema.$defs.commandRule));
-    expect([...FIELDS.paths].sort()).toEqual(keys(schema.$defs.pathCondition));
-    expect([...FIELDS.pathRule].sort()).toEqual(keys(schema.$defs.pathRule));
-    expect([...FIELDS.facts].sort()).toEqual(keys(schema.$defs.factCondition));
-    expect([...FIELDS.factRule].sort()).toEqual(keys(schema.$defs.factRule));
-    expect([...FACT_KINDS].sort()).toEqual([...(schema.$defs.factCondition.properties.fact.enum as string[])].sort());
-    expect([...FIELDS.ruleset].sort()).toEqual(keys(schema.$defs.ruleSet));
-    expect([...FIELDS.preset].sort()).toEqual(keys(schema.$defs.preset));
-    expect([...FIELDS.includeEntry].sort()).toEqual(keys(schema.$defs.includeEntryObject));
-    expect([...FIELDS.includeChanges].sort()).toEqual(keys(schema.$defs.includeChanges));
+    function check(fields: readonly string[], schema: { properties?: object }) {
+      expect([...fields].sort()).toEqual(Object.keys(schema.properties ?? {}).sort());
+    }
+    check(FIELDS.config, schema);
+    check(FIELDS.enabled, schema.properties.enabled);
+    check(FIELDS.outside, schema.$defs.outsideCwd);
+    check(FIELDS.defaults, schema.$defs.defaultPermission);
+    check(FIELDS.commands, schema.$defs.commandCondition);
+    check(FIELDS.rule, schema.$defs.commandRule);
+    check(FIELDS.paths, schema.$defs.pathCondition);
+    check(FIELDS.pathRule, schema.$defs.pathRule);
+    check(FIELDS.facts, schema.$defs.factCondition);
+    check(FIELDS.factRule, schema.$defs.factRule);
+    check(FIELDS.ruleset, schema.$defs.ruleSet);
+    check(FIELDS.preset, schema.$defs.preset);
+    check(FIELDS.includeEntry, schema.$defs.includeEntryObject);
+    check(FIELDS.includeChanges, schema.$defs.includeChanges);
+    expect([...FACT_KINDS].sort()).toEqual([...schema.$defs.factCondition.properties.fact.enum].sort());
   });
 
   test("rejects typos and wrong values", () => {

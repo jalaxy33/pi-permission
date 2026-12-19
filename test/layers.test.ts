@@ -1,12 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { decide } from "../src/decide";
 import { evaluate } from "../src/gate";
-import { cleanup, workspace } from "./support";
+import { allRulesets, cleanup, onlyRulesets, workspace } from "./support";
 
 const item = workspace("pi-permission-layers-");
 afterAll(() => cleanup(item));
 
-item.config({ preset: "paranoid" });
+item.config(allRulesets);
 const config = item.load();
 
 function run(command: string) {
@@ -27,7 +27,7 @@ describe("wrappers are peeled, so the inner command decides", () => {
     ["stdbuf -o 0 ls", "allow"],
     ["command -p ls", "allow"],
     ["env FOO=1 ls", "allow"],
-  ])("%s -> %s", (command, expected) => {
+  ] as const)("%s -> %s", (command, expected) => {
     expect(action(command)).toBe(expected);
   });
 
@@ -45,8 +45,29 @@ describe("wrappers are peeled, so the inner command decides", () => {
     expect(run(command).action).toBe("ask");
   });
 
+  test("assignments and nested wrappers preserve the inner command and its default", () => {
+    const ws = workspace("pi-permission-wrapped-");
+    try {
+      ws.config(onlyRulesets("record"));
+      const record = ws.load();
+      for (const prefix of [
+        "LANG=C timeout 5", "X=1 Y=2 env Z=3", "LANG=C command -p", "LC_ALL=C nice -n 5",
+        "LANG=C nohup", "LANG=C setsid -f", "LANG=C stdbuf -oL", "nice ".repeat(10),
+      ]) {
+        const commit = `${prefix} git commit -m demo`;
+        expect(evaluate(record, "bash", { command: commit }, ws.project).kind, commit).toBe("prompt");
+        const status = `${prefix} git status`;
+        expect(run(status).action, status).toBe("allow");
+        expect(decide(status, config.commands, "deny"), status).toMatchObject({ action: "deny", matched: false });
+      }
+    } finally {
+      cleanup(ws);
+    }
+  });
+
   test("a shape the table does not cover stays a wrapper question", () => {
     expect(run("env -i ls").action).toBe("ask");
+    expect(run("LANG=C timeout -v 5 ls").action).toBe("ask");
     for (const command of ["env -S 'echo hi'", "env -S'echo hi'", "env --split-string='echo hi'"]) {
       expect([command, action(command)]).toEqual([command, "ask"]);
     }
@@ -68,7 +89,8 @@ describe("wrappers are peeled, so the inner command decides", () => {
   test("a wrapper shape the table does not peel falls back to the wrapper rule", () => {
     expect(run("time -o /tmp/x git push").action).toBe("ask");
     expect(run("timeout 5").action).toBe("ask");
-  });});
+  });
+});
 
 describe("shell keywords", () => {
   test.each([
@@ -93,6 +115,13 @@ describe("unresolved variables keep their basename", () => {
   // Secrets are path rules, so these go through the gate, not decide().
   const gate = (command: string) =>
     evaluate(config, "bash", { command }, item.project).kind;
+
+  test("file operands and shell scripts use the directory reached before a wrapped call", () => {
+    item.file("sub/job.sh", "git commit -m demo");
+    expect(gate("LANG=C nice git tag -F.env v1")).toBe("block");
+    const result = evaluate(config, "bash", { command: "cd sub && LANG=C timeout 5 bash job.sh" }, item.project);
+    expect(result).toMatchObject({ kind: "prompt", reason: "creates a commit" });
+  });
 
   test("a secret behind a variable still matches", () => {
     expect(gate(`cat "$HOME/.ssh/id_rsa"`)).toBe("block");

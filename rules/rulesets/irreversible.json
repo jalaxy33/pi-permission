@@ -44,7 +44,9 @@
           "git update-ref refs/heads/topic HEAD",
           "git update-ref -m -d refs/heads/topic HEAD",
           "git update-ref -mdelete refs/heads/topic HEAD",
-          "git update-ref -d --help"
+          "git update-ref -d --help",
+          "git tag -d v1",
+          "git update-ref -d -h"
         ]
       }
     },
@@ -60,8 +62,13 @@
       "reason": "removes the recovery log",
       "terminate": true,
       "examples": {
-        "match": ["git reflog expire --all"],
-        "noMatch": ["git reflog expire --all --dry-run", "git reflog expire --help", "git reflog delete -h"]
+        "match": ["git reflog expire --all", "git reflog delete HEAD@{1}", "git reflog drop refs/heads/topic"],
+        "noMatch": [
+          "git reflog expire --all --dry-run",
+          "git reflog expire --help",
+          "git reflog delete -h",
+          "git reflog delete -n HEAD@{1}"
+        ]
       }
     },
     {
@@ -76,8 +83,14 @@
       "reason": "drops unreachable objects for good",
       "terminate": true,
       "examples": {
-        "match": ["git gc --prune=now"],
-        "noMatch": ["git gc --prune=never", "git gc --prune=now --help"]
+        "match": ["git gc --prune=now", "git gc --prune=0", "git gc --prune=all"],
+        "noMatch": [
+          "git gc --prune=never",
+          "git gc --prune=now --help",
+          "git gc --prune=2.weeks.ago",
+          "git gc --prune=now -h"
+        ],
+        "unknown": ["git $(printf gc) --prune=now"]
       }
     },
     {
@@ -122,7 +135,8 @@
           "wipefs -a fixture.img",
           "wipefs -o 0x100 fixture.img",
           "wipefs --offset=512 fixture.img",
-          "wipefs -a --backup fixture.img"
+          "wipefs -a --backup fixture.img",
+          "wipefs --all fixture.img"
         ],
         "noMatch": [
           "lsblk fixture.img",
@@ -130,7 +144,10 @@
           "wipefs --json fixture.img",
           "wipefs -a --no-act fixture.img",
           "wipefs -na fixture.img",
-          "wipefs -a --help"
+          "wipefs -a --help",
+          "wipefs -a --version",
+          "wipefs --all -h",
+          "wipefs -a -V"
         ]
       }
     },
@@ -141,7 +158,13 @@
       "reason": "block device discard",
       "examples": {
         "match": ["blkdiscard /dev/example"],
-        "noMatch": ["blkid fixture.img", "blkdiscard --version", "blkdiscard --help"]
+        "noMatch": [
+          "blkid fixture.img",
+          "blkdiscard --version",
+          "blkdiscard --help",
+          "blkdiscard -h",
+          "blkdiscard -V"
+        ]
       }
     },
     {
@@ -152,7 +175,21 @@
       },
       "action": "ask",
       "reason": "disk partitioning",
-      "examples": { "match": ["fdisk fixture.img"], "noMatch": ["fdisk -l fixture.img"] }
+      "examples": {
+        "match": ["fdisk fixture.img"],
+        "noMatch": [
+          "fdisk -l fixture.img",
+          "fdisk -x fixture.img",
+          "fdisk --getsz fixture.img",
+          "fdisk --version",
+          "fdisk --list fixture.img",
+          "fdisk --list-details fixture.img",
+          "fdisk -s fixture.img",
+          "fdisk -h",
+          "fdisk --help",
+          "fdisk -V"
+        ]
+      }
     },
     {
       "id": "disk-partition",
@@ -164,7 +201,15 @@
       "reason": "disk partitioning",
       "examples": {
         "match": ["cfdisk fixture.img"],
-        "noMatch": ["lsblk --list", "cfdisk --version", "cfdisk --help", "cfdisk -r fixture.img"]
+        "noMatch": [
+          "lsblk --list",
+          "cfdisk --version",
+          "cfdisk --help",
+          "cfdisk -r fixture.img",
+          "cfdisk -h",
+          "cfdisk -V",
+          "cfdisk --read-only fixture.img"
+        ]
       }
     },
     {
@@ -174,7 +219,7 @@
       "reason": "disk partitioning",
       "examples": {
         "match": ["sgdisk --zap-all fixture.img"],
-        "noMatch": ["lsblk --list", "sgdisk --version", "sgdisk --help"]
+        "noMatch": ["lsblk --list", "sgdisk --version", "sgdisk --help", "sgdisk -?", "sgdisk -V"]
       }
     },
     {
@@ -218,7 +263,28 @@
       "reason": "disk partitioning",
       "examples": {
         "match": ["sfdisk fixture.img", "sfdisk --delete fixture.img 1"],
-        "noMatch": ["sfdisk -l", "sfdisk --dump fixture.img", "sfdisk -J fixture.img"]
+        "noMatch": [
+          "sfdisk -l",
+          "sfdisk --dump fixture.img",
+          "sfdisk -J fixture.img",
+          "sfdisk --show-geometry fixture.img",
+          "sfdisk --list-free fixture.img",
+          "sfdisk --show-size fixture.img",
+          "sfdisk --list-types",
+          "sfdisk --verify fixture.img",
+          "sfdisk --version",
+          "sfdisk -d fixture.img",
+          "sfdisk --json fixture.img",
+          "sfdisk -g fixture.img",
+          "sfdisk --list fixture.img",
+          "sfdisk -F fixture.img",
+          "sfdisk -s fixture.img",
+          "sfdisk -T",
+          "sfdisk -V fixture.img",
+          "sfdisk -h",
+          "sfdisk --help",
+          "sfdisk -v"
+        ]
       }
     },
     {
@@ -226,7 +292,10 @@
       "when": { "program": "parted", "unlessFlag": ["-l", "--list", "-h", "--help", "-v", "--version"] },
       "action": "ask",
       "reason": "disk partitioning",
-      "examples": { "match": ["parted fixture.img mklabel gpt"], "noMatch": ["parted --list"] }
+      "examples": {
+        "match": ["parted fixture.img mklabel gpt"],
+        "noMatch": ["parted --list", "parted -l", "parted -h", "parted --help", "parted -v", "parted --version"]
+      }
     }
   ]
 }

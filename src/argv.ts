@@ -1,8 +1,8 @@
 /** Turns the argv of one simple command into the pieces rules match on. */
 
-import { expandOption, readOption, tableOf } from "./options";
+import { expandOption, readOption, tableOf, type FileRole } from "./options";
 import { normalizeProgram } from "./program";
-import { isRuntimeWord, RUNTIME_WORD, visible } from "./tokenize";
+import { isRuntimeWord, RUNTIME_WORD } from "./tokenize";
 
 export interface Args {
   program: string;
@@ -10,7 +10,7 @@ export interface Args {
   positional: string[];
   /** Leading positionals, ending at a separator or with the first unknown word. */
   prefix: string[];
-  files: { path: string; op: "read" | "write" }[];
+  files: { path: string; role: FileRole }[];
   /** Values written as flag=value whose role is unknown. */
   unclassifiedValues: string[];
   /** Flags whose values the shell builds, not unknown positional words. */
@@ -20,8 +20,8 @@ export interface Args {
   flags: Set<string>;
   /** Final literal flag directly after the last positional (or the program). */
   trailingFlag?: string;
-  /** The argv as text, with a runtime word written `$(…)`. */
-  joined: string;
+  /** Preserve word boundaries for rules that inspect argument text. */
+  argv: readonly string[];
   /**
    * Positions of the words the shell builds at runtime. A rule that reads text
    * (`argvRegex`) cannot see across one, so the gate does not match it there.
@@ -29,11 +29,11 @@ export interface Args {
   dynamic: number[];
 }
 
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+export const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 /** Index of the word that names the program; -1 for a line of assignments only. */
-export function programWordIndex(argv: string[]): number {
-  for (let i = 0; i < argv.length; i++) {
+export function programWordIndex(argv: string[], start = 0): number {
+  for (let i = start; i < argv.length; i++) {
     if (!ASSIGNMENT.test(argv[i] as string)) return i;
   }
   return -1;
@@ -123,9 +123,9 @@ export function parseArgs(argv: string[]): Args | undefined {
       const expanded = expandOption(table, token);
       if (table?.switches && readSwitch(table.switches, expanded, flags)) continue;
       const option = readOption(table, expanded);
-      const op = option && table?.files?.[option.flag];
+      const role = option && table?.files?.[option.flag];
       const text = option && table?.text?.includes(option.flag);
-      if (!op && !text) {
+      if (!role && !text) {
         const equals = token.indexOf("=");
         if (equals > 0) unclassifiedValues.push(token.slice(equals + 1));
       }
@@ -142,7 +142,7 @@ export function parseArgs(argv: string[]): Args | undefined {
         if (option.flag.startsWith("--")) flags.add(option.flag.slice(2));
         for (const letter of option.letters) flags.add(letter);
         const value = option.takesWord ? argv[++i] : option.inline;
-        if (op && value !== undefined) files.push({ path: value, op });
+        if (role && value !== undefined) files.push({ path: value, role });
         if (text && value !== undefined && !isRuntimeWord(value)) flags.add(`${option.flag}=${value}`);
         if (option.takesWord && value !== undefined && isRuntimeWord(value)) {
           dynamic.push(i);
@@ -178,7 +178,7 @@ export function parseArgs(argv: string[]): Args | undefined {
     trailingFlag,
     files,
     unclassifiedValues,
-    joined: visible(argv).join(" "),
+    argv,
     dynamic,
     runtimeOptions,
     couldBeFlag,

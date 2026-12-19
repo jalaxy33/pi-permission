@@ -16,13 +16,26 @@
       "id": "sql-drop",
       "when": {
         "program": ["psql", "mysql", "mariadb", "sqlite3"],
-        "argvRegex": "([Dd][Rr][Oo][Pp]|[Tt][Rr][Uu][Nn][Cc][Aa][Tt][Ee])\\s+([Dd][Aa][Tt][Aa][Bb][Aa][Ss][Ee]|[Tt][Aa][Bb][Ll][Ee]|[Ss][Cc][Hh][Ee][Mm][Aa]|[Ii][Nn][Dd][Ee][Xx]|[Kk][Ee][Yy][Ss][Pp][Aa][Cc][Ee])"
+        "argvRegex": "([Dd][Rr][Oo][Pp]|[Tt][Rr][Uu][Nn][Cc][Aa][Tt][Ee])\\s+([Dd][Aa][Tt][Aa][Bb][Aa][Ss][Ee]|[Tt][Aa][Bb][Ll][Ee]|[Ss][Cc][Hh][Ee][Mm][Aa]|[Ii][Nn][Dd][Ee][Xx]|[Kk][Ee][Yy][Ss][Pp][Aa][Cc][Ee])",
+        "ignoreArgRegex": "[ \\t]*[Ss][Ee][Ll][Ee][Cc][Tt][ \\t]+'[^'\\\\$\\r\\n]*'[ \\t]*(?:;[ \\t]*)?"
       },
       "action": "ask",
       "reason": "drops or truncates database objects",
       "examples": {
-        "match": ["sqlite3 example.db \"DROP TABLE sample;\"", "psql db -c \"TRUNCATE TABLE notes\""],
-        "noMatch": ["sqlite3 example.db \"SELECT * FROM sample;\""]
+        "match": [
+          "sqlite3 example.db \"DROP TABLE sample;\"",
+          "psql db -c \"TRUNCATE TABLE notes\"",
+          "psql -c \"SELECT 'DROP TABLE demo'; TRUNCATE TABLE audit_log\"",
+          "psql -c \"SELECT 'TRUNCATE TABLE notes'\" -c 'DROP TABLE foo'",
+          "mysql -e \"DROP TABLE old; SELECT 'DROP TABLE demo'\"",
+          "mariadb -e \"DROP TABLE sample\""
+        ],
+        "noMatch": [
+          "sqlite3 example.db \"SELECT * FROM sample;\"",
+          "psql -c \"SELECT 'DROP TABLE demo'\"",
+          "mysql -e \"select 'TRUNCATE TABLE notes';\"",
+          "sqlite3 example.db \"SELECT 'DROP TABLE demo';\""
+        ]
       }
     },
     {
@@ -52,7 +65,13 @@
       "reason": "drops or recreates the database",
       "examples": {
         "match": ["sqlx database drop", "sqlx db drop", "sqlx database reset", "sqlx db reset"],
-        "noMatch": ["sqlx database create", "sqlx db setup", "sqlx database drop --help", "sqlx migrate run"]
+        "noMatch": [
+          "sqlx database create",
+          "sqlx db setup",
+          "sqlx database drop --help",
+          "sqlx migrate run",
+          "sqlx db reset -h"
+        ]
       }
     },
     {
@@ -62,7 +81,7 @@
       "reason": "resets the database or schema",
       "examples": {
         "match": ["prisma migrate reset", "prisma migrate reset --force"],
-        "noMatch": ["prisma migrate deploy", "prisma migrate reset --help"]
+        "noMatch": ["prisma migrate deploy", "prisma migrate reset --help", "prisma migrate reset -h"]
       }
     },
     {
@@ -80,8 +99,11 @@
         "noMatch": [
           "prisma db push",
           "prisma db push --schema --force-reset",
-          "prisma db push --force-reset --help"
-        ]
+          "prisma db push --force-reset --help",
+          "prisma migrate status",
+          "prisma db push --force-reset -h"
+        ],
+        "unknown": ["prisma db $(printf push) --force-reset"]
       }
     },
     {
@@ -89,6 +111,7 @@
       "when": {
         "program": ["rails", "rake"],
         "args": ["db:drop", "db:drop:all", "db:reset", "db:migrate:reset"],
+        "unlessPrefix": [["rails", "routes"], ["rails", "runner"], ["rails", "r"]],
         "unlessFlag": ["-T", "--tasks", "-D", "--describe", "-P", "--prereqs", "-n", "--dry-run", "-h", "--help"]
       },
       "action": "ask",
@@ -99,14 +122,27 @@
           "bin/rails db:reset",
           "rake db:drop:all",
           "rails db:migrate:reset",
-          "rake db:drop db:setup"
+          "rake db:drop db:setup",
+          "rake routes db:drop",
+          "rails db:migrate db:reset"
         ],
         "noMatch": [
           "rails db:setup",
           "rails db:migrate",
           "rake -T db:reset",
           "rake --dry-run db:drop",
-          "rake -f db:drop status"
+          "rake -f db:drop status",
+          "rails routes -g db:drop",
+          "bin/rails runner 'puts ARGV[0]' db:reset",
+          "rails r 'puts ARGV[0]' db:drop",
+          "rake --describe db:drop",
+          "rake --prereqs db:reset",
+          "rake --tasks db:reset",
+          "rake -D db:drop",
+          "rake -P db:reset",
+          "rake -n db:reset",
+          "rails db:drop -h",
+          "rails db:drop --help"
         ]
       }
     },
@@ -115,7 +151,10 @@
       "when": { "program": "flyway", "subcommand": ["clean"], "unlessOnlyFlag": ["-help", "--help"] },
       "action": "ask",
       "reason": "drops all objects in the configured schemas",
-      "examples": { "match": ["flyway clean"], "noMatch": ["flyway migrate", "flyway clean -help"] }
+      "examples": {
+        "match": ["flyway clean"],
+        "noMatch": ["flyway migrate", "flyway clean -help", "flyway clean --help"]
+      }
     }
   ]
 }

@@ -11,7 +11,7 @@ import { collectTargets } from "./ops";
 import { checkOutside } from "./outside";
 import { expandTilde, formatTarget, matchPath, resolveCandidate } from "./paths";
 import { scriptHash } from "./scripts";
-import type { PathOp, PathTarget, ResolvedConfig, Trace } from "./types";
+import type { FactKind, PathOp, PathTarget, ResolvedConfig, Trace } from "./types";
 
 export const GATED_TOOLS = new Set(["bash", "powershell"]);
 
@@ -85,6 +85,12 @@ function toolTargets(
   return { paths: collectTargets(commands, cwd), label: command, commands };
 }
 
+const PATH_FACTS = { unresolved: "path-variable", unclassified: "option-path" } as const;
+
+export function factScope(fact: FactKind): keyof ResolvedConfig["enabled"] {
+  return Object.values(PATH_FACTS).some((value) => value === fact) ? "paths" : "commands";
+}
+
 interface PathAsk {
   target: PathTarget;
   reason: string;
@@ -104,8 +110,8 @@ function decidePaths(
 
   const fallback = config.defaultPermission.paths;
   for (const target of targets) {
-    const fact = target.unresolved ? "path-variable" : target.unclassified ? "option-path" : undefined;
-    const recorded = fact && decideFact(config.facts, fact, target.path, trace, fallback, "paths");
+    const fact = target.unresolved ? PATH_FACTS.unresolved : target.unclassified ? PATH_FACTS.unclassified : undefined;
+    const recorded = fact && decideFact(config.facts, fact, target.path, trace, "paths");
     if (recorded?.action === "deny") {
       denyReasons.push(...recorded.reasons);
       continue;
@@ -150,7 +156,7 @@ function decidePaths(
     }
 
     const path = target.unresolved || target.basenameOnly ? target.path : resolveCandidate(target.path, cwd).abs;
-    if (!fact) trace?.({ where: "paths", action: fallback, source: { kind: "default", scope: "paths" }, subject: path });
+    trace?.({ where: "paths", action: fallback, source: { kind: "default", scope: "paths" }, subject: path });
     if (fallback === "allow") continue;
     const reason = `no path rule allows ${target.op} ${path}`;
     if (fallback === "deny") {
@@ -197,7 +203,8 @@ export function evaluate(
     // An unparsed shell is a command fact, not a path check.
     if (!config.enabled.commands) return { kind: "allow" };
     const fallback = config.defaultPermission.commands;
-    const verdict = decideFact(config.facts, "unparsed-tool", scriptHash(command), trace, fallback);
+    const verdict = decideFact(config.facts, "unparsed-tool", scriptHash(command), trace);
+    if (!verdict) trace?.({ where: "command", action: fallback, source: { kind: "default", scope: "commands" }, subject: toolName });
     const action = verdict?.action ?? fallback;
     if (action === "allow") return { kind: "allow" };
     const reason = verdict?.reasons.join("; ") ?? `no rule covers this shell; defaultPermission.commands is ${fallback}`;

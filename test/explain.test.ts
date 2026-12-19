@@ -2,12 +2,12 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { explain, formatExplanation, promptDetail, sourceLabel } from "../src/explain";
 import { evaluate } from "../src/gate";
-import { cleanup, workspace } from "./support";
+import { allRulesets, cleanup, workspace } from "./support";
 
 const item = workspace("pi-permission-explain-");
 afterAll(() => cleanup(item));
 
-item.config({ preset: "paranoid" });
+item.config(allRulesets);
 item.file("deploy.sh", "git push\n");
 const config = item.load();
 
@@ -39,7 +39,7 @@ describe("explain explains the decision it reports", () => {
 
   test("the composition is the loaded config", () => {
     const explanation = explain(config, "bash", { command: "ls" }, item.project);
-    expect(explanation.composition.preset).toEqual({ name: "paranoid", level: 4 });
+    expect(explanation.composition.preset).toEqual(config.preset);
     expect(explanation.composition.commands).toEqual({
       deny: config.commands.deny.length,
       ask: config.commands.ask.length,
@@ -49,8 +49,27 @@ describe("explain explains the decision it reports", () => {
     expect(explanation.composition.rulesets.map((entry) => entry.id)).toEqual(config.rulesets.map((entry) => entry.id));
   });
 
+  test("a disabled check and an independent outside policy are visible even without a trace", () => {
+    const settings = {
+      ...config,
+      enabled: { commands: false, paths: true },
+      defaultPermission: { commands: "deny", paths: "allow" } as const,
+      outside: { mode: "block" as const, allow: [] },
+    };
+    const command = "git commit -m demo";
+    const result = explain(settings, "bash", { command }, item.project);
+    expect(result.verdict).toBe("allow");
+    expect(result.trace).toEqual([]);
+    expect(result.composition).toMatchObject({
+      enabled: settings.enabled, defaultPermission: settings.defaultPermission,
+      outsideCwd: { mode: "block", allowPaths: [] },
+    });
+    expect(formatExplanation(result, command)).toContain("checks: commands=off, paths=on, outsideCwd=block");
+    expect(formatExplanation(result, command)).toContain("outsideCwd.allowPaths: none");
+  });
+
   test("two calls of the same program keep separate targets even when the flat path list is identical", () => {
-    const remove = (name: string) => ({ op: "delete", path: join(item.project, name) });
+    const remove = (name: string) => ({ op: "delete" as const, path: join(item.project, name) });
     for (const [command, first, second] of [
       ["rm -r -- cache logs && rm -- notes", ["cache", "logs"], ["notes"]],
       ["rm -r -- cache && rm -- logs notes", ["cache"], ["logs", "notes"]],
@@ -126,6 +145,17 @@ describe("explain explains the decision it reports", () => {
     expect(result.trace.find((entry) => entry.subject === "rm")?.targets).toHaveLength(6);
   });
 
+  test("an unread fact does not claim a refusal when a command rule already decides", () => {
+    const command = "docker exec web app --help";
+    const result = explain({ ...config, defaultPermission: { commands: "deny", paths: "allow" } }, "bash", { command }, item.project);
+    expect(result.verdict).toBe("prompt");
+    expect(result.trace).toContainEqual(expect.objectContaining({
+      source: { kind: "fact", fact: "runner-operand" }, action: null,
+    }));
+    expect(result.trace.map((entry) => entry.action)).not.toContain("deny");
+    expect(formatExplanation(result, command)).toContain("unread fact:runner-operand");
+  });
+
   test("a prompt carries the trace that led to it", () => {
     const explanation = explain(config, "bash", { command: "git push" }, item.project);
     expect(explanation.verdict).toBe("prompt");
@@ -138,7 +168,8 @@ describe("explain explains the decision it reports", () => {
     const text = formatExplanation(explanation, "git push");
     expect(text).toContain("PROMPT");
     expect(text).toContain("rule:ask:git-push");
-    expect(text).toContain("preset paranoid (level 4)");
+    const preset = config.preset;
+    expect(text).toContain(preset ? `preset ${preset.name} (level ${preset.level})` : "preset none");
   });
 });
 

@@ -12,7 +12,7 @@
       "action": "ask",
       "reason": "recursive delete",
       "examples": {
-        "match": ["rm -r build", "rm -r -- --help"],
+        "match": ["rm -r build", "rm -r -- --help", "rm -R build", "rm --recursive cache"],
         "noMatch": ["rm notes.txt", "rm -rf --help", "rm --recursive --version"],
         "unknown": ["rm $(printf -- -r) cache"]
       }
@@ -78,7 +78,8 @@
           "rsync --delete-excluded src/ dst/",
           "rsync --delete-missing-args src dst/",
           "rsync --exclude -n --delete src/ dst/",
-          "rsync -e ssh --delete src/ dst/"
+          "rsync -e ssh --delete src/ dst/",
+          "rsync -a --delete-after src/ dst/"
         ],
         "noMatch": [
           "rsync -a src/ dst/",
@@ -100,7 +101,8 @@
       "reason": "discards uncommitted work",
       "examples": {
         "match": ["git reset --hard HEAD"],
-        "noMatch": ["git reset --soft HEAD", "git reset --hard --help"]
+        "noMatch": ["git reset --soft HEAD", "git reset --hard --help", "git show HEAD", "git reset --hard -h"],
+        "unknown": ["git $(printf reset) --hard HEAD"]
       }
     },
     {
@@ -126,7 +128,14 @@
           "git checkout -p -- notes.txt",
           "git checkout main --",
           "git checkout -b topic",
-          "git checkout --help"
+          "git checkout --help",
+          "git diff checkout -- src",
+          "git checkout --patch -- notes.txt",
+          "git checkout -f -- notes.txt",
+          "git checkout --force -- notes.txt",
+          "git checkout --pathspec-from-file \"$(printf paths)\"",
+          "git checkout -h -- notes.txt",
+          "git checkout --help -- notes.txt"
         ]
       }
     },
@@ -152,7 +161,13 @@
           "git restore -p notes.txt",
           "git restore -W notes.txt",
           "git restore --help",
-          "git restore -p ."
+          "git restore -p .",
+          "git status",
+          "git restore --worktree notes.txt",
+          "git restore --patch .",
+          "git restore -h",
+          "git restore --staged --no-worktree notes.txt",
+          "git restore --no-worktree notes.txt"
         ]
       }
     },
@@ -177,7 +192,11 @@
           "git restore --staged .",
           "git restore -SW --no-worktree .",
           "git restore -Wp .",
-          "git restore --worktree --no-worktree --staged file"
+          "git restore --worktree --no-worktree --staged file",
+          "git diff -W src/a.ts",
+          "git restore --worktree --patch .",
+          "git restore --worktree --help",
+          "git restore -W -h"
         ]
       }
     },
@@ -195,9 +214,19 @@
         "match": [
           "git checkout -f main",
           "git checkout -qf main",
-          "git checkout --pathspec-from-file=paths.txt"
+          "git checkout --pathspec-from-file=paths.txt",
+          "git checkout --force main"
         ],
-        "noMatch": ["git checkout -f --no-force main", "git checkout -b feature", "git checkout main --"]
+        "noMatch": [
+          "git checkout -f --no-force main",
+          "git checkout -b feature",
+          "git checkout main --",
+          "git fetch -f origin",
+          "git checkout --force --help",
+          "git checkout --force -p -- notes.txt",
+          "git checkout -f --patch -- notes.txt",
+          "git checkout -f -h"
+        ]
       }
     },
     {
@@ -212,7 +241,14 @@
       "reason": "deletes untracked files",
       "examples": {
         "match": ["git clean -fd", "git clean --force", "git clean -f -e --help"],
-        "noMatch": ["git clean -nfd", "git clean -f --help"]
+        "noMatch": [
+          "git clean -nfd",
+          "git clean -f --help",
+          "git clean",
+          "git checkout -f main",
+          "git clean -f --dry-run",
+          "git clean -f -h"
+        ]
       }
     },
     {
@@ -225,7 +261,7 @@
       "action": "ask",
       "reason": "deletes a stash",
       "examples": {
-        "match": ["git stash drop"],
+        "match": ["git stash drop", "git stash clear"],
         "noMatch": ["git stash push -m drop", "git stash drop --help", "git stash clear -h"],
         "unknown": ["git stash $(printf drop)"]
       }
@@ -241,7 +277,7 @@
       "reason": "removes a worktree",
       "examples": {
         "match": ["git worktree remove old-folder"],
-        "noMatch": ["git worktree list", "git worktree remove --help"]
+        "noMatch": ["git worktree list", "git worktree remove --help", "git worktree remove -h"]
       }
     }
   ]

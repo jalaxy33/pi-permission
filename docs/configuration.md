@@ -126,13 +126,17 @@ Only `paranoid` includes `unreadable`, `dynamic-exec` and `runtime-args`. To kee
 
 Use `"unreadable"` without a removal to include the script-file check. Add `remote-exec` on `minimal` to check remote execution.
 
-- `dynamic-exec` asks about wrappers the gate cannot peel. `env FOO=1 ls`, `time make` and `command ls` are judged by the inner command. `env` and `env -i` without operands and name queries (`command -v`, `command -V`) fall to `defaultPermission.commands` unless another rule matches. `env -S` and `env --split-string` can carry a command in the option itself and still ask.
+- `dynamic-exec` asks about wrappers the gate cannot peel. `env FOO=1 ls`, `time make` and `command ls` are judged by the inner command. This also holds through nested wrappers and leading assignments: `LANG=C timeout 5 git commit` is still a commit. `env` and `env -i` without operands and name queries (`command -v`, `command -V`) fall to `defaultPermission.commands` unless another rule matches. `env -S` and `env --split-string` can carry a command in the option itself and still ask.
 - `remote-exec` asks when the command runs elsewhere: `ssh`, `docker exec`, `kubectl exec`, `docker compose run`.
 - `runtime-args` asks when the arguments are built at runtime: `xargs`, `find -exec`. A runner's operand (`npx demo`, `make`, `npm run build`, `docker run image`) is recorded as `runner-operand`. Without a matching rule the command default applies.
 
 ### Queries and forwarded arguments
 
 The gate does not record `runner-operand` for a runner's own help, a script listing such as `npm run`, or a Compose dry run. `docker exec --help` asks Docker for help. `docker exec web app --help` runs an application and passes it the flag. The same distinction applies to `bun x --help` versus `bun x tsc --help`.
+
+The Rails checks distinguish task lists (`rake routes db:drop`) from filter text (`rails routes -g db:drop`) and arguments passed to `rails runner` or `rails r` (recorded as `runner-operand`). `kubectl apply view-last-applied` reads an annotation; `kubectl apply -f view-last-applied` applies a file.
+
+The SQL and awk rules ignore a complete argument that only prints a simple string, such as `SELECT 'DROP TABLE demo'` or `BEGIN {print "system("}`. They still check additional statements and other arguments. Escapes, expressions and more complex syntax may still prompt; the gate does not parse either language.
 
 There is no general permission for queries. Custom rules, nested commands, redirections, path checks and the defaults still apply. Even a preview can run code: `make -n` can run recursive builds and `npm publish --dry-run` can run lifecycle scripts.
 
@@ -178,6 +182,8 @@ Select by effect, not by CLI. `cautious` includes `database` and `infra`; `paran
 
 `kubectl-delete-on-update` covers updates that can remove resources. `--force-conflicts` does not mean `--force`. The final switch value counts: `kubectl replace --force=false` is an ordinary update (`kubectl-update`). A kubectl or Helm dry run is distinct from `--dry-run=false` or `--dry-run=none`. Server-side previews can still contact the cluster.
 
+Within `deploy`, `kubectl-set-env` handles `kubectl set env` separately from `kubectl-change`. Only that subcommand treats `--list` as a preview. A final `--list=false` restores the update check. If you removed or replaced `kubectl-change` to cover all `set` operations, review `kubectl-set-env` too.
+
 Other rules and defaults still apply. For example, `python manage.py migrate` can match both a migration and an unread script. `--plan` skips the migration rule only. With `migrate` alone the gate can ask about the migration without asking about every Python script.
 
 ## Rule declarations
@@ -222,12 +228,17 @@ From the source checkout:
 ```sh
 bun run audit
 bun run audit --failed
+bun run audit --conditions
 bun run audit --ruleset bulk-delete
 bun run audit --rule git-push --json
 bun run audit --file /path/to/permission.json
 ```
 
 By default the audit reads the shipped index, not the user's config. `--file` reads direct declarations and named rulesets in that file, not inherited presets or user overrides. It tests declarations individually, not the final verdict. Examples are parsed, never executed. Script files are treated as unavailable. Path checks use the working directory and its filesystem. Failures and empty selections exit nonzero. `bun test` also checks preset membership, actions, precedence and defaults. Each shipped rule needs at least one positive example whose protection disappears when that rule is removed from its own ruleset. Independent rulesets may still cover the same input.
+
+`--conditions` reruns a passing command rule’s examples after removing one optional condition at a time. For example, `git add -fn build.log` checks the dry run, not whether force is required. Include `git add src/main.ts` as a separate counterexample. Removing `argvRegex` also removes its dependent `ignoreArgRegex`.
+
+If the examples still pass, the audit reports a gap and exits nonzero. It also checks individual entries in multi-item lists. Unchanged subcommands, task arguments, excluded prefixes and required flags count as gaps. Other unchanged alternatives are review notes: the parser may treat two spellings as aliases. `bun test` runs these checks on shipped rules. Neither the audit nor these omissions run on tool calls.
 
 ## Command rules
 
@@ -241,19 +252,23 @@ Conditions inside `when` all have to hold:
 | `anyFlag` | no | matches when any of these flags is present |
 | `allFlags` | no | matches only when all of these flags are present |
 | `unlessFlag` | no | never matches when any of these flags is present |
+| `unlessPrefix` | no | exclude a literal program name and one or more leading positional words after known options |
 | `unlessOnlyFlag` | no | exclude a single literal flag as the entire argument list after the matched subcommand (or program if no subcommand is specified) |
 | `positionalCount` | no | bounds the number of positional arguments (`{ "min": 2 }`), after global options that take a value |
 | `argvRegex` | no | regex over the joined argv of one simple command (`$()` is written `$(…)` there). A command in which the shell builds a word never matches an `argvRegex` rule: the text has a hole in it. That loss is a `runtime-word` fact instead |
+| `ignoreArgRegex` | no | requires `argvRegex`; mask each complete argument matching this pattern and require the regex to match both before and after masking |
 
 Matching notes:
 
 - `"subcommand": ["push", "commit"]` matches either verb. `"subcommand": [["pr", "create"], ["pr", "merge"]]` matches `gh -R org/repo pr merge 42`, not `gh pr view merge` or `gh "pr merge"`. A subcommand never skips an unknown word. In `git $(printf log) push` the verb is unknown; in `git -C $(pwd) push` only the option value is unknown. A sequence cannot cross `--`.
+- `"unlessPrefix": [["rails", "runner"], ["rails", "r"]]` excludes just those prefixes, including `bin/rails runner`. The program name matters when one rule covers both Rails and Rake. Excluding a prefix does not grant permission.
+- `ignoreArgRegex` applies only to arguments after the program and only to that rule. It cannot join two words into one exception, remove another rule's match or suppress a path check.
 - `unlessOnlyFlag: ["--help"]` excludes `git -C repo push --help` from the push rule, not `git push origin --help`, `git push -o --help` or `git push -- --help`. A short flag inside a cluster is not a standalone flag.
 - `-rf` is expanded to `-r` and `-f`; `--hard` is also available as `hard`; `--force-with-lease=origin/main` also answers to `--force-with-lease`.
 - `exec-container` covers both `docker exec` and `docker container exec`, not `docker container inspect exec`. After the image, container or service name, flags for the forwarded command are not Docker options. `docker-privileged` checks elevated options, `docker-socket` checks engine socket mounts.
 - Known text options support value checks: `--pid host` also matches `--pid=host`. For recognized boolean switches the last setting wins, including aliases: `docker compose down -v --volumes=false` does not match `compose-remove-volumes`.
 - `find -name -delete` uses a pattern, not a deletion action. A later `-delete` still matches.
-- Redirects, and the operands of read/write/delete programs, are paths by grammar: a bare name in a directory reached by `cd` is still a path. `grep` and `awk` take a pattern first, so their first operand is not one.
+- Redirects, and the operands of read/write/delete programs, are paths by grammar: a bare name in a directory reached by `cd` is still a path. Without a pattern or script option, the first operand of `grep` or `awk` is not a path. Multiple `-f` options in `awk` and `sed` each name a script to check, followed by the data files.
 - A target can live in a parameter: `dd if=`/`of=`, `curl -o`, `openssl -in`/`-out`, `unzip -d`, `sort -o`, `git commit -F`, `git add --pathspec-from-file`, `kubectl --client-key` (read), `kubectl --profile-output` (write) or the destination of `git clone`.
 - A value may be written after its option, against it, or at the end of a cluster, and the gate reads all three the same way: `curl -o out`, `curl -oout`, `curl -sSLo out`, `python3 -c '…'`, `python3 -c'…'`, `sed -i`, `sed -i.bak`, `git --git-dir=/repo/.git`. A spelling the program itself rejects stays opaque (`bash -c'…'` is an error in bash, `openssl -out/x` in openssl), so the gate does not read a command that would not run.
 - A program that runs what it reads on stdin is judged by that text: `ssh host < f`, `ssh host <<< '…'`, `ssh host <<EOF`, `mosh`, `at`, `batch`. The heredoc body is the same script as the redirect, and its paths go through the path rules. When the text cannot be read, it is a `script-stdin` fact.
@@ -321,10 +336,10 @@ A fact describes what the gate could not inspect. Each rule names one fact. If b
 | `script-expansion` | `-c` code the shell builds at runtime (`bash -c "$(cat p.sh)"`, `bash -c 'cat $X'`) |
 | `unparsed-tool` | a tool whose text is not this grammar (the `powershell` tool) |
 
-- Without a matching fact rule the fact remains in the trace. If no other rule matches, `defaultPermission.commands` decides for commands (including the PowerShell tool) and `defaultPermission.paths` for paths.
+- An unbound fact appears as `unread` in the trace (`"action": null` in JSON), not as a decision. An applied default has its own entry. If no other rule matches, `defaultPermission.commands` decides for commands (including the PowerShell tool) and `defaultPermission.paths` for paths.
 - `path-variable` and `option-path` follow `enabled.paths`. All other facts follow `enabled.commands`.
 - `unreadable` has separate ask rules named `unreadable-<fact>` for its [execution checks](#execution-checks).
-- An ask from a `script-file` rule shows a preview when the interpreter's script was read. Removing that rule affects all `script-file` cases, including missing scripts and crontab files, not just Python and Node.
+- The `script-file` trace names the file, not a hash of its contents. A non-shell interpreter file is read for preview only if its fact asks and the call is not blocked. Removing that rule affects all `script-file` cases, including missing scripts and crontab files, not just Python and Node.
 - An unknown `fact` value is fatal: the loader reports it and every gated tool is blocked, because a rule nobody can honor would otherwise loosen the gate silently.
 
 ## Path rules
@@ -352,7 +367,7 @@ Conditions inside `when`:
 |---|---|---|
 | `patterns` | yes | globs; matching rules below |
 | `except` | no | patterns that cancel the rule |
-| `ops` | no | operations covered: `read`, `write`, `delete`; default all three |
+| `ops` | no | operations covered: `read`, `write`, `delete`; omit to include unknown operations too |
 | `onlyIfExists` | no | protect existing files only; default `false` |
 
 Precedence for one path: **deny → allow → ask → `defaultPermission.paths`**. A deny rule on the same path beats an allow or ask rule wherever either sits in the array. A rule that an `allow` rule matches is not asked about.
@@ -367,7 +382,7 @@ Matching:
 | anything else (`config/*.yml`) | the path relative to the project; never `../outside` |
 
 - The target is resolved to an absolute path first: `~` expanded, `..` normalized, and a path reached through `cd` in the same command pinned to that directory.
-- A path in an option with an unknown operation (`other --output=build/x.tar`) produces an `option-path` fact. A rule for all operations can still deny the path, even if the fact asks. A rule for `read` alone does not apply.
+- A path in an option with an unknown operation (`other --output=build/x.tar`) produces an `option-path` fact. Only a rule without `ops` can match that path. Explicitly listing all three known operations still excludes an unknown one.
 - If the path exists, its real path is matched as well, so symlinks do not bypass a rule. A symlink whose target does not exist yet is followed too.
 - `*` does not cross `/`; `**` does.
 
@@ -425,6 +440,8 @@ Paths are resolved to their real location first, so a symlink inside the workspa
 
 Both default to `true`. Each switch controls the rules, facts and default permission for that check. Neither disables `outsideCwd`.
 
+`/permission` and `/permission:check` distinguish loaded counts from the checks in effect. They show the outside allow list when the mode is `ask` or `block`. The JSON `composition` includes `enabled`, `defaultPermission` and `outsideCwd`. `/permission:rules` groups IDs by action and check, marks disabled groups, and pairs each fact rule with its fact.
+
 ## `askTimeoutMs`
 
 ```json
@@ -434,7 +451,7 @@ Both default to `true`. Each switch controls the rules, facts and default permis
 How long a confirmation waits, in milliseconds. The default is 90000; the last config that sets it wins. It bounds two things:
 
 - A local prompt: the gate starts the deadline when requesting the dialog. Mounting the TUI and pressing a key each restart it. A select dialog keeps its initial deadline. The call is blocked on timeout even if the UI never opens or does not acknowledge cancellation.
-- A delivered ask: the asking session waits this long for the named session, and the answering session stops offering the question after this long.
+- A delivered ask: each session uses its own timeout. The asking session withdraws the question at its deadline. The answering session closes the dialog on withdrawal, expiry or shutdown and ignores late replies.
 
 It must be a positive integer. A bad value is reported as a warning and the previous value stays. Config-level only: a ruleset that carries it is rejected.
 
@@ -451,7 +468,7 @@ Fatal — the config cannot be honored and every gated tool is blocked:
 - the same rule id defined twice inside one ruleset or one config file;
 - the same rule id in two selected rulesets;
 - a config file that is not valid JSON or cannot be read; a selected ruleset file that is missing or invalid;
-- a rule list that is not an array, a missing `id`, invalid `action`, unknown or malformed condition, unknown fact or invalid `argvRegex`.
+- a rule list that is not an array, a missing `id`, invalid `action`, unknown or malformed condition, unknown fact or invalid `argvRegex` or `ignoreArgRegex`.
 
 Warnings (the ones a config is likely to meet; the loader reports every problem it finds):
 

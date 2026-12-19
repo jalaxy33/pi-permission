@@ -6,6 +6,7 @@
     "lib": ["ESNext"],
     "types": ["bun"],
     "noImplicitAny": true,
+    "strictNullChecks": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "skipLibCheck": true,
@@ -13,5 +14,5 @@
     "resolveJsonModule": true,
     "noEmit": true
   },
-  "include": ["index.ts", "src/**/*.ts", "test/audit.ts"]
+  "include": ["index.ts", "src/**/*.ts", "test/**/*.ts"]
 }

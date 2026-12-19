@@ -6,12 +6,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { evaluate } from "../src/gate";
 import { compilePathRules } from "../src/paths";
-import { cleanup, workspace } from "./support";
+import { allRulesets, cleanup, workspace } from "./support";
 
 const item = workspace("pi-permission-grants-");
 afterAll(() => cleanup(item));
 
-item.config({ preset: "paranoid", outsideCwd: { mode: "allow" } });
+item.config({ ...allRulesets, outsideCwd: { mode: "allow" } });
 const config = item.load();
 
 const decide = (command: string) => evaluate(config, "bash", { command }, item.project);

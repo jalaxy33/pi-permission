@@ -12,7 +12,7 @@
       "action": "ask",
       "reason": "changes infrastructure",
       "examples": {
-        "match": ["terraform apply plan.out"],
+        "match": ["terraform apply plan.out", "terraform -chdir=staging destroy"],
         "noMatch": [
           "terraform show plan.out",
           "terraform apply -help",
@@ -37,7 +37,8 @@
           "kubectl delete pod app --dry-run=client --dry-run=none",
           "kubectl delete pod app --dry-run=false",
           "kubectl delete -f --dry-run=client",
-          "kubectl delete pod app --dry-run=\"$MODE\""
+          "kubectl delete pod app --dry-run=\"$MODE\"",
+          "kubectl drain node-1 --ignore-daemonsets"
         ],
         "noMatch": [
           "kubectl get pod delete",
@@ -73,7 +74,9 @@
           "kubectl replace --force=false -f app.yaml",
           "kubectl apply --prune --prune=false -f deploy/",
           "kubectl apply --prune -f deploy/ --dry-run=client",
-          "kubectl replace -f --force"
+          "kubectl replace -f --force",
+          "kubectl delete pod web --force",
+          "kubectl apply --prune --help"
         ]
       }
     },
@@ -91,7 +94,8 @@
           "helm uninstall sample",
           "helm uninstall demo --dry-run=false",
           "helm uninstall demo --dry-run --dry-run=false",
-          "helm uninstall demo --description --dry-run"
+          "helm uninstall demo --description --dry-run",
+          "helm delete demo"
         ],
         "noMatch": [
           "helm status uninstall",
@@ -127,7 +131,10 @@
           "docker --context local container prune",
           "docker image prune",
           "docker volume remove cache",
-          "docker volume rm -- --help"
+          "docker volume rm -- --help",
+          "podman volume prune",
+          "docker builder prune",
+          "nerdctl network prune"
         ],
         "noMatch": [
           "docker system df",
@@ -156,7 +163,9 @@
           "docker compose --profile=dev down --volumes",
           "docker compose down --volumes=true",
           "docker compose down --volumes=false -v",
-          "docker compose --dry-run=false down -v"
+          "docker compose --dry-run=false down -v",
+          "podman compose down -v",
+          "nerdctl compose down --volumes"
         ],
         "noMatch": [
           "docker compose down",

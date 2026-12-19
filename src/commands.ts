@@ -4,10 +4,10 @@ import { parseArgs, programWordIndex, type Args } from "./argv";
 import { expandTilde } from "./paths";
 import { SHELLS } from "./program";
 import {
-  inlineCode, isCodeRunner, isSyntaxCheck, looksBinary, programFile, scriptHash, scriptOperand,
-  shellCommand, shebangProgram, SHELL_FILE_PROGRAMS, STDIN_EXECUTORS, STDIN_FILES, trapBody,
+  inlineCode, isCodeRunner, isSyntaxCheck, looksBinary, scriptHash, scriptOperand,
+  shellCommand, shebangProgram, STDIN_EXECUTORS, STDIN_FILES, trapBody,
 } from "./scripts";
-import { tokenize, type SimpleCommand } from "./tokenize";
+import { isRuntimeWord, tokenize, type SimpleCommand } from "./tokenize";
 import type { FactKind, PathTarget } from "./types";
 import { unlayer } from "./unlayer";
 
@@ -31,7 +31,6 @@ export interface ParsedCommand {
   /** Only path resolution substitutes earlier assignments. */
   pathWords: SimpleCommand;
   pathArgs?: Args;
-  programFile?: string;
   inline?: string;
   inputs: ScriptFact[];
   targets?: PathTarget[];
@@ -87,8 +86,7 @@ function parseCommand(simple: SimpleCommand, cwd: string, vars: Map<string, stri
     redirects = redirects.map((r) => ({ ...r, target: substitute(r.target, vars) }));
   }
   const pathWords = { ...simple, redirects, argv: pathArgv ?? [] };
-  const file = pathArgs && pathArgv && programFile(pathArgs.program, pathArgv, pathArgs.positional);
-  return { simple, cwd, argv, args, pathWords, pathArgs, programFile: file, inputs: [] };
+  return { simple, cwd, argv, args, pathWords, pathArgs, inputs: [] };
 }
 
 function followScripts(
@@ -102,8 +100,8 @@ function followScripts(
   // Resolve a known script name without replacing the literal command used by rules.
   const resolved = call.pathArgs?.program === args.program ? call.pathArgs : undefined;
   const source = resolved ? call.pathWords.argv : argv;
-  const first = (resolved ?? args).programIndex;
-  const words = first === 0 ? source : source.slice(first);
+  const { programIndex, files, positional } = resolved ?? args;
+  const words = programIndex === 0 ? source : source.slice(programIndex);
   const program = words[0];
 
   if (program.includes("/") || program.startsWith(".")) {
@@ -117,9 +115,10 @@ function followScripts(
       else inputs.push({ kind: "program-path", subject: program });
     }
   }
-  if (call.programFile !== undefined) {
-    const file = here(call.programFile);
-    const text = SHELL_FILE_PROGRAMS.has(args.program) ? reader.readScript?.(file) : undefined;
+  for (const { path, role } of files) {
+    if ((role !== "script" && role !== "shell") || isRuntimeWord(path)) continue;
+    const file = here(path);
+    const text = role === "shell" ? reader.readScript?.(file) : undefined;
     if (text !== undefined && !looksBinary(text)) visit(text, file);
     else inputs.push({ kind: "script-file", subject: file });
   }
@@ -156,6 +155,8 @@ function followScripts(
     return;
   }
   if (stdinRunner || stdinFile) {
+    const operand = positional[0];
+    if (stdinFile && operand && operand !== "-") inputs.push({ kind: "script-file", subject: here(operand) });
     if (!fed) return;
     const text = stdinRunner ? stdin() : undefined;
     if (text !== undefined) visit(text, redirect && here(redirect.target));

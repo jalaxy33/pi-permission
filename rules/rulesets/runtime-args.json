@@ -18,7 +18,13 @@
       "action": "ask",
       "reason": "runs commands while walking the tree",
       "examples": {
-        "match": ["find . -exec echo {} \\;", "find . -name -exec -exec echo {} \\;"],
+        "match": [
+          "find . -exec echo {} \\;",
+          "find . -name -exec -exec echo {} \\;",
+          "gfind src -execdir echo {} +",
+          "find . -ok echo {} \\;",
+          "find . -okdir echo {} \\;"
+        ],
         "noMatch": ["find . -name sample -print", "find . -name -exec -print", "find . -path -execdir"]
       }
     }

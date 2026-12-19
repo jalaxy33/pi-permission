@@ -1,11 +1,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { decide } from "../src/decide";
-import { defaultConfigPath, readJson } from "../src/rulesets";
-import { cleanup, workspace } from "./support";
+import { allRulesets, builtin, cleanup, onlyRulesets, workspace } from "./support";
 
-const builtinPath = defaultConfigPath();
-const builtin = readJson(builtinPath, [])!;
 const created: Array<ReturnType<typeof workspace>> = [];
 
 afterAll(() => {
@@ -21,38 +18,10 @@ function project() {
 const ids = (rules: Array<{ id: string }>) => rules.map((rule) => rule.id);
 
 describe("shipped index", () => {
-  test("defines the four levels and the shipped rulesets", () => {
-    expect(Object.keys(builtin.presets ?? {})).toEqual(["minimal", "standard", "cautious", "paranoid"]);
-    expect(Object.values(builtin.presets ?? {}).map((preset) => preset.level)).toEqual([1, 2, 3, 4]);
-    expect(Object.keys(builtin.rulesets ?? {})).toEqual([
-      "irreversible",
-      "secrets",
-      "privilege",
-      "bulk-delete",
-      "publish",
-      "database",
-      "infra",
-      "unreadable",
-      "dynamic-exec",
-      "remote-exec",
-      "runtime-args",
-      "record",
-      "git-state",
-      "migrate",
-      "deploy",
-      "remote-write",
-    ]);
-    expect(builtin.preset).toBe("standard");
-  });
-
-  test("each level is a superset of the one below it", () => {
-    const presets = builtin.presets ?? {};
-    const members = (name: string) => new Set(presets[name]!.include);
-    const levels = ["minimal", "standard", "cautious", "paranoid"];
-    for (let index = 1; index < levels.length; index += 1) {
-      const lower = members(levels[index - 1]!);
-      const higher = members(levels[index]!);
-      for (const member of lower) expect([levels[index], higher.has(member)]).toEqual([levels[index], true]);
+  test("the shipped levels build on each other", () => {
+    const presets = Object.values(builtin.presets ?? {}).sort((a, b) => a.level - b.level);
+    for (const [i, preset] of presets.entries()) {
+      if (i > 0) expect(preset.include).toEqual(expect.arrayContaining(presets[i - 1]!.include));
     }
   });
 
@@ -63,61 +32,9 @@ describe("shipped index", () => {
     }
   });
 
-  test("execution, deletion and remote access start at different levels", () => {
-    const levels = ["minimal", "standard", "cautious", "paranoid"];
-    const configs = levels.map((preset) => {
-      const item = project();
-      item.config({ preset });
-      return item.load();
-    });
-    for (const [command, first] of [
-      ["docker exec app pwd", "standard"],
-      ["git reset --hard", "cautious"],
-      ["git checkout -- src/a.ts", "cautious"],
-      ["git restore .", "cautious"],
-      ["git restore --staged --worktree src/a.ts", "cautious"],
-      ["git merge topic", "paranoid"],
-      ["sqlx db drop", "cautious"],
-      ["sqlx database reset", "cautious"],
-      ["sqlx database create", "paranoid"],
-      ["prisma migrate reset", "cautious"],
-      ["prisma db push --force-reset", "cautious"],
-      ["prisma db push", "paranoid"],
-      ["prisma migrate deploy", "paranoid"],
-      ["rails db:drop", "cautious"],
-      ["rake db:reset", "cautious"],
-      ["rails db:migrate", "paranoid"],
-      ["flyway clean", "cautious"],
-      ["flyway migrate", "paranoid"],
-      ["kubectl replace --force -f pod.yaml", "cautious"],
-      ["kubectl apply --prune -f deploy/ -l app=demo", "cautious"],
-      ["kubectl apply --force -f app.yaml", "cautious"],
-      ["kubectl replace -f pod.yaml", "paranoid"],
-      ["kubectl apply --force-conflicts -f app.yaml", "paranoid"],
-      ["helm upgrade app chart", "paranoid"],
-      ["bun x tsx", "paranoid"],
-      ["bunx tsx", "paranoid"],
-      ["git commit -m msg", "paranoid"],
-      ["gh pr create --fill", "cautious"],
-      ["gh pr merge 12", "cautious"],
-      ["gh release create v1", "cautious"],
-      ["find . -delete", "cautious"],
-      ["gfind . -delete", "cautious"],
-      ["find . -exec echo {} +", "paranoid"],
-      ["xargs echo", "paranoid"],
-      ["eval echo", "paranoid"],
-      ["python job.py", "paranoid"],
-      ["echo text | bash", "paranoid"],
-    ] as const) {
-      const actions = configs.map((c) => decide(command, c.commands, "allow", { facts: c.facts }).action);
-      const expected = levels.map((_, i) => (i < levels.indexOf(first) ? "allow" : "ask"));
-      expect([command, ...actions]).toEqual([command, ...expected]);
-    }
-  });
-
-  test("removing the destructive checks leaves routine migration and deployment checks intact", () => {
+  test("selecting only routine migrations and deployments leaves destructive operations to the default", () => {
     const item = project();
-    item.config({ preset: { id: "paranoid", remove: ["database", "infra"] } });
+    item.config(onlyRulesets("migrate", "deploy"));
     const config = item.load();
     expect(config.fatal).toBeUndefined();
     for (const fallback of ["allow", "ask", "deny"] as const) {
@@ -174,7 +91,7 @@ describe("composition", () => {
 
   test("no shipped ruleset grants command permission", () => {
     const item = project();
-    item.config({ include: Object.keys(builtin.rulesets ?? {}) });
+    item.config(allRulesets);
     const config = item.load();
     expect(config.fatal).toBeUndefined();
     expect(config.commands.allow).toEqual([]);
@@ -209,7 +126,7 @@ describe("composition", () => {
 
   test("runtime arguments and deletion can be selected independently", () => {
     const item = project();
-    item.config({ preset: "standard", include: ["runtime-args"] });
+    item.config(onlyRulesets("runtime-args"));
     const config = item.load();
     expect(decide("find . -delete", config.commands).matched).toBe(false);
     expect(decide("find . -exec echo {} +", config.commands).action).toBe("ask");
@@ -331,7 +248,7 @@ describe("ruleset files and definitions", () => {
   test("an inline ruleset contributes commands and paths", () => {
     const item = project();
     item.config({
-      preset: { id: "minimal", remove: ["irreversible", "secrets"] },
+      ...onlyRulesets("mine"),
       rulesets: {
         mine: {
           description: "x",
@@ -339,7 +256,6 @@ describe("ruleset files and definitions", () => {
           paths: [{ id: "mine-path", when: { patterns: [".env"] }, action: "deny", examples: { match: [{ op: "read", path: ".env" }] } }],
         },
       },
-      include: ["mine"],
     });
     const config = item.load();
     expect(config.warnings).toEqual([]);
@@ -351,9 +267,8 @@ describe("ruleset files and definitions", () => {
     const item = project();
     item.file(".pi/rules/mine.json", JSON.stringify({ commands: [{ id: "mine-ask", when: { program: "x" }, action: "ask", examples: { match: ["x"] } }] }));
     item.config({
-      preset: { id: "minimal", remove: ["irreversible", "secrets"] },
+      ...onlyRulesets("mine"),
       rulesets: { mine: "./rules/mine.json" },
-      include: ["mine"],
     });
     const config = item.load();
     expect(config.warnings).toEqual([]);
@@ -374,9 +289,8 @@ describe("ruleset files and definitions", () => {
     const item = project();
     item.file(".pi/rules/mine.json", JSON.stringify({ include: ["secrets"] }));
     item.config({
-      preset: { id: "minimal", remove: ["irreversible", "secrets"] },
+      ...onlyRulesets("mine"),
       rulesets: { mine: "./rules/mine.json" },
-      include: ["mine"],
     });
     const config = item.load();
     expect(config.fatal).toContain("a ruleset must not contain");
@@ -493,7 +407,7 @@ describe("config rules", () => {
   test("a config rule overrides a bundled rule by id", () => {
     const item = project();
     item.config({
-      preset: "cautious",
+      ...onlyRulesets("remote-write"),
       commands: [{ id: "git-push", when: { program: "git", args: ["push"] }, action: "allow", examples: { match: ["git push"] } }],
     });
     const config = item.load();

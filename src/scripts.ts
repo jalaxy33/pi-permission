@@ -7,7 +7,7 @@
 
 import { createHash } from "node:crypto";
 import { onlyFlag, type Args } from "./argv";
-import { optionValue, takesNextWord } from "./options";
+import { optionValue, tableOf, takesNextWord } from "./options";
 import { normalizeProgram, programFamily, SHELLS } from "./program";
 import { isRuntimeWord } from "./tokenize";
 
@@ -28,7 +28,8 @@ export function isCodeRunner(program: string): boolean {
 export function optionValueIsRead(program: string, flag: string): boolean {
   const name = normalizeProgram(program).toLowerCase();
   const family = programFamily(program);
-  if (PROGRAM_FILE_FLAGS[name]?.has(flag) === true) return true;
+  const role = tableOf(name)?.files?.[flag];
+  if (role === "script" || role === "shell") return true;
   if (COMMAND_FLAGS[name]?.has(flag) === true) return true;
   if (INLINE_CODE_FLAGS[family]?.has(flag) === true) return true;
   if (INLINE_CODE_FLAGS[name]?.has(flag) === true) return true;
@@ -166,6 +167,7 @@ const RUNNER_ARGS: Record<string, Set<string>> = {
   uv: new Set(["run"]),
   poetry: new Set(["run"]),
   kubectl: new Set(["exec"]),
+  rails: new Set(["runner", "r"]),
   "docker-compose": new Set(["run", "exec"]),
 };
 
@@ -209,22 +211,6 @@ export const COMMAND_CONFIG_KEYS = new Set([
 const COMMAND_VARIABLES = new Set(["GIT_PAGER", "PAGER", "GIT_SSH_COMMAND", "GIT_EDITOR", "EDITOR"]);
 
 /**
- * Programs whose option or positional names a program file: a file the gate
- * can see but not read as one of its own commands.
- */
-const PROGRAM_FILE_FLAGS: Record<string, Set<string>> = {
-  at: new Set(["-f"]),
-  batch: new Set(["-f"]),
-  awk: new Set(["-f", "--file"]),
-  gawk: new Set(["-f", "--file"]),
-  mawk: new Set(["-f", "--file"]),
-  nawk: new Set(["-f", "--file"]),
-  sed: new Set(["-f", "--file"]),
-  vim: new Set(["-S"]),
-  nvim: new Set(["-S"]),
-};
-
-/**
  * The body `trap` will run, when the shell reads one. `trap -`, `trap ''`,
  * `trap -l` and `trap -p` carry no command.
  */
@@ -233,38 +219,6 @@ export function trapBody(argv: string[]): string | undefined {
   if (first === undefined || first === "" || first === "-") return undefined;
   if (first === "-l" || first === "-p" || first === "--") return undefined;
   return first;
-}
-
-/**
- * Programs that run the file they name as a shell script. The file is read and
- * judged like a command line; `script-file` only describes a file that cannot
- * be read.
- */
-export const SHELL_FILE_PROGRAMS = new Set(["at", "batch"]);
-
-/** The program file flags, as data: a test holds the option table to them. */
-export function programFileFlags(): Array<{ program: string; flags: string[] }> {
-  return Object.entries(PROGRAM_FILE_FLAGS).map(([program, flags]) => ({ program, flags: [...flags] }));
-}
-
-/** The program file a command names, if it names one. */
-export function programFile(program: string, argv: string[], positionals: string[]): string | undefined {
-  const name = normalizeProgram(program).toLowerCase();
-  const flags = PROGRAM_FILE_FLAGS[name];
-  if (flags !== undefined) {
-    for (let index = 1; index < argv.length; index += 1) {
-      const token = argv[index] as string;
-      const option = optionValue(program, token);
-      if (!option || !flags.has(option.flag)) continue;
-      const file = option.inline ?? argv[index + 1];
-      if (file !== undefined && !isRuntimeWord(file)) return file;
-    }
-  }
-  if (name === "crontab") {
-    const operand = positionals[0];
-    if (operand !== undefined && operand !== "-") return operand;
-  }
-  return undefined;
 }
 
 /**
@@ -388,6 +342,7 @@ export function runsItsOperands(args: Args): boolean {
 
   // Listing scripts runs nothing. npm exec and cargo run, in contrast,
   // can run a shell or the default binary even without a target.
+  if (noTarget && name === "rails") return false;
   if (noTarget && LIST_SCRIPTS.has(name) && (verb === "run" || verb === "run-script")) return false;
   return true;
 }

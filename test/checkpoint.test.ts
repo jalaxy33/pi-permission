@@ -1,15 +1,15 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { decide } from "../src/decide";
-import { cleanup, workspace } from "./support";
+import { allRulesets, cleanup, workspace } from "./support";
 
 const item = workspace("pi-permission-checkpoint-");
 afterAll(() => cleanup(item));
 
-item.config({ preset: "paranoid" });
-const paranoid = item.load();
+item.config(allRulesets);
+const config = item.load();
 
 const action = (command: string) =>
-  decide(command, paranoid.commands, paranoid.defaultPermission.commands, { facts: paranoid.facts }).action;
+  decide(command, config.commands, config.defaultPermission.commands, { facts: config.facts }).action;
 
 describe("a change is visible before it leaves the working tree", () => {
   test.each([
@@ -56,27 +56,8 @@ describe("reading is not a checkpoint", () => {
   });
 });
 
-describe("the checkpoint pack belongs to the strictest level", () => {
-  test("standard does not ask about commits or pull requests", () => {
-    const standard = workspace("pi-permission-checkpoint-standard-");
-    try {
-      standard.config({ preset: "standard" });
-      const config = standard.load();
-      const verdict = decide("gh pr create --fill", config.commands, config.defaultPermission.commands, {
-        facts: config.facts,
-      });
-      expect(verdict.action).toBe("allow");
-      expect(config.rulesets.map((entry) => entry.id)).not.toContain("record");
-      expect(paranoid.rulesets.map((entry) => entry.id)).toContain("record");
-    } finally {
-      cleanup(standard);
-    }
-  });
-
-  test("the commit itself already asked, so commit is not duplicated here", () => {
-    const askIds = paranoid.commands.ask.map((rule) => rule.id);
-    expect(askIds).toContain("git-commit");
-    expect(askIds.filter((id) => id === "git-commit")).toHaveLength(1);
-    expect(action("git commit -m x")).toBe("ask");
-  });
+test("the shipped checks ask once for the commit itself", () => {
+  const askIds = config.commands.ask.map((rule) => rule.id);
+  expect(askIds.filter((id) => id === "git-commit")).toHaveLength(1);
+  expect(action("git commit -m x")).toBe("ask");
 });

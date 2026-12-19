@@ -70,6 +70,18 @@ describe("matchRule", () => {
     ]) expect(matches(rule, command)).toBe(true);
   });
 
+  test("an argument exclusion needs the whole word and cannot affect another rule", () => {
+    const input = parseArgs(["demo", "print sample"])!;
+    const raw = { id: "raw", program: "demo", argvRegex: "sample" };
+    const scoped = { ...raw, id: "scoped", ignoreArgRegex: "print sample" };
+    const [filtered, original] = compileRules([scoped, raw]).rules;
+    expect(matchRule(filtered!, input)).toBe("noMatch");
+    expect(matchRule(original!, input)).toBe("match");
+    expect(matchRule(filtered!, parseArgs(["demo", "print", "sample"])!)).toBe("match");
+    expect(matchRule(filtered!, parseArgs(["demo", "print sample; do more"])!)).toBe("match");
+    expect(matchRule(filtered!, parseArgs(["demo", "print sample", "sample"])!)).toBe("match");
+  });
+
   test("rejects when unlessFlag is present", () => {
     const rule: Rule = {
       id: "discard",

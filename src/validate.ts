@@ -32,7 +32,7 @@ export const FIELDS = {
   rule: [...RULE_FIELDS, "terminate"],
   factRule: RULE_FIELDS,
   pathRule: RULE_FIELDS,
-  commands: ["program", "args", "subcommand", "anyFlag", "allFlags", "unlessFlag", "unlessOnlyFlag", "positionalCount", "argvRegex"],
+  commands: ["program", "args", "subcommand", "unlessPrefix", "anyFlag", "allFlags", "unlessFlag", "unlessOnlyFlag", "positionalCount", "argvRegex", "ignoreArgRegex"],
   facts: ["fact"],
   paths: ["patterns", "except", "ops", "onlyIfExists"],
 } as const;
@@ -96,13 +96,18 @@ function invalidCondition(kind: RuleKind, when: Json): string | undefined {
     for (const key of ["args", "anyFlag", "allFlags", "unlessFlag", "unlessOnlyFlag"]) {
       if (when[key] !== undefined && !strings(when[key])) return `invalid ${key}`;
     }
-    const { subcommand, positionalCount, argvRegex } = when;
+    const { subcommand, unlessPrefix, positionalCount, argvRegex } = when;
+    if (unlessPrefix !== undefined && (!Array.isArray(unlessPrefix) || !unlessPrefix.length ||
+      !unlessPrefix.every((v) => strings(v) && v.length >= 2))) return "invalid unlessPrefix";
     if (subcommand !== undefined && (!Array.isArray(subcommand) || !subcommand.length ||
       !subcommand.every((v) => present(v) || (strings(v) && v.length >= 2)))) return "invalid subcommand";
     if (positionalCount !== undefined && (!isObject(positionalCount) || !Object.keys(positionalCount).length ||
       !Object.entries(positionalCount).every(([k, v]) => (k === "min" || k === "max") &&
         typeof v === "number" && Number.isInteger(v) && v >= 0))) return "invalid positionalCount";
     if (argvRegex !== undefined && !present(argvRegex)) return "invalid argvRegex";
+    if (when.ignoreArgRegex !== undefined && (!present(when.ignoreArgRegex) || !present(argvRegex))) {
+      return "ignoreArgRegex needs a pattern and argvRegex";
+    }
   }
 }
 

@@ -1,18 +1,11 @@
-/** The same facts are visible with no rules and gated by their own rules in paranoid. */
-
 import { afterAll, describe, expect, test } from "bun:test";
 import { evaluate } from "../src/gate";
-import { defaultConfigPath, readJson } from "../src/rulesets";
-import { cleanup, workspace } from "./support";
+import { cleanup, onlyRulesets, workspace } from "./support";
 import type { ResolvedConfig, TraceEntry } from "../src/types";
 
-const builtin = readJson(defaultConfigPath(), [])!;
-const rulesetIds = Object.keys(builtin.rulesets ?? {});
-
-/** Every ruleset removed: the config asks for nothing at all. */
 const emptyWs = workspace("pi-permission-ruler-empty-");
 emptyWs.global({
-  preset: { id: "paranoid", remove: rulesetIds },
+  ...onlyRulesets(),
   defaultPermission: { commands: "allow", paths: "allow" },
   outsideCwd: { mode: "allow" },
 });
@@ -20,9 +13,8 @@ emptyWs.file("job.py", "print(1)\n");
 emptyWs.file("payload.sh", "rm -rf build\n");
 const empty = emptyWs.load() as ResolvedConfig;
 
-/** The shipped preset, unchanged. */
 const shippedWs = workspace("pi-permission-ruler-shipped-");
-shippedWs.config({ preset: "paranoid", outsideCwd: { mode: "allow" } });
+shippedWs.config({ ...onlyRulesets("unreadable", "remote-write"), outsideCwd: { mode: "allow" } });
 shippedWs.file("job.py", "print(1)\n");
 shippedWs.file("payload.sh", "rm -rf build\n");
 const shipped = shippedWs.load();
@@ -72,7 +64,7 @@ describe("empty rules and a permissive default allow everything", () => {
     // No `outsideCwd` in any file: the shipped default is allow.
     const ws = workspace("pi-permission-ruler-yolo-");
     ws.global({
-      preset: { id: "paranoid", remove: rulesetIds },
+      ...onlyRulesets(),
       defaultPermission: { commands: "allow", paths: "allow" },
     });
     const config = ws.load();

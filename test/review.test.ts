@@ -1,13 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { decide } from "../src/decide";
 import { evaluate } from "../src/gate";
-import { cleanup, workspace } from "./support";
+import { allRulesets, cleanup, workspace } from "./support";
 
 /** Cases found by reviewing the implementation, kept so they cannot come back. */
 const item = workspace("pi-permission-review-");
 afterAll(() => cleanup(item));
 
-item.config({ preset: "paranoid" });
+item.config(allRulesets);
 const config = item.load();
 
 item.file(".env", "SECRET=1\n");

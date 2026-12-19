@@ -33,6 +33,8 @@ export interface CommandCondition {
   args?: string[];
   /** Alternatives: a first positional or an ordered prefix of positional words. */
   subcommand?: (string | string[])[];
+  /** Exclude literal sequences of program name and leading positionals. */
+  unlessPrefix?: string[][];
   /** Matches when any of these flags is present. */
   anyFlag?: string[];
   /** Matches only when all of these flags are present. */
@@ -45,6 +47,8 @@ export interface CommandCondition {
   positionalCount?: { min?: number; max?: number };
   /** Last resort: regex over the joined argv of one simple command. */
   argvRegex?: string;
+  /** Mask whole arguments for this rule's argvRegex only. */
+  ignoreArgRegex?: string;
 }
 
 export interface CommandDeclaration extends Declaration<CommandCondition, CommandExamples> {
@@ -59,6 +63,7 @@ export interface Rule extends CommandCondition {
 
 export interface CompiledRule extends Rule {
   re?: RegExp;
+  ignoredArg?: RegExp;
   programRes?: RegExp[];
 }
 
@@ -100,7 +105,8 @@ export type TraceSource =
  */
 export interface TraceEntry {
   where: "command" | "paths" | "outside" | "fatal";
-  action: Action;
+  /** An unread fact without a fact rule is an observation, not a decision. */
+  action: Action | null;
   source: TraceSource;
   /** What the decision was about: a program, a path, a content hash. */
   subject: string;
@@ -159,7 +165,7 @@ export interface RuleSet {
 /** A permission level. Only the shipped index defines presets. */
 export interface Preset {
   description?: string;
-  /** Higher is stricter. A preset's members are the previous level plus its additions. */
+  /** Higher levels add checks; an explicit ask can override a deny default. */
   level: number;
   /** Ruleset ids, flat. A preset never includes another preset. */
   include: string[];
@@ -198,6 +204,7 @@ export type OutsideMode = "allow" | "ask" | "block";
 
 /** An allow glob, resolved once: absolute, or relative to the working directory. */
 export interface CompiledPattern {
+  value: string;
   kind: "abs" | "rel";
   re: RegExp;
 }
@@ -250,7 +257,7 @@ export interface PathCondition {
   patterns: string[];
   /** Patterns that cancel the rule. */
   except?: string[];
-  /** Default: all operations. */
+  /** Omit to include unknown operations as well. */
   ops?: PathOp[];
   /** Only protect paths that already exist. Default false. */
   onlyIfExists?: boolean;

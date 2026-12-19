@@ -360,9 +360,11 @@ export function showLocal(request: ShowRequest): LocalPrompt | undefined {
   return undefined;
 }
 
-function timeoutText(ms: number): string {
-  if (ms < 1000) return `${ms} milliseconds`;
-  return ms % 60_000 === 0 ? `${ms / 60_000} minutes` : `${Math.round(ms / 1000)} seconds`;
+export function timeoutText(ms: number): string {
+  const minutes = ms % 60_000 === 0;
+  const unit = ms < 1000 ? "millisecond" : minutes ? "minute" : "second";
+  const value = ms < 1000 ? ms : ms / (minutes ? 60_000 : 1000);
+  return `${value} ${unit}${value === 1 ? "" : "s"}`;
 }
 
 function confirmationFailure(command: string, reason: string, detail: string): Outcome {

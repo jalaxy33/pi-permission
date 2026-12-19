@@ -1,9 +1,9 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { decide } from "../src/decide";
 import { evaluate } from "../src/gate";
 import { compileRules } from "../src/match";
 import { scriptHash } from "../src/scripts";
-import { cleanup, workspace } from "./support";
+import { allRulesets, cleanup, onlyRulesets, workspace } from "./support";
 import type { Action, FactRule, ResolvedConfig, TraceEntry } from "../src/types";
 
 const empty = { deny: [], ask: [], allow: [] };
@@ -71,7 +71,7 @@ describe("a trace records the decision without changing it", () => {
   test("every rule id in a trace exists in the config", () => {
     const item = workspace("pi-permission-trace-");
     try {
-      item.config({ preset: "standard" });
+      item.config(allRulesets);
       const config = item.load();
       for (const command of ["git push", "rm -rf build", "docker run --privileged x", "cat .env", "ls"]) {
         const { trace, sink } = collect();
@@ -129,7 +129,7 @@ describe("an unreadable fact is decided by a config rule", () => {
     expect(decide("npx cowsay hi", empty, "allow", { trace: sink }).action as Action).toBe("allow");
     expect(trace).toContainEqual({
       where: "command",
-      action: "allow",
+      action: null,
       source: { kind: "fact", fact: "runner-operand" },
       subject: "npx cowsay hi",
     });
@@ -140,7 +140,7 @@ describe("an unreadable fact is decided by a config rule", () => {
     expect(decide("./deploy.sh", empty, "allow", { trace: sink }).action as Action).toBe("allow");
     expect(trace).toContainEqual({
       where: "command",
-      action: "allow",
+      action: null,
       source: { kind: "fact", fact: "program-path" },
       subject: "./deploy.sh",
     });
@@ -258,7 +258,7 @@ describe("an unreadable fact is decided by a config rule", () => {
 
   test("a program that runs stdin is judged by that text", () => {
     const item = workspace("pi-permission-stdin-");
-    item.config({ preset: "cautious" });
+    item.config(onlyRulesets("bulk-delete"));
     const rules = item.load().commands;
     const readScript = () => "rm -rf /data\n";
     expect(decide("ssh host < deploy.sh", rules, "allow", { readScript }).action as Action).toBe("ask");
@@ -344,11 +344,9 @@ describe("the gate traces the layers above the command", () => {
     const { trace, sink } = collect();
     const config: ResolvedConfig = { ...base, defaultPermission: { commands, paths: "allow" } };
     expect(evaluate(config, "powershell", { command: "Get-ChildItem" }, "/tmp", sink).kind).toBe(expected);
-    expect(trace).toContainEqual({
-      where: "command",
-      action: commands,
-      source: { kind: "fact", fact: "unparsed-tool" },
-      subject: scriptHash("Get-ChildItem"),
-    });
+    expect(trace).toEqual([
+      { where: "command", action: null, source: { kind: "fact", fact: "unparsed-tool" }, subject: scriptHash("Get-ChildItem") },
+      { where: "command", action: commands, source: { kind: "default", scope: "commands" }, subject: "powershell" },
+    ]);
   });
 });

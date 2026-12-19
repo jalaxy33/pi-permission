@@ -2,6 +2,18 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config";
+import { defaultConfigPath, readJson } from "../src/rulesets";
+import type { IncludeRef } from "../src/types";
+
+export const builtin = readJson(defaultConfigPath(), [])!;
+
+// include replaces extras, not preset members. Remove just the inherited members.
+export function onlyRulesets(...include: IncludeRef[]) {
+  const id = typeof builtin.preset === "string" ? builtin.preset : builtin.preset?.id;
+  return id ? { preset: { id, remove: builtin.presets![id]!.include }, include } : { include };
+}
+
+export const allRulesets = onlyRulesets(...Object.keys(builtin.rulesets ?? {}));
 
 export interface Workspace {
   root: string;

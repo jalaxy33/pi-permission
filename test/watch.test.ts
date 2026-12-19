@@ -130,6 +130,62 @@ test("a stopped watcher leaves the question for someone else", async () => {
   rmSync(boardDir(), { recursive: true, force: true });
 });
 
+test("stopping an open watcher cancels the dialog and discards late answers", async () => {
+  const dir = freshBoard();
+  const { id } = publishFrom("s-asker");
+  const pending = Promise.withResolvers<"allow">();
+  let cancelled = 0;
+  let shown = false;
+  const stop = startWatch({
+    sessionId: "s-watcher",
+    show: () => {
+      shown = true;
+      return { choice: pending.promise, cancel: () => { cancelled++; } };
+    },
+  });
+  try {
+    expect(await until(() => shown)).toBe(true);
+    stop();
+    pending.resolve("allow");
+    await Bun.sleep(0);
+    expect(cancelled).toBe(1);
+    expect(existsSync(join(dir, `a-${id}.json`))).toBe(false);
+    expect(existsSync(join(dir, `q-${id}.json`))).toBe(true);
+  } finally {
+    stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an expired dialog releases the next question even if the UI ignores cancellation", async () => {
+  const dir = freshBoard();
+  const first = publishFrom("s-asker");
+  let windowMs = 150;
+  const seen: string[] = [];
+  let cancelled = false;
+  const stop = startWatch({
+    sessionId: "s-watcher", pollMs: 10, ttlMs: () => windowMs,
+    show: (question) => {
+      seen.push(question.id);
+      return question.id === first.id
+        ? { choice: new Promise(() => {}), cancel: () => { cancelled = true; } }
+        : { choice: Promise.resolve("deny"), cancel: () => {} };
+    },
+  });
+  try {
+    expect(await until(() => cancelled)).toBe(true);
+    expect(existsSync(join(dir, `a-${first.id}.json`))).toBe(false);
+    withdraw(first.id);
+    windowMs = 90_000;
+    const second = publishFrom("s-asker");
+    expect(await until(() => existsSync(join(dir, `a-${second.id}.json`)))).toBe(true);
+    expect(seen).toEqual([first.id, second.id]);
+  } finally {
+    stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("an answer from another session does not settle this prompt", async () => {
   freshBoard();
   const { id } = publishFrom("s-asker");

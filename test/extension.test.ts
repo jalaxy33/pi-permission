@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { answer, questions } from "../src/board";
 import permit from "../index";
+import { onlyRulesets } from "./support";
 
 const root = mkdtempSync(join(tmpdir(), "pi-permission-ext-"));
 const opened: Array<() => void> = [];
@@ -23,7 +24,10 @@ async function setup(options: { hasUI: boolean; keys?: string[]; mode?: string; 
   const home = join(root, `home-${counter}`);
   mkdirSync(join(project, ".pi"), { recursive: true });
   mkdirSync(join(home, ".pi", "agent"), { recursive: true });
-  writeFileSync(join(project, ".pi", "permission.json"), JSON.stringify({ preset: "cautious", outsideCwd: { mode: "ask" } }));
+  writeFileSync(join(project, ".pi", "permission.json"), JSON.stringify({
+    ...onlyRulesets("publish", "infra", "irreversible", "bulk-delete", "secrets"),
+    outsideCwd: { mode: "ask" },
+  }));
   process.env.PI_PERMISSION_HOME = home;
   if (options.askTo === undefined) delete process.env.PI_PERMISSION_ASK_TO;
   else process.env.PI_PERMISSION_ASK_TO = options.askTo;
@@ -107,6 +111,14 @@ async function setup(options: { hasUI: boolean; keys?: string[]; mode?: string; 
       await commandHandlers["permission:reload"]!("", ctx);
     },
     showPermission: () => commandHandlers["permission"]?.("", ctx),
+    rules: async (section = "") => {
+      await commandHandlers["permission:rules"]!(section, ctx);
+      return notes.at(-1)!;
+    },
+    check: async (command: string) => {
+      await commandHandlers["permission:check"]!(command, ctx);
+      return notes.at(-1)!;
+    },
   };
 }
 
@@ -125,13 +137,68 @@ describe("extension", () => {
     expect((await env.call("echo ok"))?.block).toBe(true);
     expect((await env.callTool("read", { path: "notes.txt" }))?.block).toBe(true);
     expect(await env.callTool("unrelated-tool", {})).toBeUndefined();
+    expect(await env.rules()).toContain("unknown preset");
+    expect(env.levels.at(-1)).toBe("error");
     await env.reload({
+      ...onlyRulesets("secrets"),
       commands: [{ id: "demo", when: { program: "demo" }, action: "allow", examples: { match: ["demo"] } }],
     });
     expect(env.levels.at(-1)).toBe("info");
     expect(env.notes.at(-1)).toContain("1 allow");
     expect(env.notes.at(-1)).toContain("2 path rules");
     expect(await env.call("echo ok")).toBeUndefined();
+  });
+
+  test("the summary and check distinguish loaded rules from enabled checks after reload", async () => {
+    const env = await setup({ hasUI: true, mode: "rpc" });
+    const base = { ...onlyRulesets("record"), askTimeoutMs: 250 };
+    await env.reload(base);
+    await env.showPermission();
+    expect(env.notes.at(-1)).toContain("checks: commands=on, paths=on, outsideCwd=allow");
+    expect(await env.check("git commit -m fix")).toStartWith("PROMPT");
+
+    const checks = "checks: commands=off, paths=off, outsideCwd=ask";
+    await env.reload({
+      ...base, enabled: { commands: false, paths: false },
+      outsideCwd: { mode: "ask", allowPaths: ["../shared/**"] },
+    });
+    expect(env.notes.at(-1)).toContain(checks);
+    await env.showPermission();
+    const summary = env.notes.at(-1)!;
+    expect(summary).toContain("loaded");
+    expect(summary).toContain(checks);
+    expect(summary).toContain("../shared/**");
+    expect(summary).toContain("ask timeout: 250 milliseconds");
+    const preview = await env.check("git commit -m fix");
+    expect(preview).toStartWith("ALLOW");
+    expect(preview).toContain(checks);
+    expect(await env.call("git commit -m fix")).toBeUndefined();
+    expect(await env.callTool("write", { path: "../shared/out.txt" })).toBeUndefined();
+    expect((await env.callTool("write", { path: "../other/out.txt" }))?.block).toBe(true);
+    expect(env.asked).toHaveLength(1);
+  });
+
+  test("the action filter includes paths and facts with their own switch", async () => {
+    const env = await setup({ hasUI: false });
+    await env.reload({
+      ...onlyRulesets("secrets", "record"),
+      enabled: { commands: false },
+      facts: [
+        { id: "output", when: { fact: "option-path" }, action: "ask", examples: { match: ["demo --output=out.txt"] } },
+        { id: "source", when: { fact: "script-file" }, action: "ask", examples: { match: ["python job.py"] } },
+      ],
+    });
+    const ask = await env.rules("ask");
+    expect(ask).toMatch(/ask commands .*disabled.*git-commit/);
+    expect(ask).toMatch(/ask command facts .*disabled.*source.*script-file/);
+    expect(ask).toMatch(/ask path facts \(1\): output.*option-path/);
+    expect(ask).not.toContain("secrets-env");
+    const deny = await env.rules("deny");
+    expect(deny).toMatch(/deny paths \(2\): .*secrets-env/);
+    expect(deny).not.toContain("git-commit");
+    expect(await env.rules("allow")).toContain("allow: none");
+    expect(await env.rules("typo")).toContain("Usage:");
+    expect(env.levels.at(-1)).toBe("warning");
   });
 
   test("a single path-only dialog identifies the whole call and both operations", async () => {
@@ -143,6 +210,35 @@ describe("extension", () => {
     expect(env.asked[0]).toContain(command);
     expect(env.asked[0]).toContain(`read "${join(env.project, "first.txt")}"`);
     expect(env.asked[0]).toContain(`write "${join(env.project, "second.txt")}"`);
+  });
+
+  test("changing one ruleset changes only its step in a development task", async () => {
+    const env = await setup({ hasUI: true, keys: ["y", "y", "y"] });
+    const steps = [
+      ["read", { path: "src/main.ts" }],
+      ["edit", { path: "src/main.ts", edits: [] }],
+      ["bash", { command: "bun test" }],
+      ["bash", { command: "git add src/main.ts" }],
+      ["bash", { command: "git commit --short" }],
+      ["bash", { command: "git commit -m fix" }],
+      ["bash", { command: "git push" }],
+    ] as const;
+    for (const [include, expected] of [
+      [["remote-write"], ["git push"]],
+      [["remote-write", "record"], ["git commit -m fix", "git push"]],
+    ] as const) {
+      await env.reload(onlyRulesets(...include));
+      const prompts: string[] = [];
+      for (const [tool, input] of steps) {
+        const before = env.asked.length;
+        expect(await env.callTool(tool, input)).toBeUndefined();
+        if (env.asked.length > before) {
+          expect(env.asked.length - before).toBe(1);
+          prompts.push("command" in input ? input.command : tool);
+        }
+      }
+      expect(prompts).toEqual([...expected]);
+    }
   });
 
   test("lets safe commands through without prompting", async () => {

@@ -4,7 +4,7 @@
  */
 
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { answer, answerable, boardDir, publish, questions, sweep, waitForAnswer } from "../src/board";
@@ -95,11 +95,17 @@ test("a question is answerable only inside the window", () => {
   expect(answerable({ createdAt: new Date(Date.now() - 91_000).toISOString() }, 90_000)).toBe(false);
 });
 
-test("stale questions are swept", async () => {
-  const { id } = publishBash("kubectl delete pod old");
+test("sweep removes stale board files and interrupted writes, not unrelated files", () => {
+  const { id } = publishBash("git status");
   const path = join(boardDir(), `q-${id}.json`);
+  const interrupted = `${path}.12345678.tmp`;
+  const other = join(boardDir(), "q-notes.json");
   const past = new Date(Date.now() - 60_000);
-  utimesSync(path, past, past);
-  expect(sweep(1000)).toBeGreaterThanOrEqual(1);
+  for (const file of [interrupted, other]) writeFileSync(file, "{}");
+  for (const file of [path, interrupted, other]) utimesSync(file, past, past);
+  expect(questions().map((entry) => entry.id)).toEqual([id]);
+  sweep(1000);
   expect(existsSync(path)).toBe(false);
+  expect(existsSync(interrupted)).toBe(false);
+  expect(existsSync(other)).toBe(true);
 });

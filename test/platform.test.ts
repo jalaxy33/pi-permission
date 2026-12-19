@@ -6,12 +6,12 @@ import { evaluate } from "../src/gate";
 import { compilePathRules, expandTilde, globToRegExp, normalizeSeparators } from "../src/paths";
 import { normalizeProgram } from "../src/program";
 import { tokenize } from "../src/tokenize";
-import { cleanup, workspace } from "./support";
+import { allRulesets, cleanup, workspace } from "./support";
 
 const item = workspace("pi-permission-platform-");
 afterAll(() => cleanup(item));
 
-item.config({ preset: "paranoid" });
+item.config(allRulesets);
 const config = item.load();
 
 function action(command: string): string {
@@ -71,9 +71,9 @@ describe("path patterns across separators", () => {
 
   test("a drive and a UNC pattern are absolute, not relative", () => {
     const kinds = compilePathRules([
-      { id: "drive", patterns: ["C:\\work\\**"] },
-      { id: "unc", patterns: ["\\\\server\\share\\**"] },
-      { id: "tilde", patterns: ["~/work/**"] },
+      { id: "drive", action: "deny", patterns: ["C:\\work\\**"] },
+      { id: "unc", action: "deny", patterns: ["\\\\server\\share\\**"] },
+      { id: "tilde", action: "deny", patterns: ["~/work/**"] },
     ]).rules.map((rule) => rule.compiled[0]?.kind);
     expect(kinds).toEqual(["abs", "abs", "abs"]);
   });

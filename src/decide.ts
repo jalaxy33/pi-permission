@@ -3,7 +3,7 @@ import { parseCommands, type ParsedCommand, type ScriptReader } from "./commands
 import { matchCommands, type ObserveMatch } from "./match";
 import {
   commandConfigKey, commandInOption, optionValueIsRead, readsFirstOperand,
-  runsItsOperands, scriptHash, scriptPreview, tarMode,
+  runsItsOperands, scriptPreview, tarMode,
 } from "./scripts";
 import { isRuntimeWord, RUNTIME_WORD, visible, type SimpleCommand, type WordMeta } from "./tokenize";
 import type { Action, FactKind, FactsSection, GateRules, Trace, TraceEntry, Verdict } from "./types";
@@ -34,7 +34,6 @@ export function decideFact(
   kind: FactKind,
   subject: string,
   trace?: Trace,
-  fallback: Action = "allow",
   where: TraceEntry["where"] = "command",
 ): Verdict | undefined {
   const deny = (facts.deny ?? []).filter((rule) => rule.fact === kind);
@@ -42,7 +41,7 @@ export function decideFact(
   if (deny.length === 0 && ask.length === 0) {
     // The item exists whether or not a rule acts on it, so it is recorded. That
     // is what tells "unread" apart from "no rule names this command".
-    trace?.({ where, action: fallback, source: { kind: "fact", fact: kind }, subject });
+    trace?.({ where, action: null, source: { kind: "fact", fact: kind }, subject });
     return undefined;
   }
   const action: Action = deny.length > 0 ? "deny" : "ask";
@@ -195,13 +194,11 @@ export function decide(
   const calls = typeof input === "string" ? parseCommands(input, options.cwd ?? "", options) : input;
   const merged = verdict("allow", false);
   const { facts = {}, trace, observeMatch } = options;
-  const previews = new Map<string, string>();
-  const record = (kind: FactKind, subject: string, text?: string) => {
-    const decision = decideFact(facts, kind, text === undefined ? subject : scriptHash(text), trace, fallback);
+  const previews = new Map<string, () => string | undefined>();
+  const record = (kind: FactKind, subject: string, readText?: () => string | undefined) => {
+    const decision = decideFact(facts, kind, subject, trace);
     if (!decision) return;
-    if (text !== undefined && decision.action === "ask" && !previews.has(subject)) {
-      previews.set(subject, `${JSON.stringify(subject)}\n${scriptPreview(text)}`);
-    }
+    if (readText && decision.action === "ask") previews.set(subject, readText);
     mergeInto(merged, decision);
   };
 
@@ -218,20 +215,28 @@ export function decide(
     if (matches?.unread || (args && readsRuntimeWord(args)) || simple.redirects.some((r) => isRuntimeWord(r.target))) {
       record("runtime-word", visible(argv).join(" "));
     }
-    if (args && runsItsOperands(args)) record("runner-operand", args.joined);
+    if (args && runsItsOperands(args)) record("runner-operand", visible(argv).join(" "));
     const alias = aliasDefinition(simple, args);
     if (alias !== undefined) record("alias-definition", alias);
     if (!args || !matches) continue;
     const option = commandInOption(args.program, simple.argv) ?? configCommand(args);
     if (option !== undefined) record("option-command", option);
-    if (args.program === "tar" && tarMode(argv) === "extract") record("archive-extract", args.joined);
+    if (args.program === "tar" && tarMode(argv) === "extract") record("archive-extract", visible(argv).join(" "));
 
     const commandTrace: Trace | undefined = trace && targets
       ? (entry) => trace({ ...entry, targets })
       : trace;
     mergeInto(merged, decideOne(args, matches.hits, fallback, commandTrace));
-    for (const { kind, subject, readText } of inputs) record(kind, subject, readText?.());
+    for (const { kind, subject, readText } of inputs) record(kind, subject, readText);
   }
-  if (previews.size && merged.action === "ask") merged.detail = [...previews.values()].join("\n");
+  // A later denial can still cancel the prompt. Opaque files are for display only.
+  if (merged.action === "ask" && previews.size) {
+    const details: string[] = [];
+    for (const [path, read] of previews) {
+      const text = read();
+      if (text !== undefined) details.push(`${JSON.stringify(path)}\n${scriptPreview(text)}`);
+    }
+    if (details.length) merged.detail = details.join("\n");
+  }
   return merged;
 }

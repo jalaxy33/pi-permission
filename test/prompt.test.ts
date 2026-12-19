@@ -368,6 +368,7 @@ describe("an ask addressed to another session", () => {
   process.env.PI_PERMISSION_BOARD = root;
   const from = { session: "s-asker", cwd: "/repo", mode: "json" };
   const to = "s-responder";
+  const abort = () => { throw new Error("a delivered answer cannot stop the turn"); };
 
   afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -384,6 +385,7 @@ describe("an ask addressed to another session", () => {
   test("the named session answers and the ask proceeds", async () => {
     const pending = ask({
       command: "kubectl delete pod x",
+      abort,
       reason: "deletes cluster resources",
       rules: ["ask:kubectl-destructive"],
       hasUI: false,
@@ -401,6 +403,7 @@ describe("an ask addressed to another session", () => {
   test("nobody answers: block, and the reason names the session", async () => {
     const outcome = await ask({
       command: "kubectl delete pod y",
+      abort,
       reason: "deletes cluster resources",
       hasUI: false,
       from,
@@ -416,6 +419,7 @@ describe("an ask addressed to another session", () => {
     let opened = 0;
     const pending = ask({
       command: "kubectl delete pod w",
+      abort,
       reason: "deletes cluster resources",
       hasUI: true,
       from,
@@ -440,6 +444,7 @@ describe("an ask addressed to another session", () => {
     try {
       const outcome = await ask({
         command: "kubectl delete pod z",
+        abort,
         reason: "deletes cluster resources",
         hasUI: true,
         from,

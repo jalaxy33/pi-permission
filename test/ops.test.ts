@@ -226,11 +226,14 @@ describe("a body or a program file the gate reads", () => {
     expect(collectTargets("trap '' INT", project)).toEqual([]);
   });
 
-  test("a file named by a program file option is a read", () => {
-    const paths = collectTargets("gawk -f rules.awk data", project).map(({ path }) => path);
-    expect(paths).toContain("rules.awk");
-    expect(collectTargets("at -f job.sh now", project).map(({ path, op }) => ({ path, op }))).toEqual([
-      { path: "job.sh", op: "read" },
-    ]);
+  test("script options and data operands name distinct reads, not inferred paths", () => {
+    const reads = (...paths: string[]) => paths.map((path) => ({ path, op: "read" as const }));
+    for (const program of ["awk", "gawk", "mawk", "nawk"]) {
+      expect(targets(`${program} -f one.awk -ftwo.awk records`)).toEqual(reads("one.awk", "two.awk", "records"));
+      expect(targets(`${program} -v label=value '{print label}' records`)).toEqual(reads("records"));
+    }
+    expect(targets("sed -f one.sed --file=two.sed names")).toEqual(reads("one.sed", "two.sed", "names"));
+    expect(targets("at -f job.sh now")).toEqual(reads("job.sh"));
+    expect(targets("crontab -u alice schedule.txt")).toEqual(reads("schedule.txt"));
   });
 });

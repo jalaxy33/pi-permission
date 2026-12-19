@@ -1,8 +1,8 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { loadConfig } from "./src/config";
-import { explain, formatExplanation, promptDetail } from "./src/explain";
-import { evaluate } from "./src/gate";
-import { ask, routeAsk, showLocal } from "./src/prompt";
+import { compositionOf, explain, formatComposition, formatExplanation, formatLoaded, promptDetail } from "./src/explain";
+import { evaluate, factScope } from "./src/gate";
+import { ask, routeAsk, showLocal, timeoutText } from "./src/prompt";
 import { startWatch } from "./src/watch";
 import type { ResolvedConfig, TraceEntry } from "./src/types";
 
@@ -15,12 +15,6 @@ function ruleLabels(entries: TraceEntry[]): string[] {
     if (!labels.includes(label)) labels.push(label);
   }
   return labels;
-}
-
-function ruleCounts(config: ResolvedConfig): string {
-  const { deny, ask, allow } = config.commands;
-  const facts = config.facts.deny.length + config.facts.ask.length;
-  return `${deny.length} deny / ${ask.length} ask / ${allow.length} allow rules, ${config.paths.length} path rules, ${facts} fact rules`;
 }
 
 export default async function permission(pi: ExtensionAPI) {
@@ -117,25 +111,19 @@ export default async function permission(pi: ExtensionAPI) {
   pi.registerCommand("permission", {
     description: "Show pi-permission config and composition",
     handler: async (_args, ctx) => {
-      const preset = config.preset ? `${config.preset.name} (level ${config.preset.level})` : "none";
       const session = ctx.sessionManager?.getSessionId?.() ?? "";
       const route = routeAsk({ to: process.env.PI_PERMISSION_ASK_TO, ownSession: session });
       const asks = route.kind === "local" ? "local" : `delivered to ${route.to}`;
       const removed = config.rulesets.flatMap((entry) =>
         entry.removed.map((id) => `${entry.id}:${id}`),
       );
-      const rulesets = config.rulesets
-        .map((entry) => `${entry.id} (${entry.rules} rules, ${entry.paths} paths${entry.facts > 0 ? `, ${entry.facts} facts` : ""})`)
-        .join(", ");
       ctx.ui.notify(
         [
-          `pi-permission: preset ${preset} · ${ruleCounts(config)}`,
-          `defaults: commands=${config.defaultPermission.commands}, paths=${config.defaultPermission.paths}`,
-          `rulesets: ${rulesets || "none"}`,
+          `pi-permission: ${formatComposition(compositionOf(config))}`,
           ...(removed.length > 0 ? [`removed: ${removed.join(", ")}`] : []),
           `sources: ${config.sources.length > 0 ? config.sources.join(", ") : "defaults only"}`,
           `session: ${session || "none"} · asks: ${asks}`,
-          `ask timeout: ${Math.round(config.askTimeoutMs / 1000)}s`,
+          `ask timeout: ${timeoutText(config.askTimeoutMs)}`,
           ...(config.warnings.length > 0 ? [`warnings:\n  ${config.warnings.join("\n  ")}`] : []),
           ...(config.fatal ? [config.fatal] : []),
         ].join("\n"),
@@ -158,17 +146,39 @@ export default async function permission(pi: ExtensionAPI) {
   });
 
   pi.registerCommand("permission:rules", {
-    description: "List the rule ids of one section (deny, ask, allow)",
+    description: "List command, path and fact rules, optionally filtered by action",
     handler: async (args, ctx) => {
       const wanted = String(args ?? "").trim();
       const sections = (["deny", "ask", "allow"] as const).filter(
         (section) => wanted === "" || wanted === section,
       );
-      const lines = sections.map((section) => {
-        const ids = config.commands[section].map((rule) => rule.id);
-        return `${section} (${ids.length}): ${ids.join(", ") || "none"}`;
-      });
-      ctx.ui.notify(["pi-permission rules", ...lines].join("\n"), "info");
+      if (!sections.length) {
+        ctx.ui.notify("Usage: /permission:rules [deny|ask|allow]", "warning");
+        return;
+      }
+      if (config.fatal) {
+        ctx.ui.notify(config.fatal, "error");
+        return;
+      }
+      const lines = ["pi-permission rules"];
+      for (const action of sections) {
+        const start = lines.length;
+        const add = (label: string, enabled: boolean, ids: string[]) => {
+          if (!ids.length) return;
+          lines.push(`${action} ${label} (${ids.length})${enabled ? "" : " [disabled]"}: ${ids.join(", ")}`);
+        };
+        add("commands", config.enabled.commands, config.commands[action].map(({ id }) => id));
+        add("paths", config.enabled.paths, config.paths.filter((r) => r.action === action).map(({ id }) => id));
+        if (action !== "allow") {
+          for (const scope of ["commands", "paths"] as const) {
+            const facts = config.facts[action].filter((r) => factScope(r.fact) === scope);
+            add(scope === "commands" ? "command facts" : "path facts", config.enabled[scope],
+              facts.map(({ id, fact }) => `${id} (${fact})`));
+          }
+        }
+        if (lines.length === start) lines.push(`${action}: none`);
+      }
+      ctx.ui.notify(lines.join("\n"), "info");
     },
   });
 
@@ -176,7 +186,7 @@ export default async function permission(pi: ExtensionAPI) {
     description: "Reload permission.json from disk",
     handler: async (_args, ctx) => {
       reload(ctx);
-      if (!config.fatal) ctx.ui.notify(`pi-permission: loaded ${ruleCounts(config)}`, "info");
+      if (!config.fatal) ctx.ui.notify(`pi-permission: ${formatLoaded(compositionOf(config))}`, "info");
     },
   });
 }

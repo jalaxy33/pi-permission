@@ -15,6 +15,7 @@ export function compileOutside(config?: OutsideCwdConfig): OutsideRule {
   return {
     mode: config?.mode ?? "allow",
     allow: patterns.map((pattern) => ({
+      value: pattern,
       kind: pattern.startsWith("~") || isAbsolute(pattern) ? "abs" : "rel",
       re: globToRegExp(expandTilde(pattern)),
     })),

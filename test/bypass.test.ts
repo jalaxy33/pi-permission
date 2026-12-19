@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { decide } from "../src/decide";
-import { cleanup, workspace } from "./support";
+import { allRulesets, cleanup, workspace } from "./support";
 
 const item = workspace("pi-permission-bypass-");
 afterAll(() => cleanup(item));
 
-item.config({ preset: "paranoid" });
+item.config(allRulesets);
 const config = item.load();
 
 function action(command: string): string {

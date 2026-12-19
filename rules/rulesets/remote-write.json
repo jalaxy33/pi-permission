@@ -29,7 +29,8 @@
           "git log $(printf push)",
           "git push --help",
           "git -C work push -h",
-          "git -C repo --help push"
+          "git -C repo --help push",
+          "git push -n origin main"
         ],
         "unknown": ["git $(printf push) origin main", "git \"$(printf push)\"", "git \"$ACTION\"", "$CMD push"]
       }
@@ -44,7 +45,7 @@
       "action": "ask",
       "reason": "opens or merges a pull request",
       "examples": {
-        "match": ["gh pr merge 12", "gh pr create --dry-run", "gh pr create --title --help"],
+        "match": ["gh pr merge 12", "gh pr create --dry-run", "gh pr create --title --help", "gh pr new --fill"],
         "noMatch": ["gh pr view merge", "gh pr create --help", "gh -R org/repo pr merge -h"],
         "unknown": ["gh pr $(printf view) 12"]
       }
@@ -78,8 +79,34 @@
       "action": "ask",
       "reason": "deletes a remote resource",
       "examples": {
-        "match": ["gh repo delete example/repo"],
-        "noMatch": ["gh repo view delete", "gh repo delete --help", "gh repo deploy-key delete -h"]
+        "match": [
+          "gh repo delete example/repo",
+          "gh cache delete 123",
+          "gh codespace delete -c dev",
+          "gh cs delete -c work",
+          "gh event subscription delete 42",
+          "gh gist delete abc123",
+          "gh gpg-key delete 42",
+          "gh issue delete 12",
+          "gh issue artifact delete 123",
+          "gh label delete obsolete",
+          "gh project delete 1",
+          "gh release delete v1",
+          "gh repo autolink delete 5",
+          "gh repo deploy-key delete 42",
+          "gh run delete 1234",
+          "gh secret delete DEMO",
+          "gh ssh-key delete 42",
+          "gh variable delete DEMO"
+        ],
+        "noMatch": [
+          "gh repo view delete",
+          "gh repo delete --help",
+          "gh repo deploy-key delete -h",
+          "gh repo deploy-key list",
+          "gh issue artifact list",
+          "gh label list --search delete"
+        ]
       }
     }
   ]

@@ -1,21 +1,19 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { evaluate } from "../src/gate";
-import { defaultConfigPath, readJson } from "../src/rulesets";
 import type { TraceEntry } from "../src/types";
-import { cleanup, workspace } from "./support";
+import { cleanup, onlyRulesets, workspace } from "./support";
 
 const created: Array<ReturnType<typeof workspace>> = [];
 afterAll(() => {
   for (const item of created) cleanup(item);
 });
 
-const shippedIds = readJson(defaultConfigPath(), [])!.presets!.paranoid!.include;
-
 /** A project with no shipped ruleset: only the facts this test declares are loaded. */
 function project(extra: Record<string, unknown>) {
   const item = workspace("pi-permission-facts-");
   created.push(item);
-  item.config({ preset: { id: "paranoid", remove: shippedIds }, ...extra });
+  item.config({ ...onlyRulesets(), ...extra });
   return item;
 }
 
@@ -183,7 +181,10 @@ describe("a path in an option the gate cannot classify", () => {
         const decision = evaluate(config, "bash", { command: input }, item.project, (entry) => seen.push(entry));
         expect(decision.kind).toBe(expected);
         expect(seen.filter((entry) => entry.source.kind === "fact")).toEqual([
-          { where: "paths", action: paths, source: { kind: "fact", fact: "option-path" }, subject: "build/x.tar" },
+          { where: "paths", action: null, source: { kind: "fact", fact: "option-path" }, subject: "build/x.tar" },
+        ]);
+        expect(seen.filter((entry) => entry.subject === join(item.project, "build/x.tar"))).toMatchObject([
+          { action: paths, source: { kind: "default", scope: "paths" } },
         ]);
       }
     },
@@ -226,17 +227,17 @@ describe("individual unreadable facts", () => {
   });
 
   test("a built word is recorded without unreadable and asks with it", () => {
-    const item = project({ preset: "standard" });
+    const item = project({ include: ["remote-write"] });
     const input = { command: "git $(printf status)" };
     const trace: TraceEntry[] = [];
     expect(evaluate(item.load(), "bash", input, item.project, (entry) => trace.push(entry)).kind).toBe("allow");
     expect(trace).toContainEqual(expect.objectContaining({ source: { kind: "fact", fact: "runtime-word" } }));
-    item.config({ preset: "standard", include: ["unreadable"] });
+    item.config(onlyRulesets("remote-write", "unreadable"));
     expect(evaluate(item.load(), "bash", input, item.project).kind).toBe("prompt");
   });
 
   test("dropping the file rule keeps stdin and inline checks independent", () => {
-    const item = project({ preset: "paranoid", include: [{ id: "unreadable", remove: ["unreadable-script-file"] }] });
+    const item = project({ include: [{ id: "unreadable", remove: ["unreadable-script-file"] }] });
     const config = item.load();
     expect(config.warnings).toEqual([]);
     const run = (command: string) => evaluate(config, "bash", { command }, item.project).kind;

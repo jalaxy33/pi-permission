@@ -12,6 +12,8 @@
 /** Shells whose `-c` script and `-o` values the gate understands. */
 export const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
 
+export const AWK_PROGRAMS = new Set(["awk", "gawk", "mawk", "nawk"]);
+
 const WINDOWS_SUFFIX = /\.(exe|com|cmd|bat|ps1)$/i;
 
 export function normalizeProgram(token: string): string {
@@ -28,6 +30,7 @@ export function normalizeProgram(token: string): string {
 export function programFamily(program: string): string {
   const name = normalizeProgram(program).toLowerCase();
   if (SHELLS.has(name)) return "shell";
+  if (AWK_PROGRAMS.has(name)) return "awk";
   if (name.startsWith("python") || name.startsWith("pypy")) return "python";
   if (name.startsWith("node")) return "node";
   return name;

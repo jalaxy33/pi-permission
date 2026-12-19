@@ -358,14 +358,14 @@ async function harness(
   await h.permission();
   const line = h.notes.join("\n");
   check("u20 /permission names the preset", line.includes("preset cautious (level 3)"), line);
-  check("u20 /permission counts rules", /pi-permission: preset cautious \(level 3\) · \d+ deny \/ \d+ ask \/ \d+ allow rules, \d+ path rules/.test(line), line);
+  check("u20 /permission counts rules", /pi-permission: preset cautious \(level 3\) · loaded \d+ deny \/ \d+ ask \/ \d+ allow command rules, \d+ path rules/.test(line), line);
   check("u21 /permission lists rulesets", line.includes("rulesets: irreversible"), line);
   check("u22 /permission names sources", line.includes("sources:"), line);
   check("u23 /permission shows defaults", line.includes("defaults: commands=allow, paths=allow"), line);
 
   await h.reload();
-  const counts = line.split(" · ")[1]?.split("\n")[0];
-  check("u24 reload counts the same rules as /permission", h.notes.at(-1) === `pi-permission: loaded ${counts}`, h.notes);
+  const loaded = line.split(" · ")[1]?.split("\n").slice(0, 2).join("\n");
+  check("u24 reload reports the same counts and switches as /permission", h.notes.at(-1) === `pi-permission: ${loaded}`, h.notes);
 }
 
 console.log(failures === 0 ? "all checks passed" : `${failures} checks failed`);

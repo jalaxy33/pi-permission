@@ -9,7 +9,13 @@
       "reason": "env may run a command the gate cannot read",
       "examples": {
         "match": ["env -i ls", "env -u FOO ls"],
-        "noMatch": ["env -u LANG", "env -uFOO", "env --unset FOO"]
+        "noMatch": [
+          "env -u LANG",
+          "env -uFOO",
+          "env --unset FOO",
+          "env -S 'python -u' demo.py",
+          "env --split-string='python -u' demo.py"
+        ]
       }
     },
     {
@@ -17,21 +23,36 @@
       "when": { "program": "env", "anyFlag": ["-S", "--split-string"] },
       "action": "ask",
       "reason": "env builds a command from a string",
-      "examples": { "match": ["env -S 'echo hello'"], "noMatch": ["env -i"] }
+      "examples": {
+        "match": ["env -S 'echo hello'", "env --split-string='echo hello'"],
+        "noMatch": ["env -i"]
+      }
     },
     {
       "id": "exec-command",
       "when": { "program": "command", "unlessFlag": ["-v", "-V"], "unlessOnlyFlag": ["--help"] },
       "action": "ask",
       "reason": "runs a command the gate cannot read",
-      "examples": { "match": ["LC_ALL=C command echo ok"], "noMatch": ["command -v ls", "command --help"] }
+      "examples": {
+        "match": ["command -\"$MODE\" echo demo"],
+        "noMatch": ["command -v ls", "command --help", "command -V ls", "LC_ALL=C command echo ok"]
+      }
     },
     {
       "id": "exec-relay",
       "when": { "program": ["builtin", "exec", "eval", "source", "."] },
       "action": "ask",
       "reason": "runs a command the gate cannot read",
-      "examples": { "match": ["eval 'echo ready'"], "noMatch": ["echo ready"] }
+      "examples": {
+        "match": [
+          "eval 'echo ready'",
+          "builtin echo ready",
+          "exec echo ready",
+          "source ./config.sh",
+          ". ./config.sh"
+        ],
+        "noMatch": ["echo ready"]
+      }
     },
     {
       "id": "exec-wrapper",
@@ -58,7 +79,23 @@
       "action": "ask",
       "reason": "wraps a command the gate cannot read",
       "examples": {
-        "match": ["time -o result.txt ls", "watch app --help", "time -o log tool --version"],
+        "match": [
+          "time -o result.txt ls",
+          "watch app --help",
+          "time -o log tool --version",
+          "timeout -v 5 demo",
+          "strace -o trace.log demo",
+          "ltrace -o calls.log demo",
+          "ionice -c 3 demo",
+          "chrt -o 0 demo",
+          "taskset -c 0 demo",
+          "unbuffer demo",
+          "script -c demo run.log",
+          "expect demo.exp",
+          "setsid -\"$FLAGS\" demo",
+          "nice -\"$PRIORITY\" demo",
+          "stdbuf -\"$MODE\" demo"
+        ],
         "noMatch": ["date", "timeout --help", "watch --version", "nice --help"]
       }
     },
@@ -92,7 +129,17 @@
       "reason": "runs code the gate cannot parse",
       "examples": {
         "match": ["pwsh -File task.ps1", "pwsh -File task.ps1 --help", "pwsh -Command --version"],
-        "noMatch": ["pwsh --version", "pwsh -Version", "pwsh -Help", "pwsh -?"]
+        "noMatch": [
+          "pwsh --version",
+          "pwsh -Version",
+          "pwsh -Help",
+          "pwsh -?",
+          "pwsh -h",
+          "pwsh -help",
+          "pwsh --help",
+          "pwsh -v",
+          "pwsh -version"
+        ]
       }
     },
     {
@@ -112,18 +159,33 @@
       "reason": "runs a package binary",
       "examples": {
         "match": ["bunx tsx demo.ts", "bunx tsc --version"],
-        "noMatch": ["bunx --version", "bunx --help", "bun run tsx"]
+        "noMatch": ["bunx --version", "bunx --help", "bun run tsx", "bunx -h"]
       }
     },
     {
       "id": "exec-awk-system",
       "when": {
         "program": ["awk", "gawk", "mawk", "nawk"],
-        "argvRegex": "system\\s*\\(|\\|\\s*(sh|bash|getline)"
+        "argvRegex": "system\\s*\\(|\\|\\s*(sh|bash|getline)",
+        "ignoreArgRegex": "\\s*(?:(?:BEGIN|END)\\s*)?\\{\\s*print\\s*\"[^\"\\\\$\\r\\n]*\"\\s*(?:;\\s*)?\\}\\s*"
       },
       "action": "ask",
       "reason": "runs shell commands from the awk script",
-      "examples": { "match": ["awk 'BEGIN {system(\"date\")}'"], "noMatch": ["awk 'BEGIN {print \"hello\"}'"] }
+      "examples": {
+        "match": [
+          "awk 'BEGIN {system(\"date\")}'",
+          "awk 'BEGIN {print \"system(\"; system(\"date\")}'",
+          "awk 'BEGIN {system(\"date\"); print \"system(\"}'",
+          "gawk -e 'BEGIN {print \"system(\"}' -e 'END {system(\"date\")}'",
+          "mawk 'BEGIN {system(\"date\")}'",
+          "nawk 'BEGIN {system(\"date\")}'"
+        ],
+        "noMatch": [
+          "awk 'BEGIN {print \"hello\"}'",
+          "awk 'BEGIN {print \"system(\"}'",
+          "mawk '{ print \"| getline\" }' records.txt"
+        ]
+      }
     }
   ]
 }

@@ -41,6 +41,8 @@ export interface BoardQuestion {
 const POLL_MS = 100;
 const QUESTION_PREFIX = "q-";
 const ANSWER_PREFIX = "a-";
+const BOARD_FILE = /^[qa]-[a-f0-9]{24}\.json$/;
+const PARTIAL_QUESTION = /^q-[a-f0-9]{24}\.json\.[a-f0-9]{8}\.tmp$/;
 
 /**
  * Where the board lives. `PI_PERMISSION_BOARD` points tests and portable
@@ -55,8 +57,6 @@ export function boardDir(): string {
 
 function ensure(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const tmp = join(dir, "tmp");
-  mkdirSync(tmp, { recursive: true, mode: 0o700 });
   try {
     chmodSync(dir, 0o700);
   } catch {}
@@ -109,10 +109,10 @@ export function questions(): Array<{ id: string; path: string; question: BoardQu
   }
   const out: Array<{ id: string; path: string; question: BoardQuestion }> = [];
   for (const name of names) {
-    if (!name.startsWith(QUESTION_PREFIX) || !name.endsWith(".json")) continue;
+    if (!name.startsWith(QUESTION_PREFIX) || !BOARD_FILE.test(name)) continue;
     const path = join(boardDir(), name);
     const question = read<BoardQuestion>(path);
-    if (!question) continue;
+    if (!question || name !== `${QUESTION_PREFIX}${question.id}.json` || typeof question.createdAt !== "string") continue;
     out.push({ id: question.id, path, question });
   }
   return out.sort((left, right) => left.question.createdAt.localeCompare(right.question.createdAt));
@@ -202,20 +202,7 @@ export function sweep(olderThanMs: number): number {
   }
   const now = Date.now();
   for (const name of names) {
-    if (name === "tmp") {
-      try {
-        for (const entry of readdirSync(join(dir, "tmp"))) {
-          const path = join(dir, "tmp", entry);
-          if (now - statSync(path).mtimeMs > olderThanMs) {
-            rmSync(path, { force: true });
-            removed += 1;
-          }
-        }
-      } catch {}
-      continue;
-    }
-    const ours = [QUESTION_PREFIX, ANSWER_PREFIX].some((prefix) => name.startsWith(prefix));
-    if (!ours || !name.endsWith(".json")) continue;
+    if (!BOARD_FILE.test(name) && !PARTIAL_QUESTION.test(name)) continue;
     const path = join(dir, name);
     try {
       if (now - statSync(path).mtimeMs > olderThanMs) {

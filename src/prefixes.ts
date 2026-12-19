@@ -7,6 +7,7 @@
  * that ask about it.
  */
 
+import { ASSIGNMENT, programWordIndex } from "./argv";
 import { normalizeProgram } from "./program";
 
 interface PrefixSpec {
@@ -37,14 +38,18 @@ const SPECS: Record<string, PrefixSpec> = {
   env: { assignmentsOnly: true },
 };
 
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const NUMERIC_FLAG = /^-\d+$/;
-const MAX_DEPTH = 2;
 
-function stripOne(tokens: string[], spec: PrefixSpec): string[] | undefined {
+/** The command after one known wrapper, or undefined if its syntax is opaque. */
+export function wrappedCommandIndex(tokens: string[], start: number): number | undefined {
+  const program = programWordIndex(tokens, start);
+  if (program < 0) return undefined;
+  const name = normalizeProgram(tokens[program]);
+  if (!Object.hasOwn(SPECS, name)) return undefined;
+  const spec = SPECS[name];
   let positional = spec.positional ?? 0;
 
-  for (let i = 0; i < tokens.length; i += 1) {
+  for (let i = program + 1; i < tokens.length; i += 1) {
     const token = tokens[i] as string;
     if (token === "--") continue;
 
@@ -69,19 +74,8 @@ function stripOne(tokens: string[], spec: PrefixSpec): string[] | undefined {
       positional -= 1;
       continue;
     }
-    return tokens.slice(i);
+    return i;
   }
 
   return undefined;
-}
-
-/** Peels recognized wrapper programs; anything unrecognized is returned as is. */
-export function stripPrefixes(argv: string[], depth = 0): string[] {
-  if (depth >= MAX_DEPTH || argv.length === 0) return argv;
-  const first = argv[0] as string;
-  const spec = SPECS[normalizeProgram(first)];
-  if (!spec) return argv;
-  const inner = stripOne(argv.slice(1), spec);
-  if (!inner || inner.length === 0) return argv;
-  return stripPrefixes(inner, depth + 1);
 }

@@ -32,8 +32,10 @@ export function compileRules(rules: Rule[]): CompileResult {
     if (rule.argvRegex) {
       try {
         entry.re = new RegExp(rule.argvRegex);
+        if (rule.ignoreArgRegex) entry.ignoredArg = new RegExp(`^(?:${rule.ignoreArgRegex})$`);
       } catch (error) {
-        warnings.push(`rule ${rule.id}: bad argvRegex (${(error as Error).message})`);
+        const field = entry.re ? "ignoreArgRegex" : "argvRegex";
+        warnings.push(`rule ${rule.id}: bad ${field} (${(error as Error).message})`);
         continue;
       }
     }
@@ -74,6 +76,9 @@ function matchSubcommand(rule: Rule, args: Args): MatchResult {
 
 export function matchRule(rule: CompiledRule, args: Args): MatchResult {
   if (!matchesProgram(rule, args.program)) return "noMatch";
+  // Programs sharing a rule can give the same positional different meanings.
+  if (rule.unlessPrefix?.some(([program, ...words]) => normalizeProgram(program) === args.program &&
+    words.every((word, i) => args.prefix[i] === word))) return "noMatch";
   const prefix = matchSubcommand(rule, args);
   if (prefix === "noMatch" || rule.unlessFlag?.some((flag) => args.flags.has(flag))) return "noMatch";
 
@@ -104,7 +109,16 @@ export function matchRule(rule: CompiledRule, args: Args): MatchResult {
   if (max !== undefined && missingOperand) unknown = true;
   if (rule.re) {
     if (args.dynamic.length) unknown = true;
-    else if (!rule.re.test(args.joined)) return "noMatch";
+    else {
+      // Masking may remove a match, never create one. Keep other arguments
+      // separate: a second -c or -e can carry a different statement.
+      if (!rule.re.test(args.argv.join(" "))) return "noMatch";
+      const ignore = rule.ignoredArg;
+      if (ignore) {
+        const words = args.argv.map((word, i) => i > args.programIndex && ignore.test(word) ? "\0" : word);
+        if (!rule.re.test(words.join(" "))) return "noMatch";
+      }
+    }
   }
   return unknown ? "unknown" : "match";
 }

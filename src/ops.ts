@@ -7,13 +7,13 @@ import type { Args } from "./argv";
 import { parseCommands, type ParsedCommand, type ScriptReader } from "./commands";
 import { expandTilde } from "./paths";
 import { tarMode } from "./scripts";
-import { SHELLS } from "./program";
+import { AWK_PROGRAMS, SHELLS } from "./program";
 import { type SimpleCommand, isRuntimeWord } from "./tokenize";
 import type { PathOp, PathTarget } from "./types";
 export type { PathTarget } from "./types";
 
 /** Programs whose first operand is a pattern, not a path. */
-const PATTERN_PROGRAMS = new Set(["grep", "egrep", "rg", "ag", "awk"]);
+const PATTERN_PROGRAMS = new Set(["grep", "egrep", "rg", "ag", ...AWK_PROGRAMS]);
 const PATTERN_FLAGS = ["-e", "--regexp", "-f", "--file"];
 
 const READ = new Set([
@@ -23,11 +23,8 @@ const READ = new Set([
   "tail",
   "less",
   "more",
-  "grep",
-  "egrep",
-  "rg",
-  "ag",
-  "awk",
+  ...PATTERN_PROGRAMS,
+  "crontab",
   "strings",
   "xxd",
   "od",
@@ -226,6 +223,7 @@ function operandOp(args: Args): PathOp | undefined {
   if (WRITE.has(args.program)) return "write";
   if (!READ.has(args.program)) return undefined;
   if (!PATTERN_PROGRAMS.has(args.program) || PATTERN_FLAGS.some((flag) => args.flags.has(flag))) return "read";
+  if (AWK_PROGRAMS.has(args.program) && args.flags.has("--source")) return "read";
   return undefined;
 }
 
@@ -246,17 +244,12 @@ function targetsOf(call: ParsedCommand, args: Args, omitted: PathTarget[]): Path
   // names are not paths.
   if (args.program === "trap") return targets;
 
-  // A program file named by an option is read whatever the program does with
-  // it, so a path rule on it still decides: `sed -f rules.sed`, `at -f job.sh`.
-  const script = call.programFile;
-  if (script !== undefined) add(script, "read", true);
-
   if (args.program === "tar") {
     for (const target of tarTargets(simple.argv.filter((word) => !isRuntimeWord(word)), cwd)) targets.push(target);
     return targets;
   }
 
-  for (const file of args.files) add(file.path, file.op, true);
+  for (const { path, role } of args.files) add(path, role === "write" ? "write" : "read", true);
   if (NO_PATH_OPERANDS[args.program]?.has(args.positional[0] ?? "")) return targets;
   const positionalParams = POSITIONAL_PARAMS[args.program];
   if (positionalParams) {

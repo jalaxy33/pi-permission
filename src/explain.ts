@@ -13,6 +13,9 @@ import { formatTarget } from "./paths";
 import type { ResolvedConfig, TraceEntry, TraceSource } from "./types";
 
 export interface Composition {
+  enabled: ResolvedConfig["enabled"];
+  defaultPermission: ResolvedConfig["defaultPermission"];
+  outsideCwd: { mode: ResolvedConfig["outside"]["mode"]; allowPaths: string[] };
   preset?: { name: string; level: number };
   commands: { deny: number; ask: number; allow: number };
   paths: number;
@@ -46,6 +49,48 @@ export function sourceLabel(source: TraceSource): string {
   }
 }
 
+export function compositionOf(config: ResolvedConfig): Composition {
+  return {
+    enabled: config.enabled,
+    defaultPermission: config.defaultPermission,
+    outsideCwd: { mode: config.outside.mode, allowPaths: config.outside.allow.map(({ value }) => value) },
+    preset: config.preset,
+    commands: {
+      deny: config.commands.deny.length,
+      ask: config.commands.ask.length,
+      allow: config.commands.allow.length,
+    },
+    paths: config.paths.length,
+    facts: config.facts.deny.length + config.facts.ask.length,
+    rulesets: config.rulesets.map((entry) => ({ id: entry.id, rules: entry.rules, paths: entry.paths, facts: entry.facts })),
+    sources: config.sources,
+    ...(config.fatal === undefined ? {} : { fatal: config.fatal }),
+    warnings: config.warnings,
+  };
+}
+
+export function formatLoaded(config: Composition): string {
+  if (config.fatal) return "checks: blocked (configuration error)";
+  const { commands, paths, facts, enabled, outsideCwd } = config;
+  const counts = `${commands.deny} deny / ${commands.ask} ask / ${commands.allow} allow command rules, ${paths} path rules, ${facts} fact rules`;
+  const checks = `commands=${enabled.commands ? "on" : "off"}, paths=${enabled.paths ? "on" : "off"}, outsideCwd=${outsideCwd.mode}`;
+  return `loaded ${counts}\nchecks: ${checks}`;
+}
+
+export function formatComposition(config: Composition): string {
+  const { preset, defaultPermission, outsideCwd } = config;
+  const name = preset ? `${preset.name} (level ${preset.level})` : "none";
+  const rulesets = config.rulesets.map((s) =>
+    `${s.id} (${s.rules} rules, ${s.paths} paths${s.facts > 0 ? `, ${s.facts} facts` : ""})`,
+  );
+  return [
+    `preset ${name} · ${formatLoaded(config)}`,
+    `defaults: commands=${defaultPermission.commands}, paths=${defaultPermission.paths}`,
+    ...(outsideCwd.mode === "allow" ? [] : [`outsideCwd.allowPaths: ${outsideCwd.allowPaths.map((path) => JSON.stringify(path)).join(", ") || "none"}`]),
+    `rulesets: ${rulesets.join(", ") || "none"}`,
+  ].join("\n");
+}
+
 export function explain(
   config: ResolvedConfig,
   toolName: string,
@@ -59,20 +104,7 @@ export function explain(
     ...(decision.kind === "allow" ? {} : { reason: decision.reason }),
     ...(decision.kind === "prompt" ? { title: decision.title } : {}),
     trace,
-    composition: {
-      preset: config.preset,
-      commands: {
-        deny: config.commands.deny.length,
-        ask: config.commands.ask.length,
-        allow: config.commands.allow.length,
-      },
-      paths: config.paths.length,
-      facts: config.facts.deny.length + config.facts.ask.length,
-      rulesets: config.rulesets.map((entry) => ({ id: entry.id, rules: entry.rules, paths: entry.paths, facts: entry.facts })),
-      sources: config.sources,
-      ...(config.fatal === undefined ? {} : { fatal: config.fatal }),
-      warnings: config.warnings,
-    },
+    composition: compositionOf(config),
   };
 }
 
@@ -99,24 +131,15 @@ export function promptDetail(entries: TraceEntry[], preview?: string): string | 
 
 export function formatExplanation(explanation: Explanation, command: string): string {
   const { composition } = explanation;
-  const preset = composition.preset ? `${composition.preset.name} (level ${composition.preset.level})` : "none";
-  const counts = `${composition.commands.deny} deny / ${composition.commands.ask} ask / ${composition.commands.allow} allow / ${composition.paths} path rules / ${composition.facts} fact rules`;
   const lines = [
     `${explanation.verdict.toUpperCase()}  ${command}`,
     ...(explanation.reason ? [`reason: ${explanation.reason}`] : []),
-    `preset ${preset} · ${counts}`,
-    ...(composition.rulesets.length > 0
-      ? [
-          `rulesets: ${composition.rulesets
-            .map((entry) => `${entry.id} (${entry.rules}/${entry.paths}${entry.facts > 0 ? `/${entry.facts}` : ""})`)
-            .join(", ")}`,
-        ]
-      : []),
+    formatComposition(composition),
     ...(composition.fatal ? [`fatal: ${composition.fatal}`] : []),
     ...(composition.warnings.length > 0 ? [`warnings: ${composition.warnings.join("; ")}`] : []),
     "trace:",
     ...explanation.trace.flatMap((entry) => [
-      `  ${entry.where.padEnd(8)} ${entry.action.padEnd(5)} ${sourceLabel(entry.source).padEnd(28)} ${entry.subject}`,
+      `  ${entry.where.padEnd(8)} ${(entry.action ?? "unread").padEnd(5)} ${sourceLabel(entry.source).padEnd(28)} ${entry.subject}`,
       ...(entry.targets ?? []).map((target) => `    ${formatTarget(target)}`),
     ]),
   ];

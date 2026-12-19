@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkPath, compilePathRules, globToRegExp, matchPath, resolveCandidate } from "../src/paths";
+import { compilePathRules, globToRegExp, matchPath, resolveCandidate } from "../src/paths";
 import type { PathRule } from "../src/types";
 
 const root = mkdtempSync(join(tmpdir(), "pi-permission-paths-"));
@@ -36,106 +36,78 @@ describe("globToRegExp", () => {
   });
 });
 
-describe("checkPath", () => {
-  const env = compile([{ id: "env", patterns: [".env", ".env.*"], except: [".env.example"] }]);
+describe("matchPath", () => {
+  const env = compile([{ id: "env", action: "deny", patterns: [".env", ".env.*"], except: [".env.example"] }]);
 
   test("matches a basename anywhere", () => {
-    expect(checkPath(env, ".env", project, "read")?.rule).toBe("env");
-    expect(checkPath(env, join(project, ".env"), project, "read")?.rule).toBe("env");
+    expect(matchPath(env, ".env", project, "read")[0]?.rule).toBe("env");
+    expect(matchPath(env, join(project, ".env"), project, "read")[0]?.rule).toBe("env");
   });
 
   test("honours exceptions", () => {
-    expect(checkPath(env, ".env.example", project, "read")).toBeUndefined();
+    expect(matchPath(env, ".env.example", project, "read")).toEqual([]);
   });
 
   test("matches relative patterns against the project root", () => {
-    const rules = compile([{ id: "prod", patterns: ["config/*.yml"] }]);
-    expect(checkPath(rules, "config/prod.yml", project, "read")?.rule).toBe("prod");
-    expect(checkPath(rules, "config/nested/prod.yml", project, "read")).toBeUndefined();
+    const rules = compile([{ id: "prod", action: "deny", patterns: ["config/*.yml"] }]);
+    expect(matchPath(rules, "config/prod.yml", project, "read")[0]?.rule).toBe("prod");
+    expect(matchPath(rules, "config/nested/prod.yml", project, "read")).toEqual([]);
   });
 
   test("matches absolute patterns and follows symlinks", () => {
-    const rules = compile([{ id: "abs", patterns: [join(project, ".env")] }]);
-    expect(checkPath(rules, "sneaky", root, "read")?.rule).toBe("abs");
+    const rules = compile([{ id: "abs", action: "deny", patterns: [join(project, ".env")] }]);
+    expect(matchPath(rules, "sneaky", root, "read")[0]?.rule).toBe("abs");
   });
 
   test("resolves symlinked ancestors for files that do not exist yet", () => {
     symlinkSync(project, join(root, "link-to-project"));
-    const rules = compile([{ id: "abs", patterns: [join(project, "**")] }]);
-    expect(checkPath(rules, join(root, "link-to-project", "new.txt"), root, "read")?.rule).toBe("abs");
+    const rules = compile([{ id: "abs", action: "deny", patterns: [join(project, "**")] }]);
+    expect(matchPath(rules, join(root, "link-to-project", "new.txt"), root, "read")[0]?.rule).toBe("abs");
   });
 
   test("follows a symlink whose target is outside the project", () => {
-    expect(checkPath(env, "../sneaky", project, "read")?.rule).toBe("env");
+    expect(matchPath(env, "../sneaky", project, "read")[0]?.rule).toBe("env");
   });
 
   test("follows a dangling symlink to a protected name", () => {
     expect(resolveCandidate("dangling", project).real).toBe(join(project, ".env"));
   });
 
-  test("ops excludes the operations a rule does not cover", () => {
-    const rules = compile([{ id: "ro", patterns: [".env"], ops: ["write", "delete"] }]);
-    expect(checkPath(rules, ".env", project, "read")).toBeUndefined();
-    expect(checkPath(rules, ".env", project, "write")?.rule).toBe("ro");
-  });
-
-  test("ops filter limits the operations", () => {
-    const rules = compile([{ id: "ops", patterns: [".env"], ops: ["delete"] }]);
-    expect(checkPath(rules, ".env", project, "read")).toBeUndefined();
-    expect(checkPath(rules, ".env", project, "delete")?.rule).toBe("ops");
+  test("an operation filter can select one or several operations", () => {
+    const rules = compile([
+      { id: "changes", action: "deny", patterns: [".env"], ops: ["write", "delete"] },
+      { id: "removal", action: "ask", patterns: [".env"], ops: ["delete"] },
+    ]);
+    expect(matchPath(rules, ".env", project, "read")).toEqual([]);
+    expect(matchPath(rules, ".env", project, "write").map((hit) => hit.rule)).toEqual(["changes"]);
+    expect(matchPath(rules, ".env", project, "delete").map((hit) => hit.rule)).toEqual(["changes", "removal"]);
   });
 
   test("onlyIfExists skips missing files", () => {
-    const rules = compile([{ id: "existing", patterns: ["*.env"], onlyIfExists: true }]);
-    expect(checkPath(rules, "missing.env", project, "read")).toBeUndefined();
-    expect(checkPath(rules, ".env", project, "read")?.rule).toBe("existing");
+    const rules = compile([{ id: "existing", action: "deny", patterns: ["*.env"], onlyIfExists: true }]);
+    expect(matchPath(rules, "missing.env", project, "read")).toEqual([]);
+    expect(matchPath(rules, ".env", project, "read")[0]?.rule).toBe("existing");
   });
 
   test("uses the rule reason when present", () => {
-    const rules = compile([{ id: "msg", patterns: [".env"], reason: "hands off" }]);
-    expect(checkPath(rules, ".env", project, "read")?.reason).toBe("hands off");
+    const rules = compile([{ id: "msg", action: "deny", patterns: [".env"], reason: "hands off" }]);
+    expect(matchPath(rules, ".env", project, "read")[0]?.reason).toBe("hands off");
   });
 
-  test("denies by default", () => {
-    const rules = compile([{ id: "env", patterns: [".env"] }]);
-    expect(checkPath(rules, ".env", project, "read")?.action).toBe("deny");
-  });
-
-  test("ask rules report their action", () => {
-    const rules = compile([{ id: "env", patterns: [".env"], action: "ask" }]);
-    expect(checkPath(rules, ".env", project, "read")?.action).toBe("ask");
-  });
-
-  test("matchPath returns every matching rule in order", () => {
+  test("matching preserves every action in declaration order before precedence", () => {
     const rules = compile([
-      { id: "first", patterns: [".env"] },
-      { id: "second", patterns: [".env"], action: "ask" },
+      { id: "first", patterns: [".env"], action: "ask" },
+      { id: "second", patterns: [".env"], action: "deny" },
+      { id: "third", patterns: [".env"], action: "allow" },
     ]);
-    expect(matchPath(rules, ".env", project, "read").map((hit) => hit.rule)).toEqual([
-      "first",
-      "second",
+    expect(matchPath(rules, ".env", project, "read").map(({ rule, action }) => [rule, action])).toEqual([
+      ["first", "ask"], ["second", "deny"], ["third", "allow"],
     ]);
-  });
-
-  test("ask respects ops", () => {
-    const rules = compile([
-      { id: "env", patterns: [".env"], action: "ask", ops: ["read"] },
-      { id: "ro", patterns: ["*.pem"], action: "ask", ops: ["write", "delete"] },
-    ]);
-    expect(checkPath(rules, ".env", project, "read")?.action).toBe("ask");
-    expect(checkPath(rules, ".env", project, "write")).toBeUndefined();
-    expect(checkPath(rules, "key.pem", project, "read")).toBeUndefined();
-    expect(checkPath(rules, "key.pem", project, "write")?.action).toBe("ask");
   });
 
   test("a relative allow rule does not cover a symlink out of the project", () => {
     const rules = compile([{ id: "workspace", patterns: ["**"], action: "allow" }]);
-    expect(checkPath(rules, ".env", project, "read")?.rule).toBe("workspace");
-    expect(checkPath(rules, "escape", project, "read")).toBeUndefined();
-  });
-
-  test("allow rules report their action", () => {
-    const rules = compile([{ id: "public", patterns: ["*.txt"], action: "allow" }]);
-    expect(checkPath(rules, "notes.txt", project, "read")?.action).toBe("allow");
+    expect(matchPath(rules, ".env", project, "read")[0]?.rule).toBe("workspace");
+    expect(matchPath(rules, "escape", project, "read")).toEqual([]);
   });
 });

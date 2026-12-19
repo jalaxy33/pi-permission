@@ -12,8 +12,8 @@
       "action": "ask",
       "reason": "publishes a release",
       "examples": {
-        "match": ["gh release create v1.0"],
-        "noMatch": ["gh release view create", "gh release create --help"]
+        "match": ["gh release create v1.0", "gh release new v2.0"],
+        "noMatch": ["gh release view create", "gh release create --help", "gh release create -h"]
       }
     },
     {
@@ -30,7 +30,12 @@
           "npm publish",
           "npm publish --dry-run",
           "npm publish --tag --help",
-          "cargo publish --dry-run"
+          "cargo publish --dry-run",
+          "bun publish",
+          "pnpm publish --tag next",
+          "yarn publish",
+          "npm unpublish demo@1.0.0",
+          "gem push demo.gem"
         ],
         "noMatch": [
           "npm run publish",
