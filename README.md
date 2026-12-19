@@ -10,6 +10,8 @@ Any refusal blocks the call. Otherwise, requests for confirmation share one prom
 
 ## Install
 
+**Upgrading from 0.7?** [Check your configuration first](docs/configuration.md#upgrade-checklist). Version 0.8 changes which operations prompt, even with no config file. Old custom rule formats block gated tools until migrated.
+
 ```bash
 pi install npm:@jalaxy33/pi-permission
 ```

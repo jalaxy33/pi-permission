@@ -25,6 +25,19 @@ A config rule with the same `id` as a bundled rule replaces it. Moving a `deny` 
 
 Config is re-read on session start; `/permission:reload` reloads it without restarting pi.
 
+## Upgrade checklist
+
+From 0.7 to 0.8, the default preset is still `standard`, but its coverage changed. Check both [config files](#files-and-precedence) and any rulesets they load.
+
+- **Presets:** Only `paranoid` now includes `dynamic-exec`, `runtime-args` and `unreadable`. On lower levels, add the ones you need to [`include`](#include); on `minimal`, add `remote-exec` too if you relied on it. Without another match, scripts and PowerShell follow the command default (shipped: `allow`).
+- **Command defaults:** The shipped `env-print`, `command-query` and `git-push-lease` grants are gone. For example, `command -v sh` now follows the default unless another rule matches, and `git push --force-with-lease` asks under `remote-write`.
+- **Custom rules:** Convert `commands.ask`, `commands.deny`, `commands.allow` and the corresponding fact lists into [declaration arrays](#rule-declarations). Move conditions under `when`, put `action` on each rule and add `examples.match`. For [paths](#path-rules), make an implicit `deny` explicit and rename `message` to `reason`. Remove `instead`.
+- **Removed selectors:** Replace the `opaque` and `no-inplace` rulesets with explicit rules if needed. Replace the `opaque-code`, `opaque-inline` and `unread-work` groups with one rule per [fact](#facts). The old `unreadable-opaque` rule is now eight `unreadable-<fact>` rules.
+- **Overrides and exclusions:** Recheck rule ids against [the shipped rulesets](../rules/rulesets/). For example, `git-reset-hard` and `git-discard` moved to `bulk-delete`. Overriding `kubectl-change` no longer covers `kubectl-update`, `kubectl-set-env` or `kubectl-delete-on-update`.
+- **JSON traces:** An unread fact without a rule now has `"action": null`. Read the separate default entry for the fallback, and [`targets`](#command-targets) for command operands.
+
+After updating, run `/reload`, inspect `/permission` for [errors and warnings](#diagnostics), then use `/permission:check <command>` to verify decisions without executing the command.
+
 ## Concepts
 
 ### Preset
