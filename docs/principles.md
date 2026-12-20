@@ -5,6 +5,15 @@ person doing the work. Each rule has to stand on its own, so the text carries no
 file names, line numbers or current state of the code; the examples only make a
 rule concrete.
 
+## Revising these rules
+
+Before changing this document, show the user the proposed changes, the reasons
+for them and their effects. Make the changes only after the user has reviewed
+and explicitly approved them.
+
+Approval covers only what the user reviewed. This requirement also applies to
+changes to this section.
+
 ## What may be written here
 
 Three tests, all at once:
@@ -171,3 +180,25 @@ decision says so, because every gated call now pays for it.
 **Bad examples.** "This is additive, nothing else changes", while every command the
 new item reaches gets a different answer. "The documentation is updated", which
 names an artifact and nothing that moves.
+
+### 4. Identify the reader before deciding what to write
+
+**Rule.** Before writing, identify the intended readers and the problem they
+are trying to solve. For each item, name the task it helps them complete, the
+decision it helps them make or the specific mistake it helps them avoid. If you
+cannot, leave it out.
+
+**Comment.** Accuracy alone does not make information necessary. Let the
+readers' needs determine what to include, not how much the author knows or how
+complex the implementation is. Explain each fact in full in one place and refer
+to it elsewhere as needed. Usage instructions describe current behaviour, not
+how it evolved.
+
+**Good examples.** A quick start shows first-time users how to install the
+plugin, use it and verify that it works. A configuration reference explains
+settings and their effects to users adjusting permissions. Development rules
+tell maintainers which design constraints and working practices to follow.
+
+**Bad examples.** Explaining parser internals in a quick start. Recounting
+changes from release to release in a configuration reference. Maintaining the
+same list of rules separately in several documents.
