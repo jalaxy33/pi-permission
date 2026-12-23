@@ -10,6 +10,11 @@
     "operands": [{"rest": "assignments"}]
   },
   {
+    "program": ".",
+    "builtin": true,
+    "operands": [{"rest": "infer"}]
+  },
+  {
     "program": "trap",
     "builtin": true,
     "afterOperand": "data",

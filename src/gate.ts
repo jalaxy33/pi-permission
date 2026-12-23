@@ -227,12 +227,34 @@ export function evaluate(
 
   if (!config.enabled.paths && file?.op === "read") return { kind: "allow" };
   if (!config.enabled.commands && !config.enabled.paths && config.outside.mode === "allow") return { kind: "allow" };
-  const targets = toolTargets(toolName, input, cwd, { readScript: files.readScript, isFile: files.isScriptFile, programs: config.programs });
+  const resolvePath = createPathResolver(cwd);
+  let sources: Set<string> | undefined;
+  const targets = toolTargets(toolName, input, cwd, {
+    programs: config.programs,
+    isFile: files.isScriptFile,
+    readScript: files.readScript,
+    // Nested sources are discovered while walking their parents. Do not
+    // open denied inputs. Trace and prompt only during the final decision.
+    canRead(path) {
+      if (!config.enabled.paths) return true;
+      (sources ??= new Set()).add(path);
+      return decidePaths(config, [{ path, op: "read" }], resolvePath, undefined)?.kind !== "block";
+    },
+  });
   if (!targets) return { kind: "allow" };
+
+  // Explicit executable paths and bare script names are not always operands.
+  if (sources) {
+    for (const target of targets.paths) {
+      if (target.op === "read" && !target.unresolved && !target.basenameOnly && !target.unclassified) {
+        sources.delete(resolvePath(target.path).abs);
+      }
+    }
+    for (const path of sources) targets.paths.push({ path, op: "read" });
+  }
 
   // An ask is pending until every independent check has had a chance to block.
   const prompts: Extract<GateDecision, { kind: "prompt" }>[] = [];
-  const resolvePath = createPathResolver(cwd);
   // A file refusal settles execution, but a command may still request a stop.
   // Check only those denials: a blocked call must never load a prompt preview.
   const refuse = (reason: string): GateDecision => {

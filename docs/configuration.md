@@ -163,7 +163,7 @@ Use `unlessLeadingFlag` when option-looking filenames can follow an operand. For
 
 The parser skips known option values when finding subcommands. `git -C repo push` matches `push`; `git commit -m --dry-run` uses `--dry-run` as text. Unknown option values can count as positional arguments. `--` normally ends flag parsing. With `separator: "expression"` (as in `find` and `gfind`), the parser skips `--` and still recognizes expression options such as `-name`.
 
-The gate checks nested Bash commands, recognizable wrappers and readable shell scripts. Paths shown in a prompt are inferred, not a complete list of side effects.
+The gate checks nested Bash commands, recognizable wrappers and readable shell scripts. It checks read permissions before opening an explicit script, including a directly invoked executable or a nested source. A denial prevents inspection. For an `ask`, the gate may inspect the file before the single approval prompt so an inner refusal still wins. Paths shown in a prompt are inferred, not a complete list of side effects.
 
 ### Path rules
 

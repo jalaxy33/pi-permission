@@ -11,6 +11,8 @@ import { unlayer } from "./unlayer";
 
 export interface ScriptReader {
   programs?: Programs;
+  /** Check a concrete script source before inspection or scheduling a preview. */
+  canRead?: (path: string) => boolean;
   readScript?: (path: string) => string | undefined;
   isFile?: (path: string) => boolean;
 }
@@ -210,16 +212,22 @@ function parseCommand(
   return { simple, cwd, argv, args, environment, entryCwd, pathWords, pathArgs, bases, redirects, inputs: [] };
 }
 
+interface ScriptAccess {
+  isFile?: ScriptReader["isFile"];
+  readScript(path: string): string | undefined;
+  preview(path: string): ScriptFact["readText"];
+}
+
 function followScripts(
   call: ParsedCommand,
-  reader: ScriptReader,
+  reader: ScriptAccess,
   visit: (body: string, file?: string) => void,
 ): void {
   const { simple, argv, args, cwd, inputs } = call;
   if (!args || !argv) return;
   // Never open a literal namesake of a runtime path for inspection or preview.
   const here = (path: string, word?: PathWord, base = call.entryCwd ?? cwd) => {
-    if (word?.variable || (base.variable && !isAbsolute(path))) return undefined;
+    if (word?.variable || isRuntimeWord(path) || (base.variable && !isAbsolute(path))) return undefined;
     return base.text ? resolve(base.text, path) : path;
   };
   // Resolve a known script name without replacing the literal command used by rules.
@@ -231,9 +239,9 @@ function followScripts(
   const fileAt = (index: number) => here(words[index], call.pathWords[programIndex + index],
     index === 0 ? call.entryCwd : call.bases?.[programIndex + index]);
 
-  if (program.includes("/") || program.includes(sep) || program.startsWith(".")) {
+  if (!scope?.builtin && (program.includes("/") || program.includes(sep) || program.startsWith("."))) {
     const file = fileAt(0);
-    const text = file && reader.readScript?.(file);
+    const text = file && reader.readScript(file);
     if (text === undefined || looksBinary(text)) {
       inputs.push({ kind: "program-path", subject: program });
     } else {
@@ -243,12 +251,15 @@ function followScripts(
       } else inputs.push({ kind: "program-path", subject: program });
     }
   }
-  for (const { path, role, index, initial } of files) {
-    if ((role !== "script" && role !== "shell") || isRuntimeWord(path)) continue;
-    const file = here(path, call.pathWords[index], initial ? call.entryCwd : call.bases?.[index]);
-    const text = role === "shell" && file ? reader.readScript?.(file) : undefined;
+  const inspectScript = (word: PathWord, shell: boolean, base?: PathWord) => {
+    const file = here(word.text, word, base);
+    const text = shell && file ? reader.readScript(file) : undefined;
     if (text !== undefined && !looksBinary(text)) visit(text, file);
-    else inputs.push({ kind: "script-file", subject: file ?? path });
+    else inputs.push({ kind: "script-file", subject: file ?? word.text.replaceAll(RUNTIME_WORD, "$(…)") });
+  };
+  for (const { path, role, index, initial } of files) {
+    if (role !== "script" && role !== "shell") continue;
+    inspectScript(pathSuffix(call.pathWords[index], path), role === "shell", initial ? call.entryCwd : call.bases?.[index]);
   }
   const shell = scope?.runner === "shell";
   const streamMode = parsed.scriptStream ?? scope?.stdin;
@@ -266,7 +277,7 @@ function followScripts(
     heredocs.length > 0 || parsed.flags.has("-") || !!explicitStdin || !!redirect ||
     (stream !== undefined && parsed.positional.slice(parsed.operandStart).includes(stream));
   const inputFile = redirect && here(redirect.text, redirect, cwd);
-  const stdin = () => simple.stdinText ?? (inputFile && reader.readScript?.(inputFile)) ??
+  const stdin = () => simple.stdinText ?? (inputFile && reader.readScript(inputFile)) ??
     (heredocs.length ? heredocs.join("\n") : undefined);
   const recordStdin = () => {
     const text = stdin();
@@ -311,10 +322,10 @@ function followScripts(
       return;
     }
     if (!shell) {
-      inputs.push({ kind: "script-file", subject: file, readText: () => reader.readScript?.(file) });
+      inputs.push({ kind: "script-file", subject: file, readText: reader.preview(file) });
       return;
     }
-    const text = reader.readScript?.(file);
+    const text = reader.readScript(file);
     if (text === undefined) inputs.push({ kind: "script-file", subject: file });
     else visit(text, file);
   } else if (!code.length) {
@@ -326,14 +337,23 @@ function followScripts(
 
 export function parseCommands(text: string, cwd: string, files: ScriptReader = {}): ParsedCommand[] {
   const commands: ParsedCommand[] = [];
-  const cache = new Map<string, string | undefined>();
-  const reader: ScriptReader = {
-    isFile: files.isFile,
-    readScript(path) {
-      if (!cache.has(path)) cache.set(path, files.readScript?.(path));
-      return cache.get(path);
-    },
-  };
+  const cache = new Map<string, ScriptFact["readText"]>();
+  // Register a source at discovery time, even when opening it is deferred
+  // until the final prompt. Both paths share the same per-call result.
+  function preview(path: string): ScriptFact["readText"] {
+    if (!cache.has(path)) {
+      const allowed = files.canRead?.(path) !== false;
+      let text: string | undefined;
+      let opened = false;
+      cache.set(path, allowed ? () => {
+        if (!opened) text = files.readScript?.(path);
+        opened = true;
+        return text;
+      } : undefined);
+    }
+    return cache.get(path);
+  }
+  const reader = { isFile: files.isFile, preview, readScript: (path: string) => preview(path)?.() };
 
   // File content is reusable, but its relative references depend on cwd.
   // Only an active recursive call is a cycle across different directories.
