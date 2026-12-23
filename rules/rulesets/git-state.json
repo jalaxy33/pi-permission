@@ -13,6 +13,21 @@
       }
     },
     {
+      "id": "git-ref-update",
+      "when": { "program": "git", "subcommand": ["update-ref"], "unlessFlag": ["-h", "--help"] },
+      "action": "ask",
+      "reason": "can change Git references",
+      "examples": {
+        "match": [
+          "git update-ref refs/heads/topic HEAD",
+          "git -C repo update-ref HEAD \"$new\" \"$old\"",
+          "git update-ref -m --help refs/heads/topic HEAD",
+          "git update-ref --stdin"
+        ],
+        "noMatch": ["git update-ref -h", "git -C repo update-ref --help", "git update-ref -d --help", "git show-ref", "git log -- update-ref"]
+      }
+    },
+    {
       "id": "git-branch-delete",
       "when": {
         "program": "git",

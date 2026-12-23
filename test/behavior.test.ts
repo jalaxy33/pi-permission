@@ -24,7 +24,7 @@ const operations = [
     "git reset --hard", "git checkout -- src/a.ts", "git restore .", "git restore --staged --worktree src/a.ts",
     "find . -delete", "gfind . -delete",
   ]],
-  ["git-state", "prompt", ["git merge topic"]],
+  ["git-state", "prompt", ["git merge topic", "git update-ref refs/heads/topic HEAD", "git update-ref --stdin"]],
   ["database", "prompt", [
     "sqlx db drop", "sqlx database reset", "prisma migrate reset", "prisma db push --force-reset",
     "rails db:drop", "rake db:reset", "flyway clean",
@@ -38,7 +38,7 @@ const operations = [
     "kubectl set env deployment/web MODE=prod --list=false",
   ]],
   ["dynamic-exec", "prompt", ["bun x tsx", "bunx tsx", "eval echo"]],
-  ["record", "prompt", ["git commit -m msg", "LANG=C timeout 5 git commit -m msg"]],
+  ["record", "prompt", ["git commit -m msg", "LANG=C timeout 5 git commit -m msg", "git commit-tree HEAD^{tree}"]],
   ["remote-write", "prompt", ["gh pr create --fill", "gh pr merge 12"]],
   ["publish", "prompt", ["gh release create v1"]],
   ["runtime-args", "prompt", ["find . -exec echo {} +", "xargs echo"]],

@@ -342,7 +342,7 @@
   },
   {
     "program": "git",
-    "subcommand": ["config", "help", "version", "tag", "update-ref"],
+    "subcommand": ["commit-tree", "config", "help", "version", "tag", "update-ref"],
     "operands": [{"rest": "text"}]
   },
   {
@@ -423,6 +423,15 @@
       {"names": ["--no-porcelain"], "role": "flag", "clears": ["porcelain"]},
       {"names": ["-z", "--null"], "role": "flag", "id": "null"},
       {"names": ["--no-null"], "role": "flag", "clears": ["null"]}
+    ]
+  },
+  {
+    "program": "git",
+    "subcommand": ["commit-tree"],
+    "options": [
+      {"names": ["-m", "-p"], "role": "text", "attached": true},
+      {"names": ["-F"], "role": "read", "stream": "-", "attached": true},
+      {"names": ["-S"], "role": "text", "optional": true, "attached": true}
     ]
   },
   {

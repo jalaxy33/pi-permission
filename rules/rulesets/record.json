@@ -1,6 +1,6 @@
 {
   "$schema": "../../schema.json",
-  "description": "Records local changes: a forced add, a commit or an annotated tag.",
+  "description": "Records local changes: forced adds, commit creation and annotated tags.",
   "commands": [
     {
       "id": "git-commit",
@@ -39,6 +39,20 @@
           "git --version commit"
         ],
         "unknown": ["git $(printf commit)"]
+      }
+    },
+    {
+      "id": "git-commit-tree",
+      "when": { "program": "git", "subcommand": ["commit-tree"], "unlessOnlyFlag": ["-h", "--help"] },
+      "action": "ask",
+      "reason": "creates a commit object",
+      "examples": {
+        "match": [
+          "git commit-tree HEAD^{tree} -p HEAD -m snapshot",
+          "git -C repo commit-tree \"$tree\" -m --help",
+          "commit=$(git commit-tree \"$tree\" -p HEAD -m \"$message\")"
+        ],
+        "noMatch": ["git commit-tree -h", "git -C repo commit-tree --help", "git write-tree", "git log -- commit-tree"]
       }
     },
     {

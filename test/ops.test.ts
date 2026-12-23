@@ -34,6 +34,7 @@ describe("collectTargets", () => {
     for (const command of [
       "git tag -F .env v1", "git tag -F.env v1", "git tag --file=.env v1",
       "git tag -aF.env v1", "git archive --add-file=.env HEAD",
+      "git commit-tree HEAD^{tree} -F .env", "git commit-tree -F.env -m .env HEAD^{tree}",
     ]) {
       expect([command, targets(command)]).toEqual([command, [{ path: ".env", op: "read" }]]);
     }
@@ -43,6 +44,8 @@ describe("collectTargets", () => {
     for (const command of [
       "git tag -m .env v1", "git tag --message=.env v1", "git tag --list .env", "git tag --format=.env -l",
       "git archive --prefix=.env HEAD", "git update-ref -m .env refs/heads/topic HEAD",
+      "git commit-tree -p refs/heads/main -m .env HEAD^{tree}", "git commit-tree refs/heads/main -m.env",
+      "git commit-tree HEAD^{tree} -F -", "git commit-tree -F- HEAD^{tree}",
     ]) expect([command, targets(command)]).toEqual([command, []]);
   });
 

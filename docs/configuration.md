@@ -50,13 +50,15 @@ Select by effect: `migrate` does not include `database`, and `deploy` does not i
 | [infra](../rules/rulesets/infra.json) | Terraform apply/destroy, Kubernetes deletions, volume removal |
 | [remote-write](../rules/rulesets/remote-write.json) | `git push`, pull requests, GitHub resource deletion |
 | [publish](../rules/rulesets/publish.json) | Package publishing and GitHub release creation |
-| [record](../rules/rulesets/record.json) | Git commits, forced adds, annotated tags |
-| [git-state](../rules/rulesets/git-state.json) | Merges, rebases, reverts, forced branch deletion |
+| [record](../rules/rulesets/record.json) | Git commits (including `git commit-tree`), forced adds, annotated tags |
+| [git-state](../rules/rulesets/git-state.json) | `git update-ref`, merges, rebases, reverts, forced branch deletion |
 | [migrate](../rules/rulesets/migrate.json) | Schema migrations and database initialization |
 | [deploy](../rules/rulesets/deploy.json) | Kubernetes updates, Helm installs and upgrades |
 | [dynamic-exec](../rules/rulesets/dynamic-exec.json) | `eval`, `source`, `bunx`, wrappers whose inner command is unclear |
 | [runtime-args](../rules/rulesets/runtime-args.json) | `xargs`, `parallel`, `find -exec` |
 | [unreadable](../rules/rulesets/unreadable.json) | The `powershell` tool, `python job.py`, code piped to a shell, arguments built at runtime |
+
+`git-state` asks about `git update-ref --stdin` even for a verification-only batch: the command line does not distinguish it from a write. With `irreversible` enabled, its denial of `git update-ref -d` takes precedence.
 
 To reuse the [command rule example](#command-rules), save the entire JSON object as `./rules/team.json` relative to your config. Set `"rulesets": {"team": "./rules/team.json"}` and add `team` to `include`. You can also inline the object. A ruleset accepts only rule arrays, `description` and `$schema`.
 

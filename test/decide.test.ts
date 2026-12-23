@@ -29,10 +29,6 @@ describe("decide", () => {
     expect(action("bash -c 'git filter-repo --path x'")).toBe("deny");
   });
 
-  test("allows the harmless half of update-ref", () => {
-    expect(action("git update-ref refs/heads/x abc")).toBe("allow");
-  });
-
   test("a flag value cannot pass for a subcommand", () => {
     expect(action('git commit -m "reflog delete"')).toBe("ask");
     expect(action("git commit -m filter-repo")).toBe("ask");
@@ -55,7 +51,7 @@ describe("decide", () => {
       "bunx --version", "bunx --help",
       "alembic -c app.ini current", "goose sqlite3 up status", "sqlx database --help", "manage.py migrate --plan",
       "docker run --privileged=false image", "docker run image echo --privileged", "git checkout main --",
-      "git update-ref -m -d refs/heads/topic HEAD", "git tag -l --format=.env",
+      "git update-ref -d --help", "git commit-tree -h", "git tag -l --format=.env",
       "sudo --version", "git commit --short", "git commit --porcelain", "git commit -z", "git rebase --show-current-patch",
       "rsync -an --delete src/ dst/", "docker container inspect exec", "docker ps --format 'system prune'",
       "redis-cli GET FLUSHDB", "bun run x", "git -C . checkout main", "truncate -s 1024 report-s0.txt",
@@ -78,6 +74,7 @@ describe("decide", () => {
     for (const command of [
       "git commit -m x",
       "cd repo && git commit -m x",
+      "git update-ref -m -d refs/heads/topic HEAD",
       "git commit -n", "git commit -m --dry-run", "git commit -am --dry-run",
       "git push -o -n", "git push --push-option --dry-run", "git push -ooption",
       "git add -f -- --dry-run", "git clean -feignored", "git clean -f -e -n",
