@@ -305,8 +305,19 @@ export function parseArgs(
       if (option) {
         setFlag(flags, option.flag);
         for (const letter of option.letters) applyFlag(table, letter, flags, uncertainFlags);
-        const value = option.takesWord ? argv[++i] : option.inline;
+        const next = spec?.optional === "next";
+        // A next-only value is separate even when the option itself contains '='.
+        if (next && (argv[i + 1] === undefined || argv[i + 1].startsWith("-"))) continue;
+        const value = next || option.takesWord ? argv[++i] : option.inline;
         const word = words?.[i];
+        if (next) {
+          // A fixed leading character already distinguishes code from another option.
+          if (word ? word.variable?.first === 0 : value !== undefined && isRuntimeWord(value)) {
+            uncertain = true;
+            continue;
+          }
+          if (!value) continue;
+        }
         if (table && spec?.ifValue && value !== undefined) {
           // Use the same explicit bindings as file checks, without rewriting the rule's argv.
           const setting = word ? word.text.slice(argv[i].length - value.length) : value;
@@ -346,7 +357,7 @@ export function parseArgs(
           }
         }
         if (value !== undefined && isRuntimeWord(value)) {
-          if (role === "module") {
+          if (role === "module" || (next && role === "inline")) {
             code.push({ role, text: value.replaceAll(RUNTIME_WORD, "$(…)"), index: i });
           }
           dynamic.push(i);

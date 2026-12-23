@@ -46,7 +46,7 @@ export function readOption(table: OptionTable | undefined, token: string): Optio
   if (!table || token === "-" || token === "--" || (!token.startsWith("-") && !table.options.has(token))) return undefined;
   const takesValue = (flag: string) => {
     const spec = table.options.get(flag);
-    return spec && spec.role !== "flag" && !spec.optional;
+    return spec && spec.role !== "flag" && spec.optional !== true;
   };
 
   if (token.startsWith("--")) {
@@ -81,8 +81,7 @@ export function readOption(table: OptionTable | undefined, token: string): Optio
       // and it stays opaque (`openssl -inkey`, `git -ccore.pager=cat`).
       return attached ? { flag, inline: rest, takesWord: false, letters } : undefined;
     }
-    // Nothing against it: a value-taking flag reads the next word (`-o out`),
-    // an option whose value is optional does not (`sed -i`).
+    // Attached-only values stop here. The caller can check the next word for a conditional value.
     return { flag, takesWord: !!takesValue(flag), letters };
   }
   return undefined;

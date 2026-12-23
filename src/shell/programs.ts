@@ -21,7 +21,7 @@ interface Option {
   modulePath?: "path" | "url";
   envEffect?: "clear" | "unset";
   attached?: true;
-  optional?: true;
+  optional?: true | "next";
   ifValue?: string;
   unlessEnv?: string;
   stream?: string;
@@ -119,12 +119,13 @@ function validateOption(value: unknown, where: string) {
       : value.entry === "keep-options" && (role === "inline" || role === "module"), where, "invalid entry mode");
   }
   if (value.id !== undefined) check(typeof value.id === "string" && id.test(value.id), where, "invalid option id");
-  for (const k of ["local", "attached", "optional", "boolean", "equivalent"]) {
+  for (const k of ["local", "attached", "boolean", "equivalent"]) {
     if (value[k] !== undefined) check(value[k] === true, where, `${k} must be true or omitted`);
   }
   if (stream !== undefined) check(fileRoles.has(role) && typeof stream === "string" && stream.trim(), where, "invalid stream");
   if (attached) check(role !== "flag", where, "flags do not take attached values");
-  if (optional) check(role === "text" && attached, where, "optional requires attached text");
+  if (optional === true) check(role === "text" && attached, where, "optional requires attached text");
+  else if (optional !== undefined) check(optional === "next" && role === "inline" && !attached, where, "invalid optional value");
   if (value.ifValue !== undefined) {
     check(role === "value" && typeof value.ifValue === "string" && word.test(value.ifValue) &&
       !!(sets || clears), where, "ifValue requires a value option with sets or clears");

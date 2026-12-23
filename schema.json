@@ -330,7 +330,10 @@
         },
         "local": {"const": true, "description": "Use this option only at the declared command depth, not in its subcommands."},
         "attached": {"const": true},
-        "optional": {"const": true, "description": "A value may be attached or supplied with =. Never consume the following argument."},
+        "optional": {
+          "enum": [true, "next"],
+          "description": "true: attached text only. next: take a separate inline expression unless it starts with a dash."
+        },
         "unlessEnv": {"$ref": "#/$defs/variableName"},
         "ifValue": {"type": "string", "pattern": "^\\S+$"},
         "equivalent": {
@@ -377,7 +380,14 @@
         {"if": {"properties": {"envEffect": {"const": "clear"}}, "required": ["envEffect"]}, "then": {"properties": {"role": {"const": "flag"}}}},
         {"if": {"properties": {"envEffect": {"const": "unset"}}, "required": ["envEffect"]}, "then": {"properties": {"role": {"const": "text"}}, "not": {"required": ["optional"]}}},
         {"if": {"required": ["enabledValues"]}, "then": {"required": ["boolean"]}},
-        {"if": {"required": ["optional"]}, "then": {"properties": {"role": {"enum": ["text"]}}, "required": ["attached"]}},
+        {
+          "if": {"required": ["optional"], "properties": {"optional": {"const": true}}},
+          "then": {"properties": {"role": {"const": "text"}}, "required": ["attached"]}
+        },
+        {
+          "if": {"required": ["optional"], "properties": {"optional": {"const": "next"}}},
+          "then": {"properties": {"role": {"const": "inline"}}, "not": {"required": ["attached"]}}
+        },
         {"if": {"required": ["unlessEnv"]}, "then": {"properties": {"role": {"const": "shell"}}}},
         {"if": {"required": ["attached"]}, "then": {"not": {"properties": {"role": {"enum": ["flag"]}}}}},
         {"if": {"required": ["boolean"]}, "then": {"not": {"anyOf": [{"required": ["sets"]}, {"required": ["clears"]}]}}},

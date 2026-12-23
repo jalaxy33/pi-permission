@@ -57,6 +57,7 @@ describe("schema", () => {
       { afterOperand: { dataIfSet: "1BAD" } },
       { runner: "shell", shellEnv: { name: "INIT", unlessEnv: "" } },
       { options: [{ names: ["--file"], role: "read", unlessEnv: "SKIP" }] },
+      { options: [{ names: ["--show"], role: "inline", optional: "next", attached: true }] },
       { options: [{ names: ["--mode"], role: "value", ifValue: "wide" }] },
     ]) {
       const programs = [{ program: "example", ...syntax }];

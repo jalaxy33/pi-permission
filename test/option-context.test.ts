@@ -14,6 +14,15 @@ const config = work.load();
 const check = (command: string) => explain(config, "bash", { command }, work.project);
 const facts = (command: string) => check(command).trace.flatMap(t => t.source.kind === "fact" ? [t.source.fact] : []);
 
+test("a print expression is optional and does not consume a preload option", () => {
+  expect(facts("node -p -r lib")).toEqual(["script-module"]);
+  expect(facts("node -p 42 -r lib")).toEqual(["script-inline", "script-module"]);
+  expect(facts("node --print=1 value -r lib")).toEqual(["script-inline", "script-module"]);
+  expect(facts("node --print 1 value -r lib")).toEqual(["script-inline"]);
+  expect(facts('node -p "$EXPR"')).toEqual(["runtime-word"]);
+  expect(facts('node -p "1+$N"')).toContain("script-inline");
+});
+
 test("only a binding supplied to the program turns trailing switches into filenames", () => {
   const cmd = "chmod 600 plain --help";
   expect(check(cmd).verdict).toBe("allow");

@@ -262,7 +262,8 @@
     "options": [
       {"names": ["-r", "--require"], "role": "module", "modulePath": "path"},
       {"names": ["--loader", "--experimental-loader", "--import"], "role": "module", "modulePath": "url"},
-      {"names": ["-e", "--eval", "-p", "--print"], "role": "inline", "entry": "keep-options"},
+      {"names": ["-e", "--eval"], "role": "inline", "entry": "keep-options"},
+      {"names": ["-p", "--print"], "role": "inline", "entry": "keep-options", "optional": "next"},
       {"names": ["--inspect-port"], "role": "value"},
       {"names": ["--test"], "role": "flag", "entry": true}
     ]
