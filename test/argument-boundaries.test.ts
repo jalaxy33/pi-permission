@@ -77,3 +77,10 @@ test("the wrapper's directory belongs to its child, not the shell", () => {
     { path: join(work.project, "vars"), op: "read" }, { path: join(work.project, "app/input"), op: "read" },
   ]);
 });
+
+test("ownership is not a file and --reference leaves all operands as targets", () => {
+  expect(collectTargets("chown --from=old new file", work.project)).toEqual([{ path: "file", op: "write" }]);
+  expect(collectTargets("chown -R --reference=owner file", work.project)).toEqual([
+    { path: "owner", op: "read" }, { path: "file", op: "write" },
+  ]);
+});

@@ -791,14 +791,24 @@
   {
     "program": ["chmod", "chown"],
     "abbreviate": true,
-    "options": [{"names": ["--reference"], "role": "read"}]
+    "options": [{"id": "reference", "names": ["--reference"], "role": "read"}]
   },
   {
     "program": "chown",
-    "options": [{"names": ["--from"], "role": "text"}]
+    "options": [{"names": ["--from"], "role": "text"}],
+    "operands": [
+      {"ifAny": ["reference"], "rest": "write"},
+      {"skip": 1, "rest": "write"}
+    ]
   },
   {
-    "program": ["tee", "truncate", "touch", "install", "ln", "chmod", "chown", "chgrp", "setfacl", "patch"],
+    "program": "chmod",
+    "dashOperands": "rwxXstugo01234567,+=",
+    "options": [{"names": ["-R", "--recursive", "--rec", "--recu", "--recur", "--recurs", "--recursi", "--recursiv"], "role": "flag", "equivalent": true}],
+    "operands": [{"ifAny": ["reference"], "rest": "write"}, {"skip": 1, "rest": "write"}]
+  },
+  {
+    "program": ["tee", "truncate", "touch", "install", "ln", "chgrp", "setfacl", "patch"],
     "operands": [{"rest": "write"}]
   },
   {

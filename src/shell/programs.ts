@@ -48,6 +48,7 @@ interface Syntax {
   wrapper?: { assignmentsOnly?: true; numericFlag?: true; positional?: number };
   task?: { target?: true; unlessAny?: string[]; unlessOnly?: string[]; unlessAll?: string[] };
   commandEnv?: string[];
+  dashOperands?: string;
   settings?: { commands?: string[]; aliases?: string[] };
   keyValue?: { unlessAny?: string[] };
   noexec?: string[];
@@ -165,7 +166,7 @@ function validateOperands(plans: unknown, where: string) {
 
 function validate(value: unknown, where: string): asserts value is ProgramDeclaration {
   fields(value, where, ["program", "versioned", "subcommand", "options", "operands", "runner", "noexec", "stdin", "stdinIfAny", "builtin",
-    "wrapper", "task", "commandEnv", "settings", "keyValue", "afterOperand", "separator", "abbreviate", "caseInsensitiveVerb", "beforeVerb", "verbFlags"]);
+    "wrapper", "task", "commandEnv", "settings", "keyValue", "afterOperand", "separator", "abbreviate", "caseInsensitiveVerb", "beforeVerb", "verbFlags", "dashOperands"]);
   const names = Array.isArray(value.program) ? value.program : [value.program];
   list(names, programName, where);
   check(Object.keys(value).some(k => !["program", "versioned", "subcommand"].includes(k)), where, "empty declaration");
@@ -210,6 +211,9 @@ function validate(value: unknown, where: string): asserts value is ProgramDeclar
   }
   if (value.afterOperand !== undefined) check(value.afterOperand === "data" || value.afterOperand === "forward", where, "invalid afterOperand");
   if (value.separator !== undefined) check(value.separator === "expression", where, "invalid separator");
+  if (value.dashOperands !== undefined) {
+    check(typeof value.dashOperands === "string" && /^[^\\\s-]+$/.test(value.dashOperands), where, "invalid dash operands");
+  }
   if (value.commandEnv !== undefined) list(value.commandEnv, /^[A-Za-z_][A-Za-z0-9_]*$/, where);
   if (value.settings !== undefined) {
     fields(value.settings, where, ["commands", "aliases"]);
@@ -274,6 +278,12 @@ function compileScope(node: Scope, where: string, inherited: Option[] = [], dept
   if (table.builtin) check(!node.verbs.size && !table.runner && !table.task, where, "conflicting builtin syntax");
   check(!table.runner || !table.task, where, "cannot be both an interpreter and a task");
   check(!table.wrapper || !(table.runner || table.task || table.operands || node.verbs.size), where, "conflicting wrapper syntax");
+  if (table.dashOperands) {
+    for (const name of [...table.options.keys(), ...Object.keys(table.verbFlags ?? {})]) {
+      check(!name.startsWith("-") || name.length < 2 || !table.dashOperands.includes(name[1]),
+        where, `conflicting dash operand ${name}`);
+    }
+  }
   for (const keys of [table.noexec, table.stdinIfAny, table.task?.unlessAny, table.task?.unlessOnly, table.task?.unlessAll, table.keyValue?.unlessAny]) {
     for (const key of keys ?? []) {
       const group = table.groups.get(key);

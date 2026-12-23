@@ -115,23 +115,65 @@
       "when": {
         "program": "chmod",
         "anyFlag": ["-R", "--recursive"],
-        "argvRegex": "(^|\\s)(777|0777|1777|7777|a\\+rwx|ugo\\+rwx)(\\s|$)"
+        "firstArgRegex": "[+=]?0*[0-7]?777|(?=.*a|(?=.*u)(?=.*g)(?=.*o))(?:[augo]+[+=](?:rwx|rxw|wrx|wxr|xrw|xwr)(?:,(?=.)|$))+|(?=.*r)(?=.*w)(?=.*x)a[+=][rwx]+(?:,a[+][rwx]+)*",
+        "unlessLeadingFlag": ["--reference", "--help", "--version"]
       },
       "action": "ask",
-      "reason": "insecure recursive permissions",
+      "reason": "recursive mode can give everyone read, write and execute access",
       "examples": {
-        "match": ["chmod -R 777 build", "chmod --recursive a+rwx build"],
-        "noMatch": ["chmod -R 755 build", "chmod 777 build"]
+        "match": [
+          "chmod -R 777 build",
+          "chmod --recursive a+rwx build",
+          "chmod -R 0777 dir",
+          "chmod -R 00777 dir",
+          "chmod --rec 6777 dir",
+          "chmod -R a=rwx dir",
+          "chmod -R a+r,a+w,a+x dir",
+          "chmod -R o+xrw,ug=rwx dir",
+          "chmod -R 1777 dir",
+          "chmod -R 7777 dir",
+          "chmod ugo+rwx -R dir",
+          "chmod -R -- 777 dir",
+          "chmod -R 777 dir --help",
+          "chmod -R 777 dir --reference=ref",
+          "chmod -R 777 $(printf dir)"
+        ],
+        "noMatch": [
+          "chmod -R 755 777",
+          "chmod -R -wx 777",
+          "chmod -R o+w dir",
+          "chmod -R a+rwx,go-w dir",
+          "chmod -R a+r,a=w,a+x dir",
+          "chmod -R 755 'folder 777 old'",
+          "chmod 777 build",
+          "chmod -R --reference 777 dir",
+          "chmod -R --reference=sample 777",
+          "chmod -R --help 777 dir",
+          "chmod --version -R 777 dir"
+        ]
       }
     },
     {
       "id": "chown-recursive",
-      "when": { "program": "chown", "anyFlag": ["-R", "--recursive"] },
+      "when": {
+        "program": "chown",
+        "anyFlag": ["-R", "--recursive"],
+        "unlessLeadingFlag": ["--help", "--version"]
+      },
       "action": "ask",
       "reason": "recursive ownership change",
       "examples": {
-        "match": ["chown -R app build", "chown --recursive app data"],
-        "noMatch": ["chown app README.md"]
+        "match": [
+          "chown -R app build",
+          "chown --recursive app data",
+          "chown -R --reference --help marker",
+          "chown -R --ref --version marker",
+          "chown -R --from --help app dir",
+          "chown app -R dir",
+          "chown -R $(printf owner) $(printf dir)",
+          "chown -R app dir --version"
+        ],
+        "noMatch": ["chown app README.md", "chown -R --help", "chown --recursive --version"]
       }
     }
   ]

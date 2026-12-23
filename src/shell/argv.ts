@@ -17,6 +17,8 @@ export interface Args {
   entry: boolean;
   /** Index in argv of the first unskipped operand, even when it is a runtime word. */
   firstOperand?: number;
+  /** The first positional word contains a gap, even if some literal text survived. */
+  firstArgUnknown?: boolean;
   scriptStream?: "script" | "shell";
   plan?: OperandPlan;
   settings: { role: "command" | "setting"; flag: string; value: string }[];
@@ -184,7 +186,9 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
       afterDoubleDash = true;
       continue;
     }
-    if (token.startsWith("-") || (token.startsWith("+") && table?.options.has(token))) {
+    const dashOperand = token.startsWith("-") && token.length > 1 &&
+      operandIndices.length === verbOffset + (table?.depth ?? 0) && table?.dashOperands?.includes(token[1]);
+    if (!dashOperand && (token.startsWith("-") || (token.startsWith("+") && table?.options.has(token)))) {
       // A flag used as an option value was consumed by the previous iteration.
       if (i === argv.length - 1 && i === lastOperand + 1 && token !== "-") trailingFlag = token;
       if (forwarding) {

@@ -161,6 +161,7 @@ test("invalid policy fields block instead of silently dropping or widening a rul
     { commands: [{ ...review, when: { program: "git", subcomand: ["status"] } }] },
     { commands: [{ ...review, when: { program: "git", unlessPrefix: [["git"]] } }] },
     { commands: [{ ...review, when: { program: "git", argvRegex: "[" } }] },
+    { commands: [{ ...review, when: { program: "demo", firstArgRegex: "[" } }] },
     { commands: [{ ...review, when: { program: "git", ignoreArgRegex: "demo" } }] },
     { commands: [{ ...review, when: { program: "git", argvRegex: "demo", ignoreArgRegex: "[" } }] },
     { facts: [{ id: "bad", action: "allow", when: { fact: "script-file" } }] },

@@ -44,7 +44,7 @@ const operations = [
   ["publish", "prompt", ["gh release create v1"]],
   ["runtime-args", "prompt", ["find . -exec echo {} +", "xargs echo"]],
   ["unreadable", "prompt", ["python job.py", "echo text | bash"]],
-  ["privilege", "prompt", ["sudo ls"]],
+  ["privilege", "prompt", ["sudo ls", "chmod -R 777 tree", "chown -R --reference --help target"]],
 ] as const;
 
 const presets = Object.entries(builtin.presets ?? {}).map(([preset, { include }]) => ({
@@ -72,6 +72,8 @@ test("excluding a query from one rule does not authorize it or its other operati
   const run = (config: ResolvedConfig, command: string) => evaluate(config, "bash", { command }, item.project).kind;
   expect(run(full, view + " -f .env")).toBe("block");
   expect(run(full, "docker-compose --dry-run -f .env run app tool")).toBe("block");
+  expect(run(full, "chmod -R --reference=.env 777")).toBe("block");
+  expect(run(full, "chown -R --ref=.env target")).toBe("block");
   expect(run(full, "kubectl set env -f .env --list")).toBe("block");
   expect(run(full, `psql -c "SELECT 'DROP TABLE demo'" > .env`)).toBe("block");
   expect(run(full, `awk 'BEGIN {print "system("}' && git push`)).toBe("prompt");
@@ -104,6 +106,7 @@ test("previews and ordinary queries use the command default, not an explicit gra
     for (const command of [
       "git status", "LC_ALL=C command git status", "git add src/main.ts", "git commit --short", "git push --dry-run", "docker exec --help", "npm run",
       "docker-compose --dry-run exec web pwd", "docker-compose --dry-run down -v",
+      "chmod -R 755 777", "chown -R --help",
       "kubectl rollout status deployment/web", "kubectl -n demo apply view-last-applied deployment/web",
       "kubectl set env deployment/web --list", `psql -c "SELECT 'DROP TABLE demo'"`, `awk 'BEGIN {print "system("}'`,
       "rails routes -g db:drop", "rails routes --grep db:migrate", "rake -T db:drop", "prisma migrate status",

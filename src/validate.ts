@@ -35,7 +35,7 @@ export const FIELDS = {
   pathRule: RULE_FIELDS,
   commands: [
     "program", "args", "subcommand", "unlessPrefix", "anyFlag", "allFlags", "unlessFlag",
-    "unlessLeadingFlag", "unlessOnlyFlag", "unlessChildParsed", "positionalCount", "argvRegex", "ignoreArgRegex",
+    "unlessLeadingFlag", "unlessOnlyFlag", "unlessChildParsed", "positionalCount", "argvRegex", "ignoreArgRegex", "firstArgRegex",
   ],
   facts: ["fact"],
   paths: ["patterns", "except", "ops", "onlyIfExists"],
@@ -110,6 +110,7 @@ function invalidCondition(kind: RuleKind, when: Json): string | undefined {
       !Object.entries(positionalCount).every(([k, v]) => (k === "min" || k === "max") &&
         typeof v === "number" && Number.isInteger(v) && v >= 0))) return "invalid positionalCount";
     if (argvRegex !== undefined && !present(argvRegex)) return "invalid argvRegex";
+    if (when.firstArgRegex !== undefined && !present(when.firstArgRegex)) return "invalid firstArgRegex";
     if (when.ignoreArgRegex !== undefined && (!present(when.ignoreArgRegex) || !present(argvRegex))) {
       return "ignoreArgRegex needs a pattern and argvRegex";
     }

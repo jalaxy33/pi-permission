@@ -170,6 +170,7 @@ test("conflicts and misplaced declarations fail visibly rather than partially lo
     [{ program: "demo", options: [{ names: ["--file"], role: "redd" }] }],
     [{ program: "demo", wrapper: { assignmentsOnly: "false" } }],
     [{ program: "demo", options: [{ names: ["-p"], role: "read", entry: true }] }],
+    [{ program: "demo", dashOperands: "x", options: [{ names: ["-x"], role: "flag" }] }],
     [{ program: "demo", stdin: "shell", runner: "script" }],
     [{ program: "demo", operands: [{ rest: "read", writeIfAny: ["absent"] }] }],
     [{ program: "demo", operands: [{ first: "cwd", rest: "text" }] }],

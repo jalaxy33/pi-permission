@@ -53,6 +53,8 @@ export interface CommandCondition {
   positionalCount?: { min?: number; max?: number };
   /** Last resort: regex over the joined argv of one simple command. */
   argvRegex?: string;
+  /** Full match on the first positional argument, including a verb if present. */
+  firstArgRegex?: string;
   /** Mask whole arguments for this rule's argvRegex only. */
   ignoreArgRegex?: string;
 }
@@ -70,6 +72,7 @@ export interface Rule extends CommandCondition {
 export interface CompiledRule extends Rule {
   re?: RegExp;
   ignoredArg?: RegExp;
+  firstArg?: RegExp;
   programRes?: RegExp[];
 }
 

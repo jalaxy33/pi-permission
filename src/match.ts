@@ -29,6 +29,14 @@ export function compileRules(rules: Rule[]): CompileResult {
     const names = Array.isArray(rule.program) ? rule.program : [rule.program];
     const entry: CompiledRule = { ...rule, programRes: names.filter((name) => name.includes("*")).map(wildcardRegex) };
 
+    if (rule.firstArgRegex) {
+      try {
+        entry.firstArg = new RegExp(`^(?:${rule.firstArgRegex})$`);
+      } catch (error) {
+        warnings.push(`rule ${rule.id}: bad firstArgRegex (${(error as Error).message})`);
+        continue;
+      }
+    }
     if (rule.argvRegex) {
       try {
         entry.re = new RegExp(rule.argvRegex);
@@ -99,6 +107,11 @@ export function matchRule(rule: CompiledRule, args: Args): MatchResult {
   // An option's unknown value cannot supply a positional or a new flag.
   const missingOperand = args.dynamic.length > args.runtimeOptions.length;
   let unknown = prefix === "unknown";
+  if (rule.firstArg) {
+    const first = args.prefix[0];
+    if (first === RUNTIME_WORD || args.firstArgUnknown) unknown = true;
+    else if (first === undefined || !rule.firstArg.test(first)) return "noMatch";
+  }
   if (rule.args && !rule.args.some((word) => args.positional.includes(word))) {
     if (!missingOperand) return "noMatch";
     unknown = true;

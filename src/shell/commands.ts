@@ -353,6 +353,11 @@ export function parseCommands(text: string, cwd: string, files: ScriptReader = {
       const end = commands.length;
       for (let i = start; i < end; i++) {
         const layer = commands[i];
+        const first = layer.args?.operandIndices[0];
+        if (layer.args && first !== undefined) {
+          const offset = layer.simple.argv.length - layer.args.argv.length;
+          if (layer.simple.words[offset + first]?.expansion) layer.args.firstArgUnknown = true;
+        }
         followScripts(layer, reader, (text, source) => walk(text, layer.entryCwd ?? layer.cwd, source));
       }
       current = cwdAfter(call);
