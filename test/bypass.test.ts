@@ -126,8 +126,9 @@ describe("command relays that only report", () => {
     }
   });
 
-  test("a relay that runs something still asks", () => {
-    expect(action("env -u FOO ls")).toBe("ask");
+  test("a resolved relay applies the child's rules, not an extra wrapper question", () => {
+    expect(action("env -u FOO ls")).toBe("allow");
+    expect(action("env -u FOO git push")).toBe("ask");
     expect(action("env FOO=1 git push")).toBe("ask");
     expect(action("command git push")).toBe("ask");
   });

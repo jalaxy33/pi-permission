@@ -138,6 +138,13 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
   let subcommands = table?.subcommands;
   let verbOffset = 0;
 
+  // Operand boundaries depend on the word's role, not whether its value is known.
+  const enterOperands = () => {
+    subcommands = undefined;
+    if (table?.afterOperand === "data") afterDoubleDash = true;
+    if (table?.afterOperand === "forward") forwarding = true;
+  };
+
   for (let i = programIndex + 1; i < argv.length; i++) {
     const token = argv[i] as string;
     // Preserve the prefix only if a later option could change the set.
@@ -159,7 +166,7 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
       operandIndices.push(i);
       if (!afterDoubleDash) couldBeFlag = true;
       prefix ??= [...positional, RUNTIME_WORD];
-      subcommands = undefined;
+      enterOperands();
       continue;
     }
     // A declared lone dash can select a mode even after the end of options.
@@ -212,9 +219,7 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
         const role = spec?.role;
         if (value !== undefined && (spec?.entry ?? (role === "inline" || role === "shell-code"))) {
           entry = true;
-          subcommands = undefined;
-          if (table?.afterOperand === "forward") forwarding = true;
-          if (table?.afterOperand === "data") afterDoubleDash = true;
+          enterOperands();
         }
         if (table && value !== undefined && (role === "read" || role === "write" || role === "script" || role === "shell")) {
           fileOptions.push({ table, flag: option.flag, path: value, role, index: i });
@@ -250,9 +255,7 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
       table = child;
       subcommands = child.subcommands;
     } else {
-      subcommands = undefined;
-      if (table?.afterOperand === "data") afterDoubleDash = true;
-      if (table?.afterOperand === "forward") forwarding = true;
+      enterOperands();
     }
   }
 

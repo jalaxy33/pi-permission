@@ -39,8 +39,14 @@
     "options": [
       {"names": ["-o", "+o", "-O", "+O"], "role": "value"},
       {"names": ["-s"], "role": "flag", "id": "stdin"},
-      {"names": ["-c"], "role": "shell-code"},
-      {"names": ["-n", "--noexec"], "role": "flag", "id": "syntax"}
+      {"names": ["-c"], "role": "flag", "id": "command"},
+      {"names": ["-n", "--noexec"], "role": "flag", "id": "syntax"},
+      {"names": ["+n"], "role": "flag", "clears": ["syntax"]},
+      {"names": ["+e", "+x", "+u", "+v"], "role": "flag"}
+    ],
+    "operands": [
+      {"ifAny": ["command"], "first": "shell-code", "rest": "infer"},
+      {"rest": "infer"}
     ]
   },
   {
@@ -81,12 +87,14 @@
     "wrapper": {"assignmentsOnly": true},
     "afterOperand": "data",
     "options": [
+      {"names": ["-i", "--ignore-environment", "-"], "role": "flag"},
       {"names": ["-S"], "role": "value", "attached": true},
       {"names": ["--split-string"], "role": "value"},
       {"names": ["-u", "-a"], "role": "text", "attached": true},
       {"names": ["--unset", "--argv0"], "role": "text"},
-      {"names": ["-C"], "role": "read", "attached": true},
-      {"names": ["--chdir", "--env0-from"], "role": "read"}
+      {"names": ["-C"], "role": "cwd", "attached": true, "repeat": "last"},
+      {"names": ["--chdir"], "role": "cwd", "repeat": "last"},
+      {"names": ["--env0-from"], "role": "read", "base": "initial"}
     ]
   },
   {

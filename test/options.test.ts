@@ -34,9 +34,9 @@ describe("an option's value, however it is written", () => {
     expect(takesNextWord("sed", "-e")).toBe(true);
   });
 
-  test("a shell does not take its script against -c, fish does", () => {
-    expect(takesNextWord("bash", "-c")).toBe(true);
-    // `bash -c'…'` is not a command bash accepts, so the token stays opaque.
+  test("bash -c selects a code operand; fish -c takes a value", () => {
+    expect(takesNextWord("bash", "-c")).toBe(false);
+    expect(takesNextWord("fish", "-c")).toBe(true);
     expect(optionValue("bash", "-cecho f")).toBeUndefined();
     expect(optionValue("fish", "-cecho f")).toEqual({ flag: "-c", inline: "echo f", takesWord: false, letters: [] });
   });

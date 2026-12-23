@@ -189,7 +189,7 @@ function parseCommand(
   for (const { start, end, outer } of wrappers) {
     const prefix = simple.argv.slice(start, end);
     environment.push(...prefix.slice(0, outer.programIndex));
-    if (outer.syntax?.wrapper?.assignmentsOnly) environment.push(...prefix.slice(outer.programIndex + 1));
+    if (outer.syntax?.wrapper?.assignmentsOnly) environment.push(...outer.positional);
     const pathWords = words.slice(start, end);
     const pathArgs = changed ? parseArgs(pathWords.map(word => word.text), programs) ?? outer : outer;
     outer.child = pathArgs.child = { words: simple.argv, start: end };
@@ -279,7 +279,8 @@ function followScripts(
     const expansion = simple.words[offset + command.index]?.expansion;
     const built = !command.text && expansion;
     // Literal handler bodies are parsed when visited, not expanded by the declaring command.
-    const literalBody = parsed.plan?.first === "shell-code" && command.index === parsed.firstOperand && !expansion;
+    const literalBody = !shell && parsed.plan?.first === "shell-code" &&
+      command.index === parsed.firstOperand && !expansion;
     if (built || (!literalBody && /\$(?!\()/.test(command.text))) {
       inputs.push({ kind: "script-expansion", subject: scriptHash(built ? argv.join(" ") : command.text) });
     }

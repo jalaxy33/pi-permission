@@ -66,7 +66,8 @@ describe("wrappers are peeled, so the inner command decides", () => {
   });
 
   test("a shape the table does not cover stays a wrapper question", () => {
-    expect(run("env -i ls").action).toBe("ask");
+    expect(run("env -v ls").action).toBe("ask");
+    expect(run("env -i ls").action).toBe("allow");
     expect(run("LANG=C timeout -v 5 ls").action).toBe("ask");
     for (const command of ["env -S 'echo hi'", "env -S'echo hi'", "env --split-string='echo hi'"]) {
       expect([command, action(command)]).toEqual([command, "ask"]);

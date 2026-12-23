@@ -8,8 +8,10 @@
       "action": "ask",
       "reason": "env may run a command the gate cannot read",
       "examples": {
-        "match": ["env -i ls", "env -u FOO ls"],
+        "match": ["env -v ls", "env --debug ls"],
         "noMatch": [
+          "env -i ls",
+          "env -u FOO ls",
           "env X=1 ls",
           "env -u LANG",
           "env -uFOO",
