@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { symlinkSync } from "node:fs";
 import { basename, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { evaluate } from "../src/gate";
 import { cleanup, onlyRulesets, workspace } from "./support";
 
@@ -61,4 +62,36 @@ test("a builtin name is not a script path, but its file operands still count", (
   }
   const executable = join(project, ".load");
   expect(inspect("./.load")).toEqual({ paths: [executable], reads: [executable] });
+});
+
+test("a module is an execution source independently of a local path", () => {
+  work.file("plugin.cjs", "fixture");
+  work.global({ ...onlyRulesets(), paths: [privateFiles], enabled: { commands: false } });
+  const paths = work.load();
+  work.global({ ...onlyRulesets(), enabled: { paths: false }, facts: [
+    { id: "module", when: { fact: "script-module" }, action: "deny", examples: { match: ["node -r pkg main.js"] } },
+  ] });
+  const modules = work.load();
+  const check = (command: string) => [paths, modules].map(c => evaluate(c, "bash", { command }, project).kind);
+  for (const option of [
+    "-r ./plugin.cjs", "--require=./plugin.cjs", '--import "./plugin.cjs?v=1"',
+    "--import " + pathToFileURL(join(project, "my file.cjs")).href,
+    "--experimental-loader ./plugin.cjs", "--experimental-loader=./plugin.cjs",
+  ]) {
+    expect(check(`node ${option} -e 0`), option).toEqual(["block", "block"]);
+    expect(check(`node -e 0 ${option}`), option).toEqual(["block", "block"]);
+  }
+  expect(check('node --import "./plugin.cjs?v=$VERSION" -e 0')).toEqual(["block", "block"]);
+  expect(check('node --import "./$DIR/plugin.cjs?v=1" -e 0')).toEqual(["block", "block"]);
+  expect(check('node --import="./$DIR/my%20file.cjs#part" -e 0')).toEqual(["block", "block"]);
+  expect(check('node --require "./$DIR/plugin.cjs?v=1" -e 0')).toEqual(["allow", "block"]);
+  work.file("plugin.cjsXv=1", "matched by the shell");
+  expect(check("node --import ./plugin.cjs?v=1 -e 0")).toEqual(["allow", "block"]);
+  for (const name of ["plugin.cjs", "node:path", "@org/package", "$(printf x)"]) {
+    expect(check("node -e 0 -r " + name)).toEqual(["allow", "block"]);
+  }
+  for (const text of ["node main.js", "node -e 0 --", "node -e 0 data.js"]) {
+    expect(check(text + " -r pkg")).toEqual(["allow", "allow"]);
+  }
+  expect(check("node -e 0 plugin.cjs")).toEqual(["block", "allow"]);
 });

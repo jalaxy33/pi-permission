@@ -227,8 +227,9 @@
     "runner": "script",
     "afterOperand": "forward",
     "options": [
-      {"names": ["-r", "--require", "--loader", "--import"], "role": "module"},
-      {"names": ["-e", "--eval", "-p", "--print"], "role": "inline"},
+      {"names": ["-r", "--require"], "role": "module", "modulePath": "path"},
+      {"names": ["--loader", "--experimental-loader", "--import"], "role": "module", "modulePath": "url"},
+      {"names": ["-e", "--eval", "-p", "--print"], "role": "inline", "entry": "keep-options"},
       {"names": ["--inspect-port"], "role": "value"},
       {"names": ["--test"], "role": "flag", "entry": true}
     ]

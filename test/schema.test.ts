@@ -41,6 +41,14 @@ describe("schema", () => {
     expect(validate({ programs: [{ program: "tool", operands: [{ rest: "text", filesByKey: { src: "allow" } }] }] })).toBe(false);
   });
 
+  test("execution sources only apply to compatible option roles", () => {
+    for (const option of [
+      { role: "flag", entry: "keep-options" }, { role: "read", modulePath: "path" },
+    ]) {
+      expect(validate({ programs: [{ program: "example", options: [{ names: ["-a"], ...option }] }] })).toBe(false);
+    }
+  });
+
   test("accepts a full user config", () => {
     const doc = {
       $schema: "./schema.json",

@@ -3,6 +3,7 @@
 import { existsSync } from "node:fs";
 import * as fs from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { absoluteWord, parseCommands, pathSuffix, type ParsedCommand, type PathWord, type ScriptReader } from "./commands";
 import { isRuntimeWord, RUNTIME_WORD } from "./tokenize";
 import type { PathOp, PathTarget } from "../types";
@@ -84,6 +85,41 @@ function resolveTarget(word: PathWord, op: PathOp, cwd: PathWord, alwaysPath: bo
   return [{ path: value, op }];
 }
 
+/** A specifier need not name a local file. Never search directories or guess extensions. */
+function localModule(value: string, style: "path" | "url"): string | undefined {
+  if (style === "url" && /^file:\//i.test(value)) {
+    try { return fileURLToPath(value); } catch { return; }
+  }
+  if (!isAbsolute(value) && !value.startsWith("./") && !value.startsWith("../") &&
+      !value.startsWith(`.${sep}`) && !value.startsWith(`..${sep}`)) return;
+  if (style === "path") return value;
+  const path = value.split(/[?#]/, 1)[0];
+  if (/%2f|%5c|%00/i.test(path)) return;
+  try { return decodeURIComponent(path); } catch { return; }
+}
+
+function moduleFiles(source: PathWord, value: PathWord, style: "path" | "url", cwd: PathWord): PathWord[] {
+  const path = value.text;
+  if (value.variable) {
+    const local = localModule(path, style);
+    if (!local) return [];
+    if (style !== "url" || source.pattern) return [value];
+    const query = path.search(/[?#]/);
+    // A dynamic query cannot change the filename. A dynamic directory still leaves a URL basename.
+    if (query >= 0 && query < value.variable.first) return [{ text: local }];
+    return [{ ...value, text: local }];
+  }
+  // The shell expands the whole word (including --key=) before URL decoding.
+  const expanded = source.pattern && !cwd.variable ? expandGlob(source.pattern, cwd.text) : [];
+  const offset = source.text.length - path.length;
+  return (expanded.length ? expanded : [source.text]).flatMap(match => {
+    let raw = match.slice(offset);
+    if (path.startsWith("./") && !raw.startsWith("./")) raw = "./" + raw;
+    const local = localModule(raw, style);
+    return local ? [{ text: local }] : [];
+  });
+}
+
 /** Redirect targets are paths by grammar, also in a segment with no program word. */
 function targetsOf(call: ParsedCommand): PathTarget[] {
   const { pathWords, cwd, pathArgs: args } = call;
@@ -100,8 +136,13 @@ function targetsOf(call: ParsedCommand): PathTarget[] {
     }
   };
 
-  for (const { path, role, index, initial } of args.files) {
-    add(pathSuffix(pathWords[index], path), role === "write" ? "write" : "read", true, index, initial);
+  for (const { path, role, index, initial, modulePath } of args.files) {
+    const word = pathSuffix(pathWords[index], path);
+    if (!modulePath) {
+      add(word, role === "write" ? "write" : "read", true, index, initial);
+      continue;
+    }
+    for (const file of moduleFiles(pathWords[index], word, modulePath, cwd)) add(file, "read", true, index);
   }
   if (args.child) return targets;
   // Leading arguments can name a file (e.g. a local database). Only the verb is syntax.

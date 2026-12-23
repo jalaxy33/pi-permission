@@ -16,7 +16,8 @@ interface Option {
   id?: string;
   local?: true;
   /** Does this option choose the entry point rather than preload code? */
-  entry?: boolean;
+  entry?: boolean | "keep-options";
+  modulePath?: "path" | "url";
   attached?: true;
   optional?: true;
   stream?: string;
@@ -98,13 +99,14 @@ function list(value: unknown, pattern: RegExp, where: string): asserts value is 
 
 function validateOption(value: unknown, where: string) {
   fields(value, where, ["names", "role", "id", "local", "attached", "optional", "stream", "boolean", "enabledValues", "equivalent", "sets", "clears",
-    "scope", "repeat", "base", "ifAny", "writeIfAny", "entry"]);
+    "scope", "repeat", "base", "ifAny", "writeIfAny", "entry", "modulePath"]);
   list(value.names, /^(?:[-+]\S+|-)$/, where);
   const { role, optional, attached, stream, boolean, equivalent, sets, clears, enabledValues } = value;
   check(typeof role === "string" && (fileRoles.has(role) || ["value", "text", "flag", "inline", "module", "shell-code", "cwd", "command", "setting"].includes(role)), where, "invalid role");
   if (value.names.includes("-")) check(role === "flag", where, "a lone dash can only be a flag");
   if (value.entry !== undefined) {
-    check(typeof value.entry === "boolean" && ["inline", "module", "flag"].includes(role), where, "invalid entry mode");
+    check(typeof value.entry === "boolean" ? ["inline", "module", "flag"].includes(role)
+      : value.entry === "keep-options" && (role === "inline" || role === "module"), where, "invalid entry mode");
   }
   if (value.id !== undefined) check(typeof value.id === "string" && id.test(value.id), where, "invalid option id");
   for (const k of ["local", "attached", "optional", "boolean", "equivalent"]) {
@@ -121,6 +123,7 @@ function validateOption(value: unknown, where: string) {
   check([boolean, sets, clears].filter(v => v !== undefined).length <= 1, where, "conflicting switch effects");
   if (value.scope !== undefined) check(role === "cwd" && (value.scope === "command" || value.scope === "following"), where, "invalid directory scope");
   if (value.repeat !== undefined) check(role === "cwd" && (value.repeat === "chain" || value.repeat === "last"), where, "invalid directory repetition");
+  if (value.modulePath !== undefined) check(role === "module" && (value.modulePath === "path" || value.modulePath === "url"), where, "invalid modulePath");
   if (value.base !== undefined) check(fileRoles.has(role) && value.base === "initial", where, "invalid file base");
   if (value.ifAny !== undefined) {
     check(fileRoles.has(role), where, "only files can be conditional");

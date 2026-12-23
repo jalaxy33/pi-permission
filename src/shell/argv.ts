@@ -30,7 +30,7 @@ export interface Args {
   operandIndices: number[];
   /** Leading positionals, ending at a separator or with the first unknown word. */
   prefix: string[];
-  files: { path: string; role: FileRole; index: number; initial?: boolean }[];
+  files: { path: string; role: FileRole; index: number; initial?: boolean; modulePath?: "path" | "url" }[];
   /** Values written as flag=value whose role is unknown. */
   unclassifiedValues: { value: string; index: number }[];
   /** Flags whose values the shell builds, not unknown positional words. */
@@ -208,7 +208,7 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
       if (table && readSwitch(table, expanded, flags)) continue;
       const option = attached ?? readOption(table, expanded);
       const spec = table?.options.get(option?.flag ?? expanded);
-      if (!spec || spec.role === "value" || spec.role === "module") {
+      if (!spec || spec.role === "value" || (spec.role === "module" && !spec.modulePath)) {
         const equals = token.indexOf("=");
         if (equals > 0) unclassifiedValues.push({ value: token.slice(equals + 1), index: i });
       }
@@ -223,11 +223,13 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
         const role = spec?.role;
         if (value !== undefined && (spec?.entry ?? (role === "inline" || role === "shell-code"))) {
           entry = true;
-          enterOperands();
+          if (spec?.entry === "keep-options") subcommands = undefined;
+          else enterOperands();
         }
         if (table && value !== undefined && (role === "read" || role === "write" || role === "script" || role === "shell")) {
           fileOptions.push({ table, flag: option.flag, path: value, role, index: i });
         }
+        if (value && spec?.modulePath) files.push({ role: "read", path: value, index: i, modulePath: spec.modulePath });
         if (role === "cwd" && value) {
           const command = spec?.scope === "command";
           directories.push({ path: value, index: i, command, chain: spec?.repeat ? spec.repeat === "chain" : !command });
@@ -241,6 +243,7 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
           }
         }
         if (value !== undefined && isRuntimeWord(value)) {
+          if (role === "module") code.push({ role, text: value.replaceAll(RUNTIME_WORD, "$(…)"), index: i });
           dynamic.push(i);
           runtimeOptions.push(option.flag);
         }
