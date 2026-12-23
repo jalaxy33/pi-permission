@@ -79,20 +79,29 @@ item asks, is refused, or passes.
 **Bad examples.** `npx cowsay`, `docker run nginx` and `./deploy` are treated as
 ordinary programs and pass, with no unread item recorded.
 
-### 3. Rules live in the config; code provides the mechanism
+### 3. Config defines rules; source code provides only general mechanisms
 
-**Rule.** Code carries no rules. Rules are set in the config.
+**Rule.** The config defines the entire content of each rule. Source code
+provides only general mechanisms for interpreting and applying rules. It
+contains no specific rules.
 
-**Comment.** A rule that cannot be expressed in the config means the mechanism is
-not general enough, and the mechanism is what should change. Code does not change
-its answer for one program, one repository or one spelling.
+**Comment.** Rules include individual entries, rulesets, presets and the
+specific declarations they need to take effect, not just permission decisions.
+How a rule is represented does not change what it is.
 
-**Good examples.** Adding "this program asks" takes effect by editing the config
-only. Removing a group of rules makes its behaviour disappear.
+Adding, changing or removing a rule that the existing mechanisms can express
+must not require a source code change. If they cannot express a rule, extend
+the general mechanisms rather than writing code for that particular rule.
 
-**Bad examples.** A rule that forbids `cd` has no effect because the code allows
-it first, so only code can change that. A program whose answer is changed by a
-branch written for that program alone.
+**Good examples.** Declaring that an option of a new program takes a file path
+and setting the corresponding permission rule requires only a config change.
+A new way of supplying option values that cannot yet be expressed calls for
+extending the general parser.
+
+**Bad examples.** Adding a rule for a program also requires registering its
+options in source code. Changing a preset also requires editing a list of
+rulesets in source code. Storing these details in constant tables or other
+data structures still breaks the rule.
 
 ### 4. An ask asks every time
 
