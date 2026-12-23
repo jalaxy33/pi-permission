@@ -5,7 +5,27 @@
     "operands": [{"first": "cwd", "rest": "text"}]
   },
   {
-    "program": ["export", "declare", "typeset", "readonly", "local"],
+    "program": "export",
+    "builtin": true,
+    "options": [
+      {"id": "inspect", "names": ["-f"], "role": "flag"},
+      {"names": ["-p"], "role": "flag"},
+      {"id": "remove", "names": ["-n"], "role": "flag"}
+    ],
+    "operands": [
+      {"ifAny": ["inspect"], "rest": "text"},
+      {"ifAny": ["remove"], "rest": "unexport"},
+      {"rest": "export"}
+    ]
+  },
+  {
+    "program": "unset",
+    "builtin": true,
+    "options": [{"names": ["-f"], "id": "function", "role": "flag"}],
+    "operands": [{"ifAny": ["function"], "rest": "text"}, {"rest": "unset"}]
+  },
+  {
+    "program": ["declare", "typeset", "readonly", "local"],
     "builtin": true,
     "operands": [{"rest": "assignments"}]
   },
@@ -26,9 +46,16 @@
   },
   {
     "program": "bash",
+    "shellEnv": {"name": "BASH_ENV", "unlessAny": ["interactive", "syntax", "posix", "privileged"]},
     "options": [
       {"id": "interactive", "names": ["-i"], "role": "flag"},
-      {"names": ["--init-file", "--rcfile"], "role": "read", "ifAny": ["interactive"]}
+      {"names": ["+i"], "role": "flag", "clears": ["interactive"]},
+      {"id": "posix", "names": ["--posix"], "role": "flag"},
+      {"id": "privileged", "names": ["-p"], "role": "flag"},
+      {"names": ["+p"], "role": "flag", "clears": ["privileged"]},
+      {"id": "noStartup", "names": ["-l", "--login", "--norc"], "role": "flag"},
+      {"names": ["--init-file", "--rcfile"], "role": "shell", "repeat": "last",
+       "ifAny": ["interactive"], "unlessAny": ["noStartup", "syntax", "posix"]}
     ]
   },
   {
@@ -92,11 +119,11 @@
     "wrapper": {"assignmentsOnly": true},
     "afterOperand": "data",
     "options": [
-      {"names": ["-i", "--ignore-environment", "-"], "role": "flag"},
+      {"names": ["-i", "--ignore-environment", "-"], "role": "flag", "envEffect": "clear"},
       {"names": ["-S"], "role": "value", "attached": true},
       {"names": ["--split-string"], "role": "value"},
-      {"names": ["-u", "-a"], "role": "text", "attached": true},
-      {"names": ["--unset", "--argv0"], "role": "text"},
+      {"names": ["-u", "--unset"], "role": "text", "attached": true, "envEffect": "unset"},
+      {"names": ["-a", "--argv0"], "role": "text", "attached": true},
       {"names": ["-C"], "role": "cwd", "attached": true, "repeat": "last"},
       {"names": ["--chdir"], "role": "cwd", "repeat": "last"},
       {"names": ["--env0-from"], "role": "read", "base": "initial"}

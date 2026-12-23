@@ -12,12 +12,14 @@ interface Option {
   repeat?: "chain" | "last";
   base?: "initial";
   ifAny?: string[];
+  unlessAny?: string[];
   writeIfAny?: string[];
   id?: string;
   local?: true;
   /** Does this option choose the entry point rather than preload code? */
   entry?: boolean | "keep-options";
   modulePath?: "path" | "url";
+  envEffect?: "clear" | "unset";
   attached?: true;
   optional?: true;
   stream?: string;
@@ -32,7 +34,7 @@ export interface OperandPlan {
   ifAny?: string[];
   skip?: number;
   first?: "inline" | "shell-code" | "cwd";
-  rest: PathOp | "infer" | "text" | "alias" | "script" | "assignments";
+  rest: PathOp | "infer" | "text" | "alias" | "script" | "assignments" | "export" | "unexport" | "unset";
   filesByKey?: Record<string, PathOp>;
   writeIfAny?: string[];
   last?: PathOp;
@@ -49,6 +51,7 @@ interface Syntax {
   wrapper?: { assignmentsOnly?: true; numericFlag?: true; positional?: number };
   task?: { target?: true; unlessAny?: string[]; unlessOnly?: string[]; unlessAll?: string[] };
   commandEnv?: string[];
+  shellEnv?: { name: string; unlessAny?: string[] };
   dashOperands?: string;
   settings?: { commands?: string[]; aliases?: string[] };
   keyValue?: { unlessAny?: string[] };
@@ -99,7 +102,7 @@ function list(value: unknown, pattern: RegExp, where: string): asserts value is 
 
 function validateOption(value: unknown, where: string) {
   fields(value, where, ["names", "role", "id", "local", "attached", "optional", "stream", "boolean", "enabledValues", "equivalent", "sets", "clears",
-    "scope", "repeat", "base", "ifAny", "writeIfAny", "entry", "modulePath"]);
+    "scope", "repeat", "base", "ifAny", "unlessAny", "writeIfAny", "entry", "modulePath", "envEffect"]);
   list(value.names, /^(?:[-+]\S+|-)$/, where);
   const { role, optional, attached, stream, boolean, equivalent, sets, clears, enabledValues } = value;
   check(typeof role === "string" && (fileRoles.has(role) || ["value", "text", "flag", "inline", "module", "shell-code", "cwd", "command", "setting"].includes(role)), where, "invalid role");
@@ -122,12 +125,18 @@ function validateOption(value: unknown, where: string) {
   }
   check([boolean, sets, clears].filter(v => v !== undefined).length <= 1, where, "conflicting switch effects");
   if (value.scope !== undefined) check(role === "cwd" && (value.scope === "command" || value.scope === "following"), where, "invalid directory scope");
-  if (value.repeat !== undefined) check(role === "cwd" && (value.repeat === "chain" || value.repeat === "last"), where, "invalid directory repetition");
+  if (value.repeat !== undefined) check(role === "cwd" ? value.repeat === "chain" || value.repeat === "last"
+    : fileRoles.has(role) && value.repeat === "last", where, "invalid repeat");
   if (value.modulePath !== undefined) check(role === "module" && (value.modulePath === "path" || value.modulePath === "url"), where, "invalid modulePath");
+  if (value.envEffect !== undefined) {
+    check(value.envEffect === "clear" ? role === "flag"
+      : value.envEffect === "unset" && role === "text" && !optional, where, "invalid environment effect");
+  }
   if (value.base !== undefined) check(fileRoles.has(role) && value.base === "initial", where, "invalid file base");
-  if (value.ifAny !== undefined) {
+  for (const condition of [value.ifAny, value.unlessAny]) {
+    if (condition === undefined) continue;
     check(fileRoles.has(role), where, "only files can be conditional");
-    list(value.ifAny, id, where);
+    list(condition, id, where);
   }
   if (value.writeIfAny !== undefined) {
     check(role === "read", where, "only a read can switch to a write");
@@ -148,7 +157,8 @@ function validateOperands(plans: unknown, where: string) {
     if (plan.skip !== undefined) check(typeof plan.skip === "number" && Number.isSafeInteger(plan.skip) && plan.skip >= 0, label, "invalid skip");
     const path = paths.has(plan.rest);
     check(path || plan.rest === "infer" || plan.rest === "text" || plan.rest === "alias" ||
-      plan.rest === "script" || plan.rest === "assignments", label, "invalid operand role");
+      plan.rest === "script" || plan.rest === "assignments" || plan.rest === "export" ||
+      plan.rest === "unexport" || plan.rest === "unset", label, "invalid operand role");
     if (plan.first !== undefined) {
       check(plan.first === "inline" || plan.first === "shell-code" || plan.first === "cwd", label, "invalid first operand");
       check(plan.rest === "text" || plan.rest === "infer", label, "first requires text or inferred remaining operands");
@@ -169,7 +179,7 @@ function validateOperands(plans: unknown, where: string) {
 
 function validate(value: unknown, where: string): asserts value is ProgramDeclaration {
   fields(value, where, ["program", "versioned", "subcommand", "options", "operands", "runner", "noexec", "stdin", "stdinIfAny", "builtin",
-    "wrapper", "task", "commandEnv", "settings", "keyValue", "afterOperand", "separator", "abbreviate", "caseInsensitiveVerb", "beforeVerb", "verbFlags", "dashOperands"]);
+    "wrapper", "task", "commandEnv", "settings", "keyValue", "afterOperand", "separator", "abbreviate", "caseInsensitiveVerb", "beforeVerb", "verbFlags", "shellEnv", "dashOperands"]);
   const names = Array.isArray(value.program) ? value.program : [value.program];
   list(names, programName, where);
   check(Object.keys(value).some(k => !["program", "versioned", "subcommand"].includes(k)), where, "empty declaration");
@@ -216,6 +226,11 @@ function validate(value: unknown, where: string): asserts value is ProgramDeclar
   if (value.separator !== undefined) check(value.separator === "expression", where, "invalid separator");
   if (value.dashOperands !== undefined) {
     check(typeof value.dashOperands === "string" && /^[^\\\s-]+$/.test(value.dashOperands), where, "invalid dash operands");
+  }
+  if (value.shellEnv !== undefined) {
+    fields(value.shellEnv, where, ["name", "unlessAny"]);
+    check(typeof value.shellEnv.name === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value.shellEnv.name), where, "invalid shell variable");
+    if (value.shellEnv.unlessAny !== undefined) list(value.shellEnv.unlessAny, id, where);
   }
   if (value.commandEnv !== undefined) list(value.commandEnv, /^[A-Za-z_][A-Za-z0-9_]*$/, where);
   if (value.settings !== undefined) {
@@ -273,7 +288,9 @@ function compileScope(node: Scope, where: string, inherited: Option[] = [], dept
   for (const plan of table.operands ?? []) {
     for (const key of plan.ifAny ?? []) check(table.groups.has(key), where, `unknown operand condition ${key}`);
     for (const key of plan.writeIfAny ?? []) check(table.groups.has(key), where, `unknown write condition ${key}`);
-    if (plan.first === "cwd" || plan.rest === "assignments") check(table.builtin, where, "shell state requires a builtin");
+    if (plan.first === "cwd" || ["assignments", "export", "unexport", "unset"].includes(plan.rest)) {
+      check(table.builtin, where, "shell state requires a builtin");
+    }
     if (plan.rest === "script") check(!table.runner, where, "script operands already identify their files");
   }
   check(!table.stdin || !(table.runner || table.wrapper || table.task), where, "conflicting stdin source");
@@ -281,13 +298,17 @@ function compileScope(node: Scope, where: string, inherited: Option[] = [], dept
   if (table.builtin) check(!node.verbs.size && !table.runner && !table.task, where, "conflicting builtin syntax");
   check(!table.runner || !table.task, where, "cannot be both an interpreter and a task");
   check(!table.wrapper || !(table.runner || table.task || table.operands || node.verbs.size), where, "conflicting wrapper syntax");
+  if (table.shellEnv) check(table.runner === "shell", where, "shellEnv requires a shell runner");
   if (table.dashOperands) {
     for (const name of [...table.options.keys(), ...Object.keys(table.verbFlags ?? {})]) {
       check(!name.startsWith("-") || name.length < 2 || !table.dashOperands.includes(name[1]),
         where, `conflicting dash operand ${name}`);
     }
   }
-  for (const keys of [table.noexec, table.stdinIfAny, table.task?.unlessAny, table.task?.unlessOnly, table.task?.unlessAll, table.keyValue?.unlessAny]) {
+  for (const keys of [
+    table.shellEnv?.unlessAny, table.noexec, table.stdinIfAny, table.keyValue?.unlessAny,
+    table.task?.unlessAny, table.task?.unlessOnly, table.task?.unlessAll,
+  ]) {
     for (const key of keys ?? []) {
       const group = table.groups.get(key);
       check(group?.role === "flag", where, `invalid switch group ${key}`);
@@ -297,7 +318,12 @@ function compileScope(node: Scope, where: string, inherited: Option[] = [], dept
     }
   }
   for (const option of options) {
-    for (const key of option.ifAny ?? []) check(table.groups.has(key), where, `unknown file condition ${key}`);
+    if (option.envEffect) check(table.wrapper?.assignmentsOnly, where, "environment effects require an assignment wrapper");
+    for (const key of option.ifAny ?? []) {
+      check(table.groups.has(key), where, `unknown file condition ${key}`);
+      check(!option.unlessAny?.includes(key), where, `contradictory file condition ${key}`);
+    }
+    for (const key of option.unlessAny ?? []) check(table.groups.has(key), where, `unknown file condition ${key}`);
     for (const key of option.writeIfAny ?? []) check(table.groups.has(key), where, `unknown write condition ${key}`);
     for (const key of option.sets ?? option.clears ?? []) {
       const target = table.groups.get(key);

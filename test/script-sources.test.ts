@@ -31,7 +31,7 @@ test("a denied script is never opened, including nested, executable and preview 
   };
   for (const command of [
     "bash private.sh", "./private.sh", "bash < private.sh", "bash alias.sh", "./alias.sh",
-    "python -- -private.py",
+    "python -- -private.py", "bash --rcfile private.sh -ic true", "BASH_ENV=private.sh bash -c true",
   ]) {
     expect(check(command), command).toMatchObject({ kind: "block", reason: expect.stringContaining("private") });
     expect(reads, command).toEqual([]);
@@ -94,4 +94,53 @@ test("a module is an execution source independently of a local path", () => {
     expect(check(text + " -r pkg")).toEqual(["allow", "allow"]);
   }
   expect(check("node -e 0 plugin.cjs")).toEqual(["block", "allow"]);
+});
+
+test("startup cd applies to the shell body and main script, not the caller", () => {
+  work.global({ ...onlyRulesets(), paths: [
+    { id: "notes", action: "ask", when: { patterns: ["docs/note.txt"] },
+      examples: { match: [{ path: "docs/note.txt", op: "read" }] } },
+  ] });
+  const config = work.load();
+  const reads: string[] = [];
+  const check = (command: string) => evaluate(config, "bash", { command }, project, undefined, {
+    isScriptFile: () => false,
+    readScript(path) {
+      reads.push(path);
+      if (path === join(project, "init")) return "cd docs";
+      if (path === join(project, "docs/main.sh")) return "cat note.txt";
+    },
+  }).kind;
+  expect(check("bash --rcfile init -ic 'cat note.txt'")).toBe("prompt");
+  expect(check("BASH_ENV=init bash -c 'cat note.txt'")).toBe("prompt");
+  expect(check("BASH_ENV=init bash -c true > note.txt; cat note.txt")).toBe("allow");
+  reads.length = 0;
+  expect(check("BASH_ENV=init bash -c true; BASH_ENV=init bash main.sh")).toBe("prompt");
+  expect(reads).toEqual([join(project, "init"), join(project, "docs/main.sh")]);
+});
+
+test("only the active startup file runs; it cannot disable the main command", () => {
+  work.file("startup", "git push");
+  work.file("quiet", "true");
+  work.global({ ...onlyRulesets("remote-write"), paths: [privateFiles] });
+  const config = work.load();
+  const check = (command: string) => evaluate(config, "bash", { command }, project).kind;
+  work.global(onlyRulesets("unreadable"));
+  const unreadable = work.load();
+  expect(evaluate(unreadable, "bash", { command: 'bash --rcfile "$(printf x)" -ic true' }, project).kind).toBe("prompt");
+  expect(evaluate(unreadable, "bash", { command: "bash --norc --rcfile $(printf x) -ic true" }, project).kind).toBe("allow");
+  for (const command of [
+    "bash --rcfile quiet --init-file startup -ic true", "bash --norc --rcfile quiet -ic 'git push'",
+    "BASH_ENV=startup bash --norc -c true", "BASH_ENV=quiet env -i BASH_ENV=startup bash -c true",
+    "export BASH_ENV=startup; env -u OTHER bash -c true",
+    "BASH_ENV=startup bash -p +p -c true", "export -p BASH_ENV=startup; bash -c true",
+  ]) expect(check(command), command).toBe("prompt");
+  for (const command of [
+    "bash --init-file private.sh --rcfile quiet -ic true", "bash --norc --rcfile private.sh -ic true",
+    "bash --rcfile private.sh --norc -ic true", "bash --rcfile private.sh -c true",
+    "BASH_ENV=private.sh bash -ic true", "BASH_ENV=startup env -i bash -c true",
+    "BASH_ENV=private.sh bash -pc true", "export -pn BASH_ENV=private.sh; bash -c true",
+    "BASH_ENV=startup env -u BASH_ENV bash -c true", "BASH_ENV=startup; bash -c true",
+    "export BASH_ENV=startup; export -n BASH_ENV; bash -c true", "export BASH_ENV=startup; unset BASH_ENV; bash -c true",
+  ]) expect(check(command), command).toBe("allow");
 });

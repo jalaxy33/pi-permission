@@ -159,6 +159,13 @@
         "operands": {"type": "array", "items": {"$ref": "#/$defs/programOperands"}, "minItems": 1, "uniqueItems": true},
         "afterOperand": {"enum": ["data", "forward"]},
         "dashOperands": {"type": "string", "pattern": "^[^\\s\\\\-]+$"},
+        "shellEnv": {
+          "type": "object", "additionalProperties": false, "required": ["name"],
+          "properties": {
+            "name": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+            "unlessAny": {"$ref": "#/$defs/programOperands/properties/ifAny"}
+          }
+        },
         "separator": {"enum": ["expression"]},
         "abbreviate": {"const": true},
         "caseInsensitiveVerb": {"const": true},
@@ -195,6 +202,7 @@
             {"required": ["keyValue"]},
             {"required": ["afterOperand"]},
             {"required": ["dashOperands"]},
+            {"required": ["shellEnv"]},
             {"required": ["separator"]},
             {"required": ["abbreviate"]},
             {"required": ["caseInsensitiveVerb"]},
@@ -267,7 +275,7 @@
           "additionalProperties": {"enum": ["read", "write", "delete"]}
         },
         "rest": {
-          "enum": ["text", "read", "write", "delete", "infer", "alias", "script", "assignments"],
+          "enum": ["text", "read", "write", "delete", "infer", "alias", "script", "assignments", "export", "unexport", "unset"],
           "description": "Apply to remaining operands; infer checks only plausible paths; alias records only alias assignments."
         },
         "last": {
@@ -297,6 +305,8 @@
         "names": {"type": "array", "items": {"type": "string", "pattern": "^(?:[-+]\\S+|-)$"}, "minItems": 1, "uniqueItems": true},
         "entry": {"enum": [true, false, "keep-options"], "description": "Select the entry point instead of a positional script. keep-options lets the interpreter consume further options."},
         "modulePath": {"enum": ["path", "url"]},
+        "envEffect": {"enum": ["clear", "unset"]},
+        "unlessAny": {"$ref": "#/$defs/programOperands/properties/ifAny"},
         "role": {"enum": ["flag", "text", "value", "read", "write", "script", "shell", "inline", "module", "shell-code", "cwd", "command", "setting"]},
         "scope": {"enum": ["following", "command"]},
         "repeat": {"enum": ["chain", "last"]},
@@ -343,15 +353,19 @@
         {"if": {"required": ["entry"]}, "then": {"properties": {"role": {"enum": ["inline", "module", "flag"]}}}},
         {"if": {"properties": {"entry": {"const": "keep-options"}}, "required": ["entry"]}, "then": {"properties": {"role": {"enum": ["inline", "module"]}}}},
         {"if": {"required": ["modulePath"]}, "then": {"properties": {"role": {"const": "module"}}}},
+        {"if": {"properties": {"envEffect": {"const": "clear"}}, "required": ["envEffect"]}, "then": {"properties": {"role": {"const": "flag"}}}},
+        {"if": {"properties": {"envEffect": {"const": "unset"}}, "required": ["envEffect"]}, "then": {"properties": {"role": {"const": "text"}}, "not": {"required": ["optional"]}}},
         {"if": {"required": ["enabledValues"]}, "then": {"required": ["boolean"]}},
         {"if": {"required": ["optional"]}, "then": {"properties": {"role": {"enum": ["text"]}}, "required": ["attached"]}},
         {"if": {"required": ["attached"]}, "then": {"not": {"properties": {"role": {"enum": ["flag"]}}}}},
         {"if": {"required": ["boolean"]}, "then": {"not": {"anyOf": [{"required": ["sets"]}, {"required": ["clears"]}]}}},
         {"not": {"required": ["sets", "clears"]}},
         {"if": {"required": ["writeIfAny"]}, "then": {"properties": {"role": {"const": "read"}}}},
-        {"if": {"anyOf": [{"required": ["scope"]}, {"required": ["repeat"]}]}, "then": {"properties": {"role": {"const": "cwd"}}}},
+        {"if": {"required": ["scope"]}, "then": {"properties": {"role": {"const": "cwd"}}}},
+        {"if": {"required": ["repeat"]}, "then": {"properties": {"role": {"enum": ["cwd", "read", "write", "shell", "script"]}}}},
+        {"if": {"properties": {"repeat": {"const": "chain"}}, "required": ["repeat"]}, "then": {"properties": {"role": {"const": "cwd"}}}},
         {
-          "if": {"anyOf": [{"required": ["stream"]}, {"required": ["base"]}, {"required": ["ifAny"]}]},
+          "if": {"anyOf": [{"required": ["stream"]}, {"required": ["base"]}, {"required": ["ifAny"]}, {"required": ["unlessAny"]}]},
           "then": {"properties": {"role": {"enum": ["read", "write", "shell", "script"]}}}
         }
       ]

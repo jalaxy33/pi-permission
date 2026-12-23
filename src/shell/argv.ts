@@ -35,6 +35,7 @@ export interface Args {
   unclassifiedValues: { value: string; index: number }[];
   /** Flags whose values the shell builds, not unknown positional words. */
   runtimeOptions: string[];
+  unsetEnv?: { name: string; index: number }[];
   /** A runtime word in option position, not an option value or a forwarded argument. */
   couldBeFlag: boolean;
   flags: Set<string>;
@@ -118,11 +119,13 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
   const flags = new Set<string>();
   const dynamic: number[] = [];
   const runtimeOptions: string[] = [];
+  let unsetEnv: Args["unsetEnv"];
   const code: Args["code"] = [];
   const files: Args["files"] = [];
   const directories: Args["directories"] = [];
   const settings: Args["settings"] = [];
   const fileOptions: { table: OptionTable; flag: string; path: string; role: FileRole; index: number }[] = [];
+  let lastFile: Map<object, number> | undefined;
   const unclassifiedValues: Args["unclassifiedValues"] = [];
   let prefix: string[] | undefined;
   let lastOperand = programIndex;
@@ -228,7 +231,9 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
         }
         if (table && value !== undefined && (role === "read" || role === "write" || role === "script" || role === "shell")) {
           fileOptions.push({ table, flag: option.flag, path: value, role, index: i });
+          if (spec?.repeat === "last") (lastFile ??= new Map()).set(spec, i);
         }
+        if (value && spec?.envEffect === "unset") (unsetEnv ??= []).push({ name: value, index: i });
         if (value && spec?.modulePath) files.push({ role: "read", path: value, index: i, modulePath: spec.modulePath });
         if (role === "cwd" && value) {
           const command = spec?.scope === "command";
@@ -269,7 +274,9 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
   // A mode switch may follow its file. Resolve conditions in the option's original scope.
   for (const { table, flag, path, role, index } of fileOptions) {
     const spec = table.options.get(flag)!;
+    if (spec.repeat === "last" && lastFile?.get(spec) !== index) continue;
     if (spec.ifAny && !anyActive(table, spec.ifAny, flags)) continue;
+    if (spec.unlessAny && anyActive(table, spec.unlessAny, flags)) continue;
     if (spec.stream === path) {
       if (role === "script" || role === "shell") scriptStream = role;
       continue;
@@ -330,6 +337,7 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
     argv,
     dynamic,
     runtimeOptions,
+    unsetEnv,
     couldBeFlag,
   };
 }

@@ -44,10 +44,11 @@ export interface ParsedCommand {
   pathArgs?: Args;
   /** A wrapper may change its child's directory, but not the shell redirect base. */
   entryCwd?: PathWord;
-  /** Bindings from assignment prefixes, never from wrapper option values. */
+  /** Effective command bindings, never wrapper option values. */
   environment?: string[];
   /** Option/operand paths use the program's base; redirects always use the shell's. */
   bases?: PathWord[];
+  shellInput?: PathWord;
   inputs: ScriptFact[];
   targets?: PathTarget[];
 }
@@ -158,10 +159,77 @@ function directoryBases(args: Args, words: PathWord[], cwd: PathWord): PathWord[
   return bases.fill(base, at);
 }
 
+interface ShellState {
+  vars: Map<string, PathWord>;
+  exported: Set<string>;
+}
+
+function updateBindings(state: ShellState, args: Args | undefined, words: PathWord[], start: number) {
+  const effect = args?.plan?.rest;
+  if (args && effect !== "assignments" && effect !== "export" && effect !== "unexport" && effect !== "unset") return;
+  const indices = args?.operandIndices.slice(args.operandStart + (args.plan?.skip ?? 0));
+  const bindings = indices ? indices.map(i => words[start + i]) : words.slice(start);
+  for (const word of bindings) {
+    const match = ASSIGNMENT.exec(word.text);
+    const name = match?.[1] ?? word.text;
+    if (match) state.vars.set(name, pathSuffix(word, word.text.slice(match[0].length)));
+    if (effect === "export") state.exported.add(name);
+    if (effect === "unset" || effect === "unexport") state.exported.delete(name);
+    if (effect === "unset") state.vars.delete(name);
+  }
+}
+
+/** Follow only explicitly supplied names that this program reads. Never import the host environment. */
+function bindEnvironment(call: ParsedCommand, state: ShellState, layers: ParsedCommand[], start: number) {
+  const { args, pathWords } = call;
+  if (!args || (!args.programIndex && start === layers.length && !state.exported.size)) return;
+  const source = args.scope?.shellEnv;
+  const name = source && args.scope && !anyActive(args.scope, source.unlessAny ?? [], args.flags)
+    ? source.name : undefined;
+  const keys = args.syntax?.commandEnv;
+  if (!name && !keys) return;
+  const values = new Map<string, PathWord>();
+  const inherit = (key: string) => {
+    const value = state.vars.get(key);
+    if (value && state.exported.has(key)) values.set(key, value);
+  };
+  if (name) inherit(name);
+  keys?.forEach(inherit);
+
+  const bind = (word: PathWord) => {
+    const match = ASSIGNMENT.exec(word.text);
+    if (match && (name === match[1] || keys?.includes(match[1]))) {
+      values.set(match[1], pathSuffix(word, word.text.slice(match[0].length)));
+    }
+  };
+  for (let i = start; i < layers.length; i++) {
+    const { pathArgs: outer, pathWords: words } = layers[i];
+    if (!outer) continue;
+    for (let j = 0; j < outer.programIndex; j++) bind(words[j]);
+    if (!outer.syntax?.wrapper?.assignmentsOnly) continue;
+    for (const flag of outer.flags) {
+      if (outer.syntax.options.get(flag)?.envEffect === "clear") values.clear();
+    }
+    for (const unset of outer.unsetEnv ?? []) {
+      if (words[unset.index].variable) {
+        // Any inherited binding may have been removed. Do not open its old path.
+        for (const key of values.keys()) values.set(key, { text: RUNTIME_WORD, variable: { first: 0 } });
+      } else values.delete(unset.name);
+    }
+    for (const j of outer.operandIndices) bind(words[j]);
+  }
+  for (let i = 0; i < args.programIndex; i++) bind(pathWords[i]);
+  const input = name && values.get(name);
+  if (input && input.text) call.shellInput = input;
+  if (keys) call.environment = [...values].map(([key, value]) => `${key}=${value.text.replaceAll(RUNTIME_WORD, "$(…)")}`);
+}
+
 function parseCommand(
-  simple: SimpleCommand, cwd: PathWord, vars: Map<string, PathWord>, programs: Programs | undefined,
+  simple: SimpleCommand, cwd: PathWord, state: ShellState, programs: Programs | undefined,
   layers: ParsedCommand[],
 ): ParsedCommand {
+  const { vars } = state;
+  const layerStart = layers.length;
   const wrappers: { start: number; end: number; outer: Args }[] = [];
   function parseInvocation(tokens: string[]) {
     let inShell = true;
@@ -176,22 +244,11 @@ function parseCommand(
   const { argv, args, inShell } = invocation;
   const words = simple.argv.map((word, i) => pathWord(word, simple.words[i], vars));
   const redirects = simple.redirects.map(({ op, target, meta }) => ({ op, word: pathWord(target, meta, vars) }));
-  // Only assignment-only commands and shell declarations outlive this call.
-  if (argv && inShell && (!args || args.plan?.rest === "assignments")) {
-    const offset = words.length - argv.length;
-    const assignments = words.slice(offset + (args ? args.programIndex + 1 : 0));
-    for (const word of assignments) {
-      const match = ASSIGNMENT.exec(word.text);
-      if (match) vars.set(match[1], pathSuffix(word, word.text.slice(match[0].length)));
-    }
-  }
+  if (argv && inShell) updateBindings(state, args, words, words.length - argv.length);
   const changed = words.some((word, i) => word.text !== simple.argv[i]);
-  const environment: string[] = [];
   let entryCwd = cwd;
   for (const { start, end, outer } of wrappers) {
     const prefix = simple.argv.slice(start, end);
-    environment.push(...prefix.slice(0, outer.programIndex));
-    if (outer.syntax?.wrapper?.assignmentsOnly) environment.push(...outer.positional);
     const pathWords = words.slice(start, end);
     const pathArgs = changed ? parseArgs(pathWords.map(word => word.text), programs) ?? outer : outer;
     outer.child = pathArgs.child = { words: simple.argv, start: end };
@@ -208,8 +265,9 @@ function parseCommand(
   const offset = words.length - (pathArgv?.length ?? 0);
   const pathWords = offset ? words.slice(offset) : words;
   const bases = pathArgs && directoryBases(pathArgs, pathWords, entryCwd);
-  if (args?.programIndex) environment.push(...args.argv.slice(0, args.programIndex));
-  return { simple, cwd, argv, args, environment, entryCwd, pathWords, pathArgs, bases, redirects, inputs: [] };
+  const call = { simple, cwd, argv, args, entryCwd, pathWords, pathArgs, bases, redirects, inputs: [] };
+  bindEnvironment(call, state, layers, layerStart);
+  return call;
 }
 
 interface ScriptAccess {
@@ -221,12 +279,16 @@ interface ScriptAccess {
 function followScripts(
   call: ParsedCommand,
   reader: ScriptAccess,
-  visit: (body: string, file?: string) => void,
+  walk: (body: string, dir: PathWord, file?: string) => PathWord,
 ): void {
   const { simple, argv, args, cwd, inputs } = call;
   if (!args || !argv) return;
+  // Startup code runs in the child shell. Its cwd must not move the caller's redirects or next command.
+  const initialCwd = call.entryCwd ?? cwd;
+  let bodyCwd = initialCwd;
+  const visit = (body: string, file?: string) => walk(body, bodyCwd, file);
   // Never open a literal namesake of a runtime path for inspection or preview.
-  const here = (path: string, word?: PathWord, base = call.entryCwd ?? cwd) => {
+  const here = (path: string, word?: PathWord, base = initialCwd) => {
     if (word?.variable || isRuntimeWord(path) || (base.variable && !isAbsolute(path))) return undefined;
     return base.text ? resolve(base.text, path) : path;
   };
@@ -236,8 +298,10 @@ function followScripts(
   const { programIndex, files, scope } = parsed;
   const words = parsed.argv.slice(programIndex);
   const program = words[0].replaceAll(RUNTIME_WORD, "$(…)");
-  const fileAt = (index: number) => here(words[index], call.pathWords[programIndex + index],
-    index === 0 ? call.entryCwd : call.bases?.[programIndex + index]);
+  const fileAt = (index: number) => {
+    const base = index === 0 || bodyCwd !== initialCwd ? bodyCwd : call.bases?.[programIndex + index];
+    return here(words[index], call.pathWords[programIndex + index], base);
+  };
 
   if (!scope?.builtin && (program.includes("/") || program.includes(sep) || program.startsWith("."))) {
     const file = fileAt(0);
@@ -251,17 +315,20 @@ function followScripts(
       } else inputs.push({ kind: "program-path", subject: program });
     }
   }
-  const inspectScript = (word: PathWord, shell: boolean, base?: PathWord) => {
+  const shell = scope?.runner === "shell";
+  const inspectScript = (word: PathWord, shellCode: boolean, base?: PathWord) => {
     const file = here(word.text, word, base);
-    const text = shell && file ? reader.readScript(file) : undefined;
-    if (text !== undefined && !looksBinary(text)) visit(text, file);
-    else inputs.push({ kind: "script-file", subject: file ?? word.text.replaceAll(RUNTIME_WORD, "$(…)") });
+    const text = shellCode && file ? reader.readScript(file) : undefined;
+    if (text !== undefined && !looksBinary(text)) {
+      const after = visit(text, file);
+      if (shell) bodyCwd = after;
+    } else inputs.push({ kind: "script-file", subject: file ?? word.text.replaceAll(RUNTIME_WORD, "$(…)") });
   };
   for (const { path, role, index, initial } of files) {
     if (role !== "script" && role !== "shell") continue;
     inspectScript(pathSuffix(call.pathWords[index], path), role === "shell", initial ? call.entryCwd : call.bases?.[index]);
   }
-  const shell = scope?.runner === "shell";
+  if (call.shellInput) inspectScript(call.shellInput, true);
   const streamMode = parsed.scriptStream ?? scope?.stdin;
   // Path placeholders are not code. Keep a substituted script's command view.
   const offset = simple.argv.length - argv.length;
@@ -316,6 +383,8 @@ function followScripts(
     return file !== undefined && reader.isFile?.(file) === true;
   }) : undefined;
   if (operand !== undefined) {
+    // The shell opens its script after startup. Path checks must use that same base.
+    if (bodyCwd !== initialCwd) (call.bases ??= [])[programIndex + operand] = bodyCwd;
     const file = fileAt(operand);
     if (file === undefined) {
       inputs.push({ kind: "script-file", subject: words[operand].replaceAll(RUNTIME_WORD, "$(…)") });
@@ -355,20 +424,22 @@ export function parseCommands(text: string, cwd: string, files: ScriptReader = {
   }
   const reader = { isFile: files.isFile, preview, readScript: (path: string) => preview(path)?.() };
 
-  // File content is reusable, but its relative references depend on cwd.
+  // Reusing a startup script must replay its final directory, not just skip the body.
   // Only an active recursive call is a cycle across different directories.
-  const seen = new Set<string>();
+  const finalDirs = new Map<string, PathWord>();
   const activeFiles = new Set<string>();
-  function walk(body: string, dir: PathWord, file?: string) {
+  function walk(body: string, dir: PathWord, file?: string): PathWord {
     const key = (dir.variable?.first ?? "=") + "\u0000" + dir.text + "\u0000" + body;
-    if (seen.has(key) || (file && activeFiles.has(file))) return;
-    seen.add(key);
+    if (file && activeFiles.has(file)) return dir;
+    const previous = finalDirs.get(key);
+    if (previous) return previous;
+    finalDirs.set(key, dir);
     if (file) activeFiles.add(file);
-    const vars = new Map<string, PathWord>();
+    const state: ShellState = { vars: new Map(), exported: new Set() };
     let current = dir;
     for (const simple of tokenize(body)) {
       const start = commands.length;
-      const call = parseCommand(simple, current, vars, files.programs, commands);
+      const call = parseCommand(simple, current, state, files.programs, commands);
       commands.push(call);
       const end = commands.length;
       for (let i = start; i < end; i++) {
@@ -378,11 +449,13 @@ export function parseCommands(text: string, cwd: string, files: ScriptReader = {
           const offset = layer.simple.argv.length - layer.args.argv.length;
           if (layer.simple.words[offset + first]?.expansion) layer.args.firstArgUnknown = true;
         }
-        followScripts(layer, reader, (text, source) => walk(text, layer.entryCwd ?? layer.cwd, source));
+        followScripts(layer, reader, walk);
       }
       current = cwdAfter(call);
     }
     if (file) activeFiles.delete(file);
+    finalDirs.set(key, current);
+    return current;
   }
   walk(text, { text: cwd });
   return commands;

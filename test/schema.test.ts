@@ -41,9 +41,11 @@ describe("schema", () => {
     expect(validate({ programs: [{ program: "tool", operands: [{ rest: "text", filesByKey: { src: "allow" } }] }] })).toBe(false);
   });
 
-  test("execution sources only apply to compatible option roles", () => {
+  test("execution sources and environment effects only apply to compatible option roles", () => {
     for (const option of [
       { role: "flag", entry: "keep-options" }, { role: "read", modulePath: "path" },
+      { role: "value", unlessAny: ["enabled"] }, { role: "shell", repeat: "chain" },
+      { role: "flag", envEffect: "unset" }, { role: "text", envEffect: "clear" },
     ]) {
       expect(validate({ programs: [{ program: "example", options: [{ names: ["-a"], ...option }] }] })).toBe(false);
     }

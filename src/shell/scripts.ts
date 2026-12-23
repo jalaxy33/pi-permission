@@ -15,7 +15,8 @@ import { ASSIGNMENT, isRuntimeWord } from "./tokenize";
 
 export function optionValueIsRead(args: Args, flag: string): boolean {
   const role = args.scope?.options.get(flag)?.role ?? args.syntax?.options.get(flag)?.role;
-  return !!role && ["script", "shell", "inline", "module", "shell-code", "command", "setting"].includes(role);
+  // File values count only if they survive conditions and repetition in args.files.
+  return !!role && ["inline", "module", "shell-code", "command", "setting"].includes(role);
 }
 
 export function readsFirstOperand(args: Args): boolean {

@@ -144,6 +144,7 @@ function targetsOf(call: ParsedCommand): PathTarget[] {
     }
     for (const file of moduleFiles(pathWords[index], word, modulePath, cwd)) add(file, "read", true, index);
   }
+  if (call.shellInput) add(call.shellInput, "read", true);
   if (args.child) return targets;
   // Leading arguments can name a file (e.g. a local database). Only the verb is syntax.
   const leading = args.operandStart - (args.scope?.depth ?? 0);
@@ -175,7 +176,8 @@ function targetsOf(call: ParsedCommand): PathTarget[] {
       }
       const role = plan.last && end - start > 1 && i === end - 1 ? plan.last : plan.rest;
       // Script operands were already bound alongside script options.
-      if (role === "text" || role === "alias" || role === "assignments" || role === "script") continue;
+      if (role === "text" || role === "alias" || role === "assignments" || role === "script" ||
+          role === "export" || role === "unexport" || role === "unset") continue;
       if (role === "infer") add(word, "read", false, index);
       else add(word, role, true, index);
     }
