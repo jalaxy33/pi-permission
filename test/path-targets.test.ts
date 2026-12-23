@@ -164,9 +164,11 @@ test("a basename rule cannot invent the parent in a prompt or trace", () => {
 test("a substitution in a redirect is not a write to its literal fragment", () => {
   for (const target of ["out$(name)", '"out$(name)"']) {
     const { trace } = explain(base, "bash", { command: `echo ok > ${target}` }, project);
-    expect(trace.some(entry => entry.where === "paths")).toBe(false);
+    expect(trace.filter(entry => entry.where === "paths")).toMatchObject([
+      { source: { kind: "default", scope: "paths" }, subject: "out$(…)" },
+    ]);
     expect(trace).toContainEqual(expect.objectContaining({ source: { kind: "fact", fact: "runtime-word" } }));
-    expect(trace.flatMap(entry => entry.targets ?? [])).toEqual([{ path: "$(…)", op: "write", unresolved: true }]);
+    expect(trace.flatMap(entry => entry.targets ?? [])).toEqual([{ path: "out$(…)", op: "write", unresolved: true }]);
   }
 });
 

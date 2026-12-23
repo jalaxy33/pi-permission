@@ -8,7 +8,7 @@ import { decideFact, decide } from "./decide";
 import { parseCommands, type ParsedCommand, type ScriptReader } from "./shell/commands";
 import { collectTargets } from "./shell/ops";
 import { checkOutside } from "./outside";
-import { createPathResolver, formatTarget, matchPath, type PathResolver } from "./paths";
+import { createPathResolver, formatTarget, matchPath, PROMPT_PATHS, type PathResolver } from "./paths";
 import { scriptHash } from "./shell/scripts";
 import { FILE_TOOLS, resolveToolPath } from "./tool-paths";
 import type { FactKind, PathTarget, ResolvedConfig, Trace } from "./types";
@@ -81,7 +81,36 @@ export function factScope(fact: FactKind): keyof ResolvedConfig["enabled"] {
 interface PathAsk {
   target: PathTarget;
   reason: string;
-  fromRule: boolean;
+  rule?: string;
+}
+
+/** Shorten the display only, keeping an example of every reason and kind of target. */
+function pathPrompt(asks: PathAsk[], title: string, command?: string): Extract<GateDecision, { kind: "prompt" }> {
+  const shown = new Set<PathAsk>();
+  if (asks.length > PROMPT_PATHS) {
+    const groups = new Set<string>();
+    for (const ask of asks) {
+      const t = ask.target;
+      const key = [t.op, t.unresolved, t.unresolvedBy, t.basenameOnly, t.unclassified, t.inferred, ask.rule].join(":");
+      if (groups.has(key)) continue;
+      groups.add(key);
+      shown.add(ask);
+    }
+  }
+  for (const ask of asks) {
+    if (shown.size >= PROMPT_PATHS) break;
+    shown.add(ask);
+  }
+  const sample = [...shown];
+  const reasons = new Set(sample.map(ask => ask.reason));
+  const lines = new Set(sample.map(ask => formatTarget(ask.target)));
+  if (shown.size < asks.length) lines.add(`… ${asks.length - shown.size} more path checks`);
+  const first = asks[0].target;
+  return {
+    kind: "prompt", title, reason: [...reasons].join("; "),
+    label: command ?? (first.unresolved ? formatTarget(first) : `${first.op} ${first.path}`),
+    ...(command && { detail: [...lines].join("\n") }),
+  };
 }
 
 /** A deny rule wins over allow and ask; allow wins over ask; anything unmatched uses the default. */
@@ -92,34 +121,35 @@ function decidePaths(
   command: string | undefined,
   trace?: Trace,
 ): GateDecision | undefined {
-  const denyReasons: string[] = [];
+  let deniedReason: string | undefined;
   const asks: PathAsk[] = [];
 
   const fallback = config.defaultPermission.paths;
   for (const target of targets) {
-    const fact = command && target.unresolved ? PATH_FACTS.unresolved
+    const fact = command && target.unresolved && !target.unresolvedBy ? PATH_FACTS.unresolved
       : target.unclassified ? PATH_FACTS.unclassified : undefined;
     const recorded = fact && decideFact(config.facts, fact, target.path, trace, "paths");
     if (recorded?.action === "deny") {
-      denyReasons.push(...recorded.reasons);
+      deniedReason ??= recorded.reasons[0];
       continue;
     }
 
     // An unknown operation still has a path that an all-operations rule can deny.
-    const candidate = target.unresolved ? undefined
+    const candidate = target.nameParts ? { basename: target.path, parts: target.nameParts }
+      : target.unresolved ? undefined
       : target.basenameOnly ? { basename: target.path } : resolvePath(target.path);
     const hits = candidate ? matchPath(config.paths, candidate, target.unclassified ? undefined : target.op) : [];
     const denied = hits.find((hit) => hit.action === "deny");
     if (denied) {
       trace?.({ where: "paths", action: "deny", source: { kind: "rule", section: "deny", id: denied.rule }, subject: target.path });
-      denyReasons.push(denied.reason);
+      deniedReason ??= denied.reason;
       continue;
     }
     if (recorded?.action === "ask") {
       asks.push({
         target,
         reason: recorded.reasons.join("; "),
-        fromRule: true,
+        rule: fact,
       });
       continue;
     }
@@ -136,7 +166,7 @@ function decidePaths(
         asks.push({
           target: { ...target, path: hit.path },
           reason: hit.reason,
-          fromRule: true,
+          rule: hit.rule,
         });
       }
       continue;
@@ -145,29 +175,21 @@ function decidePaths(
     const path = candidate && "abs" in candidate ? candidate.abs : target.path;
     trace?.({
       where: "paths", action: fallback, source: { kind: "default", scope: "paths" }, subject: path,
-      ...(!command && target.unresolved && { targets: [target] }),
+      ...((!command || !config.enabled.commands || fallback === "deny") &&
+        (target.unresolved || target.basenameOnly) && { targets: [target] }),
     });
     if (fallback === "allow") continue;
     const reason = `no path rule allows ${target.op} ${path}`;
     if (fallback === "deny") {
-      denyReasons.push(`pi-permission: ${reason}`);
+      deniedReason ??= `pi-permission: ${reason}`;
       continue;
     }
-    asks.push({ target: { ...target, path }, reason, fromRule: false });
+    asks.push({ target: { ...target, path }, reason });
   }
 
-  if (denyReasons.length) return { kind: "block", reason: denyReasons[0] };
+  if (deniedReason !== undefined) return { kind: "block", reason: deniedReason };
   if (!asks.length) return undefined;
-  const first = asks[0].target;
-  const reasons = new Set(asks.map((ask) => ask.reason));
-  // One approval covers the complete tool call, not just the first path.
-  return {
-    kind: "prompt",
-    title: asks.some((ask) => ask.fromRule) ? "Protected path" : "Unlisted path",
-    reason: [...reasons].join("; "),
-    label: command ?? (first.unresolved ? formatTarget(first) : `${first.op} ${first.path}`),
-    ...(command && { detail: [...new Set(asks.map(({ target }) => formatTarget(target)))].join("\n") }),
-  };
+  return pathPrompt(asks, asks.some(ask => ask.rule) ? "Protected path" : "Unlisted path", command);
 }
 
 export function evaluate(
@@ -211,14 +233,29 @@ export function evaluate(
   // An ask is pending until every independent check has had a chance to block.
   const prompts: Extract<GateDecision, { kind: "prompt" }>[] = [];
   const resolvePath = createPathResolver(cwd);
+  // A file refusal settles execution, but a command may still request a stop.
+  // Check only those denials: a blocked call must never load a prompt preview.
+  const refuse = (reason: string): GateDecision => {
+    if (config.enabled.commands && targets.commands) {
+      const deny = config.commands.deny.filter(rule => rule.terminate);
+      if (deny.length) {
+        const stop = decide(targets.commands, { deny, ask: [], allow: [] }, "allow", {
+          trace: entry => { if (entry.source.kind === "rule") trace?.(entry); },
+        });
+        if (stop.terminate) return { kind: "block", reason: [reason, ...stop.reasons].join("; "), terminate: true };
+      }
+    }
+    return { kind: "block", reason };
+  };
   if (config.enabled.paths) {
     const decision = decidePaths(config, targets.paths, resolvePath, targets.commands ? targets.label : undefined, trace);
-    if (decision?.kind === "block") return decision;
+    if (decision?.kind === "block") return refuse(decision.reason);
     if (decision?.kind === "prompt") prompts.push(decision);
   }
 
-  for (const target of targets.paths) {
-    if ((target.basenameOnly || target.unresolved) && !target.prefix) continue;
+  const outside: PathAsk[] = [];
+  for (const target of config.outside.mode === "allow" ? [] : targets.paths) {
+    if (target.op === "read" || ((target.basenameOnly || target.unresolved) && !target.prefix)) continue;
     const path = resolvePath(target.prefix?.directory ?? target.path);
     const hit = checkOutside(config.outside, path, target.op, target.prefix?.rest);
     if (!hit) continue;
@@ -229,11 +266,11 @@ export function evaluate(
       subject: hit.path,
     });
     const reason = `outside workspace: ${hit.path}`;
-    if (hit.mode === "block") return { kind: "block", reason: `pi-permission: ${reason}` };
-    prompts.push({
-      kind: "prompt", title: "Outside workspace", reason, label: targets.label,
-      ...(targets.commands && { detail: formatTarget({ ...target, path: hit.path }) }),
-    });
+    if (hit.mode === "block") return refuse(`pi-permission: ${reason}`);
+    outside.push({ target: { ...target, path: hit.path }, reason });
+  }
+  if (outside.length) {
+    prompts.push(pathPrompt(outside, "Outside workspace", targets.commands ? targets.label : undefined));
   }
 
   if (config.enabled.commands && targets.commands) {

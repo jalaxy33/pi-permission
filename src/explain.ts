@@ -9,7 +9,7 @@
 import { join } from "node:path";
 import { loadConfig } from "./config";
 import { evaluate, type GateDecision } from "./gate";
-import { formatTarget } from "./paths";
+import { formatTarget, PROMPT_PATHS } from "./paths";
 import { FILE_TOOLS } from "./tool-paths";
 import type { ResolvedConfig, TraceEntry, TraceSource } from "./types";
 
@@ -124,7 +124,7 @@ export function promptDetail(entries: TraceEntry[], preview?: string): string | 
   }
   const lines = [...uncertain, ...known];
   if (!lines.length) return preview;
-  const shown = lines.slice(0, 4).map((line) => (line.length > 160 ? `${line.slice(0, 159)}…` : line));
+  const shown = lines.slice(0, PROMPT_PATHS).map((line) => (line.length > 160 ? `${line.slice(0, 159)}…` : line));
   if (shown.length < lines.length) shown.push(`… ${lines.length - shown.length} more`);
   if (preview) shown.push(preview);
   return shown.join("\n");

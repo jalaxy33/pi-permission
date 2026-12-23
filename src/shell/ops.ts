@@ -3,14 +3,12 @@
 import { existsSync } from "node:fs";
 import * as fs from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
-import type { Args } from "./argv";
 import { absoluteWord, parseCommands, pathSuffix, type ParsedCommand, type PathWord, type ScriptReader } from "./commands";
-import { isRuntimeWord } from "./tokenize";
+import { isRuntimeWord, RUNTIME_WORD } from "./tokenize";
 import type { PathOp, PathTarget } from "../types";
 export type { PathTarget } from "../types";
 
 const EXTENSION = /\.[A-Za-z0-9_]+$/;
-const MAX_GLOB_MATCHES = 50;
 
 /** Conservative heuristic: anything that looks like a filesystem path. */
 export function looksLikePath(value: string, cwd?: string): boolean {
@@ -38,15 +36,10 @@ function nameStart(value: string): number {
 }
 
 /** A path by grammar, so no "looks like a path" guess is needed. */
-function resolveTarget(word: PathWord, op: PathOp, cwd: PathWord, alwaysPath: boolean, omitted?: PathTarget[]): PathTarget[] {
+function resolveTarget(word: PathWord, op: PathOp, cwd: PathWord, alwaysPath: boolean): PathTarget[] {
   const { text: value, pattern } = word;
   if (!value) return [];
-  // A word the shell builds has no path to record; the runtime-word fact covers
-  // the command that names it.
-  if (isRuntimeWord(value)) {
-    if (alwaysPath) omitted?.push({ path: "$(…)", op, unresolved: true });
-    return [];
-  }
+  if (!alwaysPath && isRuntimeWord(value) && !looksLikePath(value)) return [];
 
   if (word.variable || (cwd.variable && !isAbsolute(value))) {
     // An unknown cwd does not make every argument a file. Keep a known
@@ -54,27 +47,37 @@ function resolveTarget(word: PathWord, op: PathOp, cwd: PathWord, alwaysPath: bo
     if (!word.variable && !alwaysPath && !looksLikePath(value)) return [];
     const start = nameStart(value);
     const basename = value.slice(start);
-    const variableName = word.variable && word.variable.last >= start && basename.startsWith("$");
-    const partial = !pattern && basename && !variableName;
+    const parameter = word.variable?.lastParameter;
+    const literal = basename.replaceAll(RUNTIME_WORD, "");
+    const variableName = parameter !== undefined && parameter >= start && literal.startsWith("$");
+    const partial = !pattern && basename && !variableName && !isRuntimeWord(basename);
     if (!partial && !alwaysPath) return [];
     const target: PathTarget = partial
       ? { path: basename, op, basenameOnly: true }
-      : { path: value, op, unresolved: true };
+      : { path: value.replaceAll(RUNTIME_WORD, "$(…)"), op, unresolved: true };
+    if (target.unresolved && (isRuntimeWord(value) || (!isAbsolute(value) && isRuntimeWord(cwd.text)))) {
+      if (parameter === undefined || (literal && !pattern && !variableName)) target.unresolvedBy = "substitution";
+      if (!pattern && literal && isRuntimeWord(basename)) target.nameParts = basename.split(RUNTIME_WORD);
+    }
     // Only the directory before the first expansion can be resolved on disk.
     const full = op === "read" ? undefined : absoluteWord(cwd, word);
     if (full?.variable) {
       const cut = nameStart(full.text.slice(0, full.variable.first));
-      target.prefix = { directory: full.text.slice(0, cut), rest: full.text.slice(cut) };
+      target.prefix = { directory: full.text.slice(0, cut), rest: full.text.slice(cut).replaceAll(RUNTIME_WORD, "$(…)") };
     }
     return [target];
   }
 
   if (pattern !== undefined) {
     const matches = expandGlob(pattern, cwd.text);
-    if (alwaysPath && (!matches.length || matches.length > MAX_GLOB_MATCHES)) {
-      omitted?.push({ path: value, op, unresolved: true });
+    if (matches.length || !alwaysPath) return matches.map((path) => ({ path, op }));
+    // An unmatched pattern may be passed literally. Do not resolve an invented match.
+    const target: PathTarget = { path: value, op, unresolved: true, unresolvedBy: "glob" };
+    if (op !== "read") {
+      const cut = nameStart(value.slice(0, value.search(/[*?\[]/)));
+      target.prefix = { directory: resolve(cwd.text, value.slice(0, cut)), rest: value.slice(cut) };
     }
-    return matches.slice(0, MAX_GLOB_MATCHES).map((path) => ({ path, op }));
+    return [target];
   }
 
   if (!alwaysPath && !looksLikePath(value, cwd.text)) return [];
@@ -82,24 +85,16 @@ function resolveTarget(word: PathWord, op: PathOp, cwd: PathWord, alwaysPath: bo
 }
 
 /** Redirect targets are paths by grammar, also in a segment with no program word. */
-function redirectTargets(call: ParsedCommand, omitted?: PathTarget[]): PathTarget[] {
-  return call.redirects.flatMap(({ op, word }) =>
-    resolveTarget(word, op === "<" ? "read" : "write", call.cwd, true, omitted)
+function targetsOf(call: ParsedCommand): PathTarget[] {
+  const { pathWords, cwd, pathArgs: args } = call;
+  const targets = call.redirects.flatMap(({ op, word }) =>
+    resolveTarget(word, op === "<" ? "read" : "write", cwd, true)
   );
-}
-
-function operandOp(args: Args): PathOp | undefined {
-  const role = args.plan?.rest;
-  return role === "write" || role === "read" || role === "delete" ? role : undefined;
-}
-
-function targetsOf(call: ParsedCommand, args: Args, omitted: PathTarget[]): PathTarget[] {
-  const { pathWords, cwd } = call;
-  const targets = redirectTargets(call, omitted);
+  if (!args) return targets;
   const add = (word: PathWord, op: PathOp, alwaysPath = false, index?: number, initial = false) => {
     const entry = call.entryCwd ?? cwd;
     const base = initial || index === undefined ? entry : call.bases?.[index] ?? entry;
-    for (const target of resolveTarget(word, op, base, alwaysPath, omitted)) {
+    for (const target of resolveTarget(word, op, base, alwaysPath)) {
       if ((initial || base !== cwd) && !target.unresolved && !target.basenameOnly) target.path = resolve(base.text, target.path);
       targets.push(alwaysPath ? target : { ...target, inferred: true });
     }
@@ -128,7 +123,7 @@ function targetsOf(call: ParsedCommand, args: Args, omitted: PathTarget[]): Path
     for (let i = start; i < end; i++) {
       const index = args.operandIndices[i];
       const word = pathWords[index];
-      if (isRuntimeWord(word.text) || word.text === plan.stream) continue;
+      if (word.text === plan.stream) continue;
       if (plan.first && index === args.firstOperand) continue;
       if (plan.filesByKey) {
         const equals = word.text.indexOf("=");
@@ -157,21 +152,11 @@ export function collectTargets(
   const calls = typeof input === "string" ? parseCommands(input, cwd, files) : input;
   const targets: PathTarget[] = [];
   for (const call of calls) {
-    const { simple, pathArgs: args } = call;
-    // Missing operands belong in the explanation, never in the path checks.
     const preview: PathTarget[] = [];
-    const direct = args ? targetsOf(call, args, preview) : redirectTargets(call, preview);
-    const fragments = new Set(simple.argv.filter((word, i) =>
-      simple.words[i]?.expansion && !word.includes("$") && !isRuntimeWord(word)
-    ));
-    if (args && (args.dynamic.length > args.runtimeOptions.length || fragments.has(""))) {
-      const op = operandOp(args);
-      if (op) preview.push({ path: "$(…)", op, unresolved: true });
-    }
-    for (const target of direct) {
+    for (const target of targetsOf(call)) {
       if (target.unresolved || target.basenameOnly) {
         targets.push(target);
-        const { prefix, ...visible } = target;
+        const { prefix, unresolvedBy, nameParts, ...visible } = target;
         preview.push(visible);
         continue;
       }
@@ -180,10 +165,9 @@ export function collectTargets(
       // the generic path resolver can interpret it as a home prefix again.
       const local = call.cwd.text === cwd && !isAbsolute(target.path) && !target.path.startsWith("~");
       targets.push(local ? target : pinned);
-      if (fragments.has(target.path)) preview.push({ ...target, unresolved: true });
-      else preview.push(pinned);
+      preview.push(pinned);
     }
-    if (args && preview.length) call.targets = preview;
+    if (call.pathArgs && preview.length) call.targets = preview;
   }
   return targets;
 }

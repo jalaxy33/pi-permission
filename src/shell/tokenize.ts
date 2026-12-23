@@ -22,7 +22,9 @@ export interface Redirect {
 export interface WordMeta {
   /** `$(...)`, backticks, process substitution, `$VAR`, `$((...))`, `$'...'`. */
   expansion: boolean;
-  /** Offsets in the decoded word, including backslash-escaped characters. */
+  /** Path interpretation needs the gaps that command and script text omit. */
+  pathText?: string;
+  /** Offsets in pathText (or the decoded word), including escaped characters. */
   quoted?: { start: number; end: number; expansion: boolean }[];
   /** An unquoted home prefix at the start of a word or assignment value. */
   home?: number;
@@ -175,6 +177,7 @@ function readQuoted(input: string, start: number): Quoted {
         const found = scanBacktick(input, i);
         if (!found) return { text, next: input.length, subs, expansion: true, unterminated: true };
         subs.push(found.inner);
+        text += RUNTIME_WORD;
         expansion = true;
         i = found.next;
         continue;
@@ -186,6 +189,7 @@ function readQuoted(input: string, start: number): Quoted {
           if (arithmetic === undefined) {
             return { text, next: input.length, subs, expansion: true, unterminated: true };
           }
+          text += RUNTIME_WORD;
           expansion = true;
           i = arithmetic;
           continue;
@@ -193,6 +197,7 @@ function readQuoted(input: string, start: number): Quoted {
         const found = scanParen(input, i + 1);
         if (!found) return { text, next: input.length, subs, expansion: true, unterminated: true };
         subs.push(found.inner);
+        text += RUNTIME_WORD;
         expansion = true;
         i = found.next;
         continue;
@@ -306,9 +311,13 @@ export function tokenizeDetailed(input: string): Tokenized {
     if (inWord) {
       // `[ -f x ]` starts with the test builtin, not a brace expression.
       if (word === "[" || word === "[[") meta.glob = false;
-      if (redirect === "<<<") pendingStdin = word;
+      if (redirect === "<<<") pendingStdin = word.replaceAll(RUNTIME_WORD, "");
       else if (redirect) redirects.push({ op: redirect, target: word, meta });
       else {
+        if (isRuntimeWord(word) && (meta.quoted || !word.startsWith(RUNTIME_WORD))) {
+          meta.pathText = word;
+          word = word.replaceAll(RUNTIME_WORD, "");
+        }
         argv.push(word);
         words.push(meta);
       }
@@ -319,19 +328,11 @@ export function tokenizeDetailed(input: string): Tokenized {
     }
   };
 
-  // A whole-word substitution has no text: the slot keeps its place so the
-  // words after it are read where they are written.
+  // Adjacent fragments belong to one word, even when the first one is dynamic.
   const markSubstitution = () => {
-    if (redirect) {
-      word += RUNTIME_WORD;
-      meta.expansion = true;
-      inWord = true;
-    } else if (inWord) {
-      meta.expansion = true;
-    } else {
-      argv.push(RUNTIME_WORD);
-      words.push({ ...blankMeta(), expansion: true });
-    }
+    word += RUNTIME_WORD;
+    meta.expansion = true;
+    inWord = true;
   };
 
   // `2>file` names a descriptor; that digit is not an argument.
@@ -417,8 +418,6 @@ export function tokenizeDetailed(input: string): Tokenized {
         start = offset + 1;
       }
       appendQuoted(quoted.text.slice(start), quoted.expansion);
-      // Double quotes suppress globbing, not command substitution.
-      if (redirect && redirect !== "<<<" && quoted.subs.length) markSubstitution();
       i = quoted.next;
       continue;
     }
@@ -457,7 +456,7 @@ export function tokenizeDetailed(input: string): Tokenized {
           i = input.length;
           continue;
         }
-        meta.expansion = true;
+        markSubstitution();
         i = next;
         continue;
       }

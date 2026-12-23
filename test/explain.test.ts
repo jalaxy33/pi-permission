@@ -121,21 +121,23 @@ describe("explain explains the decision it reports", () => {
     expect(deletes).toEqual(["one", "two"].map((dir) => ({ op: "delete", path: join(item.project, dir, "cache") })));
   });
 
-  test("unresolved operands are reported without inventing new path decisions", () => {
+  test("unresolved operands use the path default without inventing filenames", () => {
     const command = 'rm -r -- cache "$(printf other)" missing/*';
     const result = explain(config, "bash", { command }, item.project);
     const detail = promptDetail(result.trace);
     expect(detail).toContain(`delete ${JSON.stringify(join(item.project, "cache"))}`);
     expect(detail).toContain('delete (unresolved) "$(…)"');
     expect(detail).toContain('delete (unresolved) "missing/*"');
-    expect(result.trace.filter((entry) => entry.where === "paths")).toHaveLength(1);
+    expect(result.trace.filter(entry => entry.where === "paths").map(entry => entry.subject)).toEqual([
+      join(item.project, "cache"), "$(…)", "missing/*",
+    ]);
   });
 
   test("a fragment left by the shell is not displayed as a complete directory to delete", () => {
     const command = "rm -r -- work/$(printf child) notes";
     const result = explain(config, "bash", { command }, item.project);
     const detail = promptDetail(result.trace);
-    expect(detail).toContain('delete (unresolved) "work/"');
+    expect(detail).toContain('delete (unresolved) "work/$(…)"');
     expect(detail).toContain(`delete ${JSON.stringify(join(item.project, "notes"))}`);
     expect(detail).not.toContain(`delete ${JSON.stringify(join(item.project, "work"))}`);
   });

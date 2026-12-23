@@ -251,6 +251,10 @@ export interface PathTarget {
   prefix?: { directory: string; rest: string };
   /** The path cannot be resolved. A trace can also report an unexpanded operand here. */
   unresolved?: boolean;
+  /** These unresolved names use the path default, not a rule for shell variables. */
+  unresolvedBy?: "substitution" | "glob";
+  /** Literal parts of a computed basename, separated by unknown spans. */
+  nameParts?: string[];
   /**
    * Set when the operation is not known either: an option value of a program
    * whose options the gate does not read (`other --output=x`). `op` is

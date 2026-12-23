@@ -30,7 +30,8 @@ export function globToRegExp(glob: string): RegExp {
       continue;
     }
     if (ch === "?") {
-      out += "[^/]";
+      // An unknown span is not evidence of exactly one character.
+      out += "[^/\\0]";
       continue;
     }
     out += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
@@ -179,14 +180,15 @@ export function createPathResolver(cwd: string): PathResolver {
   };
 }
 
-type PathName = PathCandidate | { basename: string };
+type PathName = PathCandidate | { basename: string; parts?: string[] };
 
 function patternMatches(
   pattern: CompiledPathRule["compiled"][number],
   candidate: PathName,
   real: boolean,
 ): boolean {
-  if ("basename" in candidate) return pattern.kind === "base" && pattern.re.test(candidate.basename);
+  // Only a wildcard spanning the gap can match it. Never test the display placeholder.
+  if ("basename" in candidate) return pattern.kind === "base" && pattern.re.test(candidate.parts?.join("\0") ?? candidate.basename);
   const matches = (value: string) => pattern.re.test(normalizeSeparators(value));
   if (pattern.kind === "rel") {
     // A workspace rule requires both the written name and the destination inside.
@@ -196,6 +198,8 @@ function patternMatches(
   const path = real ? candidate.real : candidate.abs;
   return matches(pattern.kind === "base" ? basename(path) : path);
 }
+
+export const PROMPT_PATHS = 4;
 
 export function formatTarget(target: PathTarget): string {
   const op = target.inferred ? "possible path" : target.unclassified ? "unknown operation" : target.op;
@@ -222,6 +226,7 @@ export function matchPath(
     // An explicit list covers known operations only; an unclassified option has none.
     if (rule.ops && (op === undefined || !rule.ops.includes(op))) continue;
     if (rule.onlyIfExists && "exists" in candidate && !candidate.exists) continue;
+    if (rule.action === "allow" && "basename" in candidate && candidate.parts) continue;
 
     // An exception on one name cannot silence protection on the other.
     // For a grant, either name can veto it.

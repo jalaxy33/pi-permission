@@ -144,7 +144,13 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
     if (!leadingFlags && (token === "--" || (operandIndices.length && (token[0] === "-" || token[0] === "+")))) {
       leadingFlags = flags.size ? new Set(flags) : NO_FLAGS;
     }
-    if (isRuntimeWord(token)) {
+    // A dynamic value is still bound to a known option, not a new operand.
+    // A boolean switch, however, is unknown until we know its value.
+    const built = isRuntimeWord(token);
+    const attached = built && token.startsWith("-") && !afterDoubleDash && !forwarding
+      ? readOption(table, expandOption(table, token)) : undefined;
+    const attachedRole = attached?.inline && isRuntimeWord(attached.inline) ? table?.options.get(attached.flag)?.role : undefined;
+    if (built && (!attachedRole || attachedRole === "flag")) {
       dynamic.push(i);
       if (!afterDoubleDash && token.startsWith("-") && token.endsWith("=" + RUNTIME_WORD)) {
         runtimeOptions.push(token.slice(0, token.indexOf("=")));
@@ -189,7 +195,7 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
       }
       const expanded = expandOption(table, token);
       if (table && readSwitch(table, expanded, flags)) continue;
-      const option = readOption(table, expanded);
+      const option = attached ?? readOption(table, expanded);
       const spec = table?.options.get(option?.flag ?? expanded);
       if (!spec || spec.role === "value" || spec.role === "module") {
         const equals = token.indexOf("=");
@@ -225,7 +231,7 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
             if (role === "shell-code") afterDoubleDash = true;
           }
         }
-        if (option.takesWord && value !== undefined && isRuntimeWord(value)) {
+        if (value !== undefined && isRuntimeWord(value)) {
           dynamic.push(i);
           runtimeOptions.push(option.flag);
         }

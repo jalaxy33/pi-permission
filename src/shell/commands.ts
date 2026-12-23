@@ -5,7 +5,7 @@ import { parseArgs, type Args } from "./argv";
 import { tableOf } from "./options";
 import { anyActive, type Programs } from "./programs";
 import { looksBinary, scriptHash, scriptOperandIndex, shebangProgram } from "./scripts";
-import { ASSIGNMENT, isRuntimeWord, tokenize, type Redirect, type SimpleCommand, type WordMeta } from "./tokenize";
+import { ASSIGNMENT, isRuntimeWord, RUNTIME_WORD, tokenize, type Redirect, type SimpleCommand, type WordMeta } from "./tokenize";
 import type { FactKind, PathTarget } from "../types";
 import { unlayer } from "./unlayer";
 
@@ -24,8 +24,9 @@ interface ScriptFact {
 
 export interface PathWord {
   text: string;
-  /** Offsets of the first and last unknown parameters, after local assignments. */
-  variable?: { first: number; last: number };
+  /** First unknown span and last unresolved shell parameter, after local assignments.
+   * A substitution can obscure the path without introducing a variable. */
+  variable?: { first: number; lastParameter?: number };
   /** Present only when this shell word performs pathname expansion. */
   pattern?: string;
 }
@@ -55,7 +56,10 @@ export function pathSuffix(word: PathWord, text: string): PathWord {
   const { variable } = word;
   return {
     text,
-    variable: variable && { first: variable.first - offset, last: variable.last - offset },
+    variable: variable && {
+      first: variable.first - offset,
+      lastParameter: variable.lastParameter === undefined ? undefined : variable.lastParameter - offset,
+    },
     pattern: word.pattern?.slice(offset),
   };
 }
@@ -67,22 +71,24 @@ export function absoluteWord(base: PathWord, word: PathWord): PathWord {
 
   // Normalizing an unknown segment (e.g. $DIR/..) would erase its position.
   const prefix = base.text.endsWith(sep) ? base.text : base.text + sep;
-  const variable = word.variable
-    ? { first: base.variable?.first ?? prefix.length + word.variable.first, last: prefix.length + word.variable.last }
-    : base.variable;
+  const variable = word.variable ? {
+    first: base.variable?.first ?? prefix.length + word.variable.first,
+    lastParameter: word.variable.lastParameter === undefined ? base.variable?.lastParameter : prefix.length + word.variable.lastParameter,
+  } : base.variable;
   return { text: prefix + word.text, variable, pattern };
 }
 
 function cwdAfter({ pathArgs: args, pathWords, cwd }: ParsedCommand): PathWord {
   if (args?.plan?.first !== "cwd" || args.firstOperand === undefined) return cwd;
   const target = pathWords[args.firstOperand];
-  if (!target?.text || target.text === "-" || isRuntimeWord(target.text)) return cwd;
+  if (!target?.text || target.text === "-") return cwd;
   return absoluteWord(cwd, target);
 }
 
 // Quote removal loses which parts of a mixed word are glob syntax. Build the
 // literal path and the optional filesystem pattern together, before parsing flags.
 function pathWord(word: string, meta: WordMeta, vars: Map<string, PathWord>): PathWord {
+  word = meta.pathText ?? word;
   const mixedGlob = meta.glob && meta.quoted;
   if (meta.home === undefined && !mixedGlob && !meta.expansion) {
     return meta.glob ? { text: word, pattern: word } : { text: word };
@@ -103,9 +109,9 @@ function pathWord(word: string, meta: WordMeta, vars: Map<string, PathWord>): Pa
     for (const match of part.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)|\$[0-9@*#?$!{-]/g)) {
       append(part.slice(start, match.index), quoted);
       const value = vars.get(match[1] ?? match[2]);
-      const unknown = value ? value.variable : { first: 0, last: 0 };
-      if (unknown) {
-        variable = { first: variable?.first ?? text.length + unknown.first, last: text.length + unknown.last };
+      const parameter = value ? value.variable?.lastParameter : 0;
+      if (parameter !== undefined) {
+        variable = { first: variable?.first ?? text.length + (value?.variable?.first ?? 0), lastParameter: text.length + parameter };
       }
       append(value?.text ?? match[0], quoted);
       start = match.index + match[0].length;
@@ -127,6 +133,8 @@ function pathWord(word: string, meta: WordMeta, vars: Map<string, PathWord>): Pa
     start = quoted.end;
   }
   expand(word.slice(start), false);
+  const gap = text.indexOf(RUNTIME_WORD);
+  if (gap >= 0 && (!variable || gap < variable.first)) variable = { first: gap, lastParameter: variable?.lastParameter };
   return { text, variable, pattern: glob ? pattern : undefined };
 }
 
@@ -219,7 +227,7 @@ function followScripts(
   const parsed = resolved ?? args;
   const { programIndex, files, scope } = parsed;
   const words = parsed.argv.slice(programIndex);
-  const program = words[0];
+  const program = words[0].replaceAll(RUNTIME_WORD, "$(…)");
   const fileAt = (index: number) => here(words[index], call.pathWords[programIndex + index],
     index === 0 ? call.entryCwd : call.bases?.[programIndex + index]);
 
@@ -244,7 +252,10 @@ function followScripts(
   }
   const shell = scope?.runner === "shell";
   const streamMode = parsed.scriptStream ?? scope?.stdin;
-  if (!scope?.runner && !streamMode && !parsed.code.length) return;
+  // Path placeholders are not code. Keep a substituted script's command view.
+  const offset = simple.argv.length - argv.length;
+  const code = args.code.some(item => simple.words[offset + item.index]?.pathText) ? args.code : parsed.code;
+  if (!scope?.runner && !streamMode && !code.length) return;
   if (scope?.noexec && anyActive(scope, scope.noexec, parsed.flags)) return;
 
   const redirect = call.redirects.find((r) => r.op === "<")?.word;
@@ -261,11 +272,11 @@ function followScripts(
     const text = stdin();
     inputs.push({ kind: "script-stdin", subject: text === undefined ? "" : scriptHash(text) });
   };
-  const command = parsed.code.find(item => item.role === "shell-code");
+  const command = code.find(item => item.role === "shell-code");
   if (command) {
     if (fed && shell) recordStdin();
     if (command.text) visit(command.text);
-    const expansion = simple.words[simple.argv.length - argv.length + command.index]?.expansion;
+    const expansion = simple.words[offset + command.index]?.expansion;
     const built = !command.text && expansion;
     // Literal handler bodies are parsed when visited, not expanded by the declaring command.
     const literalBody = parsed.plan?.first === "shell-code" && command.index === parsed.firstOperand && !expansion;
@@ -274,7 +285,7 @@ function followScripts(
     }
     return;
   }
-  for (const item of parsed.code) {
+  for (const item of code) {
     if (item.role === "inline") inputs.push({ kind: "script-inline", subject: scriptHash(item.text) });
     if (item.role === "module") inputs.push({ kind: "script-module", subject: item.text });
   }
@@ -286,14 +297,16 @@ function followScripts(
     return;
   }
   if (shell) for (const body of heredocs) visit(body);
-  const operand = scope?.runner && !explicitStdin ? scriptOperandIndex(parsed, (index) => {
+  // Keep a recognizable script operand even if its directory is computed.
+  const scriptArgs = parsed.firstOperand !== undefined && isRuntimeWord(parsed.argv[parsed.firstOperand]) ? args : parsed;
+  const operand = scope?.runner && !explicitStdin ? scriptOperandIndex(scriptArgs, (index) => {
     const file = fileAt(index);
     return file !== undefined && reader.isFile?.(file) === true;
   }) : undefined;
   if (operand !== undefined) {
     const file = fileAt(operand);
     if (file === undefined) {
-      inputs.push({ kind: "script-file", subject: words[operand] });
+      inputs.push({ kind: "script-file", subject: words[operand].replaceAll(RUNTIME_WORD, "$(…)") });
       return;
     }
     if (!shell) {
@@ -303,7 +316,7 @@ function followScripts(
     const text = reader.readScript?.(file);
     if (text === undefined) inputs.push({ kind: "script-file", subject: file });
     else visit(text, file);
-  } else if (!parsed.code.length) {
+  } else if (!code.length) {
     if (heredocs.length) {
       if (!shell) inputs.push({ kind: "script-heredoc", subject: scriptHash(heredocs.join("\n")) });
     } else if (fed) recordStdin();

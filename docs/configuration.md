@@ -125,7 +125,7 @@ Reload and check both an intended match and a near miss. Do not use a declaratio
 
 `commands`, `paths` and `facts` are arrays. Each rule has a unique `id`, a `when` object, an `action` and `examples`. All conditions must hold. Add `reason` to explain the decision.
 
-Commands and paths accept `allow`, `ask` or `deny`. Facts accept `ask` or `deny`. A command denial can also set `"terminate": true` to stop the turn.
+Commands and paths accept `allow`, `ask` or `deny`. Facts accept `ask` or `deny`. A command denial can also set `"terminate": true` to request a stop after the tool batch. On Pi 1.10 and 1.11, this prevents automatic continuation only when every result in the batch requests it. It does not cancel other calls in that batch.
 
 ### Command rules
 
