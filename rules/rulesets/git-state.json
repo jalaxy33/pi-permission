@@ -6,7 +6,7 @@
       "id": "git-merge",
       "when": { "program": "git", "subcommand": ["merge"], "unlessOnlyFlag": ["-h", "--help"] },
       "action": "ask",
-      "reason": "merges branches",
+      "reason": "starts or controls a merge",
       "examples": {
         "match": ["git merge topic", "git merge -m --help topic"],
         "noMatch": ["git branch --list", "git merge --help", "git merge -h"]
@@ -107,7 +107,7 @@
         "unlessOnlyFlag": ["-h", "--help"]
       },
       "action": "ask",
-      "reason": "adds a commit that undoes another",
+      "reason": "applies the inverse of earlier changes",
       "examples": {
         "match": ["git revert HEAD"],
         "noMatch": [
@@ -129,7 +129,7 @@
         "unlessOnlyFlag": ["-h", "--help"]
       },
       "action": "ask",
-      "reason": "copies commits onto this branch",
+      "reason": "applies changes from other commits",
       "examples": {
         "match": ["git cherry-pick HEAD"],
         "noMatch": [

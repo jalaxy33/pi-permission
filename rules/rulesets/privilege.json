@@ -1,6 +1,6 @@
 {
   "$schema": "../../schema.json",
-  "description": "Escalation, container escapes and permission-wide changes.",
+  "description": "Privilege escalation, container access to the host and recursive permission changes.",
   "commands": [
     {
       "id": "sudo",
@@ -43,7 +43,7 @@
         "unlessFlag": ["--help"]
       },
       "action": "ask",
-      "reason": "container escapes the sandbox",
+      "reason": "requests extended container privileges or host access",
       "examples": {
         "match": [
           "docker run --privileged image",

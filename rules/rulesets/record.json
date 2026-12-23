@@ -64,7 +64,7 @@
         "unlessFlag": ["-n", "--dry-run", "--help", "-h"]
       },
       "action": "ask",
-      "reason": "stages a file .gitignore excludes",
+      "reason": "forced staging can include ignored files",
       "examples": {
         "match": ["git add -f build.log", "git add -f -- --help", "git add --force build.log"],
         "noMatch": [

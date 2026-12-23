@@ -10,7 +10,7 @@
         "unlessOnlyFlag": ["-h", "--help"]
       },
       "action": "ask",
-      "reason": "publishes a release",
+      "reason": "creates a GitHub release, possibly as a draft",
       "examples": {
         "match": ["gh release create v1.0", "gh release new v2.0"],
         "noMatch": ["gh release view create", "gh release create --help", "gh release create -h"]
@@ -24,7 +24,7 @@
         "unlessOnlyFlag": ["-h", "--help"]
       },
       "action": "ask",
-      "reason": "publishes a package",
+      "reason": "requests package publication or removal, including previews",
       "examples": {
         "match": [
           "npm publish",
