@@ -91,12 +91,23 @@
     },
     {
       "id": "exec-docker-compose",
-      "when": { "program": "docker-compose", "subcommand": ["run", "exec"], "unlessFlag": ["--help"] },
+      "when": { "program": "docker-compose", "subcommand": ["run", "exec"], "unlessFlag": ["--help", "--dry-run"] },
       "action": "ask",
       "reason": "runs a command inside a container",
       "examples": {
-        "match": ["docker-compose run web pwd", "docker-compose exec web pwd"],
-        "noMatch": ["docker-compose logs run", "docker-compose run --help"]
+        "match": [
+          "docker-compose run web pwd",
+          "docker-compose exec web pwd",
+          "docker-compose exec web echo --dry-run",
+          "docker-compose run --label --dry-run web",
+          "docker-compose --dry-run --dry-run=false run web pwd"
+        ],
+        "noMatch": [
+          "docker-compose logs run",
+          "docker-compose run --help",
+          "docker-compose --dry-run run web pwd",
+          "docker-compose exec --dry-run web pwd"
+        ]
       }
     }
   ]

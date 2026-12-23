@@ -58,6 +58,8 @@ Select by effect: `migrate` does not include `database`, and `deploy` does not i
 | [runtime-args](../rules/rulesets/runtime-args.json) | `xargs`, `parallel`, `find -exec` |
 | [unreadable](../rules/rulesets/unreadable.json) | The `powershell` tool, `python job.py`, code piped to a shell, arguments built at runtime |
 
+The `infra` rules `compose-remove-volumes` and `standalone-compose-remove-volumes` cover `docker compose down -v` and `docker-compose down -v` respectively. Exclude both IDs to remove both checks. A Compose client preview is different from `docker-compose run web tool --dry-run`, which passes the flag to the container.
+
 `git-state` asks about `git update-ref --stdin` even for a verification-only batch: the command line does not distinguish it from a write. With `irreversible` enabled, its denial of `git update-ref -d` takes precedence.
 
 To reuse the [command rule example](#command-rules), save the entire JSON object as `./rules/team.json` relative to your config. Set `"rulesets": {"team": "./rules/team.json"}` and add `team` to `include`. You can also inline the object. A ruleset accepts only rule arrays, `description` and `$schema`.

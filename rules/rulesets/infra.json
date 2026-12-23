@@ -170,6 +170,7 @@
         "noMatch": [
           "docker compose down",
           "docker compose logs -v",
+          "docker compose config --volumes",
           "docker compose -f down ps -v",
           "docker compose down --volumes=false",
           "docker compose down -v=false",
@@ -177,7 +178,36 @@
           "docker compose --dry-run down -v",
           "docker compose down -v --dry-run",
           "docker compose down -v --help"
-        ]
+        ],
+        "unknown": ["docker compose down -v=$MODE", "docker compose down --volumes=$MODE"]
+      }
+    },
+    {
+      "id": "standalone-compose-remove-volumes",
+      "when": {
+        "program": "docker-compose",
+        "subcommand": ["down"],
+        "anyFlag": ["-v", "--volumes"],
+        "unlessFlag": ["--help", "--dry-run"]
+      },
+      "action": "ask",
+      "reason": "removes compose volumes",
+      "examples": {
+        "match": [
+          "docker-compose down -v",
+          "docker-compose -f stack.yml down --volumes",
+          "docker-compose --dry-run=false down -v",
+          "docker-compose down --volumes=false -v"
+        ],
+        "noMatch": [
+          "docker-compose down",
+          "docker-compose logs -v",
+          "docker-compose config --volumes",
+          "docker-compose down -v --help",
+          "docker-compose --dry-run down -v",
+          "docker-compose down -v --volumes=false"
+        ],
+        "unknown": ["docker-compose down -v=$MODE", "docker-compose down --volumes=$MODE"]
       }
     }
   ]

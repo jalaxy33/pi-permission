@@ -19,7 +19,7 @@ function load(settings: ConfigFile) {
 const operations = [
   ["irreversible", "block", ["git filter-repo --path src"]],
   ["secrets", "block", ["cat .env", "cat test.key"]],
-  ["remote-exec", "prompt", ["docker exec app pwd"]],
+  ["remote-exec", "prompt", ["docker exec app pwd", "docker-compose run web tool --dry-run"]],
   ["bulk-delete", "prompt", [
     "git reset --hard", "git checkout -- src/a.ts", "git restore .", "git restore --staged --worktree src/a.ts",
     "find . -delete", "gfind . -delete",
@@ -31,6 +31,7 @@ const operations = [
   ]],
   ["migrate", "prompt", ["sqlx database create", "prisma db push", "prisma migrate deploy", "rails db:migrate", "flyway migrate"]],
   ["infra", "prompt", [
+    "docker compose down -v", "docker-compose down --volumes",
     "kubectl replace --force -f pod.yaml", "kubectl apply --prune -f deploy/ -l app=demo", "kubectl apply --force -f app.yaml",
   ]],
   ["deploy", "prompt", [
@@ -70,6 +71,7 @@ test("excluding a query from one rule does not authorize it or its other operati
   const full = load(allRulesets);
   const run = (config: ResolvedConfig, command: string) => evaluate(config, "bash", { command }, item.project).kind;
   expect(run(full, view + " -f .env")).toBe("block");
+  expect(run(full, "docker-compose --dry-run -f .env run app tool")).toBe("block");
   expect(run(full, "kubectl set env -f .env --list")).toBe("block");
   expect(run(full, `psql -c "SELECT 'DROP TABLE demo'" > .env`)).toBe("block");
   expect(run(full, `awk 'BEGIN {print "system("}' && git push`)).toBe("prompt");
@@ -101,6 +103,7 @@ test("previews and ordinary queries use the command default, not an explicit gra
     const config = { ...full, defaultPermission: { commands, paths: "allow" as const } };
     for (const command of [
       "git status", "LC_ALL=C command git status", "git add src/main.ts", "git commit --short", "git push --dry-run", "docker exec --help", "npm run",
+      "docker-compose --dry-run exec web pwd", "docker-compose --dry-run down -v",
       "kubectl rollout status deployment/web", "kubectl -n demo apply view-last-applied deployment/web",
       "kubectl set env deployment/web --list", `psql -c "SELECT 'DROP TABLE demo'"`, `awk 'BEGIN {print "system("}'`,
       "rails routes -g db:drop", "rails routes --grep db:migrate", "rake -T db:drop", "prisma migrate status",
