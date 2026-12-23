@@ -70,6 +70,15 @@ describe("matchRule", () => {
     ]) expect(matches(rule, command)).toBe(true);
   });
 
+  test("a leading exclusion does not hide later flags, values or cancellations", () => {
+    const query = { id: "exec", program: "docker-compose", unlessLeadingFlag: ["--dry-run"] };
+    expect(matches(query, "docker-compose -f stack.yml --dry-run run app")).toBe(false);
+    expect(matches(query, "docker-compose --dry-run run --dry-run=false app")).toBe(true);
+    expect(matches(query, "docker-compose --dry-run=false run --dry-run app")).toBe(true);
+    expect(matches(query, "docker-compose -f --dry-run run app")).toBe(true);
+    expect(matches(query, "docker-compose -- --dry-run")).toBe(true);
+  });
+
   test("an argument exclusion needs the whole word and cannot affect another rule", () => {
     const input = parseArgs(["demo", "print sample"])!;
     const raw = { id: "raw", program: "demo", argvRegex: "sample" };

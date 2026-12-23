@@ -17,6 +17,8 @@ mock.module("node:fs", () => ({
   statSync: () => ({ isFile: () => false }),
 }));
 const { evaluate } = await import("../../src/gate");
+const { compileRules } = await import("../../src/match");
+const { compilePrograms } = await import("../../src/shell/programs");
 const { compilePathRules, createPathResolver, matchPath } = await import("../../src/paths");
 const { checkOutside, compileOutside } = await import("../../src/outside");
 
@@ -71,7 +73,8 @@ test("both separators preserve the scope of absolute and relative exceptions", (
 
 const report = win32.join(cwd, "report.txt");
 const review: ResolvedConfig = {
-  paths: compilePathRules([{ id: "review", action: "ask", patterns: [report] }]).rules,
+  programs: compilePrograms([{ program: "Dispatch", versioned: true, options: [{ names: ["--input"], role: "read" }] }]),
+  paths: compilePathRules([{ id: "review", action: "ask", patterns: [report], ops: ["read"] }]).rules,
   outside: compileOutside(),
   enabled: { paths: true, commands: false },
   defaultPermission: { commands: "allow", paths: "allow" },
@@ -79,6 +82,43 @@ const review: ResolvedConfig = {
   facts: { deny: [], ask: [] },
   askTimeoutMs: 1000, rulesets: [], sources: [], warnings: [],
 };
+
+test("Windows folds wildcard program names but not verbs or option values", () => {
+  const { rules: ask } = compileRules([
+    { id: "publish", program: "Task*", subcommand: ["publish"], anyFlag: ["--mode=Live"] },
+    { id: "suffix", program: "*.exe" },
+  ]);
+  const config = { ...review, enabled: { commands: true, paths: false }, commands: { ...review.commands, ask } };
+  const check = (args: string) => evaluate(config, "bash", {
+    command: `"C:\\Program Files\\TASKRUNNER.EXE" ${args}`,
+  }, cwd).kind;
+  expect(check("publish --mode=Live")).toBe("prompt");
+  expect(check("Publish --mode=Live")).toBe("allow");
+  expect(check("publish --mode=live")).toBe("allow");
+});
+
+test("versioned names fold Windows case without folding option spellings", () => {
+  const check = (args: string) => evaluate(review, "bash", { command: `DISPATCH3.12.EXE ${args}` }, cwd).kind;
+  expect(check("--input=report.txt")).toBe("prompt");
+  expect(check("--INPUT=report.txt")).toBe("allow");
+  expect(() => compilePrograms([
+    { program: "Task", options: [{ names: ["-x"], role: "text" }] },
+    { program: "TASK.EXE", options: [{ names: ["-x"], role: "read" }] },
+  ])).toThrow("duplicate option");
+});
+
+test("a native interpreter follows an explicit Windows script path without a file extension", () => {
+  const config = {
+    ...review, programs: compilePrograms([{ program: "interpreter", runner: "script" }]),
+    enabled: { commands: true, paths: false },
+    facts: { deny: [], ask: [{ id: "script", fact: "script-file" as const }] },
+  };
+  for (const file of ["C:\\jobs\\run", ".\\run", "..\\jobs\\run", "\\\\\\\\host\\share\\run"]) {
+    const verdict = evaluate(config, "bash", { command: `INTERPRETER.EXE "${file}"` }, cwd,
+      undefined, { readScript: () => undefined, isScriptFile: () => false });
+    expect(verdict.kind, file).toBe("prompt");
+  }
+});
 
 test("the review rule applies to one native drive, not to the same name on every drive", () => {
   expect(evaluate(review, "read", { path: report }, cwd).kind).toBe("prompt");

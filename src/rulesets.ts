@@ -66,6 +66,7 @@ export function readJson(
 
 /** Fields only a config file may carry; a ruleset is rules and nothing else. */
 const CONFIG_ONLY = [
+  "programs",
   "rulesets",
   "presets",
   "preset",

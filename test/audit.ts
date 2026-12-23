@@ -1,12 +1,13 @@
 import { basename, dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { compilePolicy } from "../src/config";
+import { loadPrograms, type Programs } from "../src/shell/programs";
 import { decide } from "../src/decide";
 import { evaluate } from "../src/gate";
 import { createPathResolver, matchPath } from "../src/paths";
 import { defaultConfigPath, loadRuleSetRef, readJson } from "../src/rulesets";
 import { RULE_KINDS, type RuleKind } from "../src/types";
-import type { CommandCondition, CommandDeclaration, FactExample, MatchResult, PathExample, RuleSet } from "../src/types";
+import type { CommandCondition, CommandDeclaration, ConfigFile, FactExample, MatchResult, PathExample, RuleSet } from "../src/types";
 import { exampleProblem, ruleProblem } from "../src/validate";
 
 type Input = FactExample | PathExample;
@@ -33,6 +34,7 @@ interface SetReport {
 }
 
 interface Filter {
+  programs?: Programs;
   rule?: string;
   ruleset?: string;
   conditions?: boolean;
@@ -40,7 +42,7 @@ interface Filter {
 
 // Audit a declaration in isolation. Neither a higher priority rule nor the
 // caller's default permission can turn a miss into a passing example.
-function check(kind: RuleKind, declaration: NonNullable<RuleSet[RuleKind]>[number], cwd: string): RuleReport {
+function check(kind: RuleKind, declaration: NonNullable<RuleSet[RuleKind]>[number], cwd: string, programs: Programs): RuleReport {
   const report: RuleReport = { kind, id: declaration?.id, action: declaration?.action, cases: [] };
   const problem = ruleProblem(kind, declaration) ?? exampleProblem(kind, declaration.examples);
   if (problem) return { ...report, problem };
@@ -55,7 +57,7 @@ function check(kind: RuleKind, declaration: NonNullable<RuleSet[RuleKind]>[numbe
     if (kind === "commands" && typeof input === "string") {
       let result: MatchResult = "noMatch";
       decide(input, policy.commands, "allow", {
-        cwd,
+        cwd, programs,
         observeMatch: (_, state) => {
           if (state === "match" || result === "noMatch") result = state;
         },
@@ -68,7 +70,7 @@ function check(kind: RuleKind, declaration: NonNullable<RuleSet[RuleKind]>[numbe
     const { tool, command } = typeof input === "string" ? { tool: "bash", command: input } : input;
     let found = false;
     evaluate({
-      ...policy,
+      ...policy, programs,
       enabled: { commands: true, paths: true },
       defaultPermission: { commands: "allow", paths: "allow" },
       outside: { mode: "allow", allow: [] },
@@ -89,10 +91,10 @@ function check(kind: RuleKind, declaration: NonNullable<RuleSet[RuleKind]>[numbe
 
 // Hold the examples fixed and change only the selector. A failed baseline
 // or invalid mutation is not evidence that a condition makes a difference.
-function checkConditions(rule: CommandDeclaration, cwd: string): ConditionReport {
+function checkConditions(rule: CommandDeclaration, cwd: string, programs: Programs): ConditionReport {
   const result: ConditionReport = { fields: 0, members: 0, gaps: [], unchanged: [] };
   function agrees(when: CommandCondition) {
-    const trial = check("commands", { ...rule, when }, cwd);
+    const trial = check("commands", { ...rule, when }, cwd, programs);
     if (trial.problem) throw new Error(`${rule.id}: ${trial.problem}`);
     return !failed(trial);
   }
@@ -123,7 +125,9 @@ function checkConditions(rule: CommandDeclaration, cwd: string): ConditionReport
   return result;
 }
 
-export function auditSet(name: string, file: RuleSet, cwd: string, filter: Filter = {}): SetReport {
+export function auditSet(name: string, file: ConfigFile, cwd: string, filter: Filter = {}): SetReport {
+  // Isolate permission rules, not the syntax needed to evaluate their examples.
+  const programs = filter.programs ?? loadPrograms(file.programs);
   const rules: RuleReport[] = [];
   const ids = new Set<string>();
   for (const kind of RULE_KINDS) {
@@ -131,11 +135,11 @@ export function auditSet(name: string, file: RuleSet, cwd: string, filter: Filte
     if (!Array.isArray(list)) throw new Error(`${name}: ${kind} must be an array`);
     for (const rule of list) {
       if (filter.rule && rule?.id !== filter.rule) continue;
-      const report = check(kind, rule, cwd);
+      const report = check(kind, rule, cwd, programs);
       if (ids.has(report.id)) report.problem = "duplicate rule id";
       ids.add(report.id);
       if (filter.conditions && kind === "commands" && !failed(report)) {
-        report.conditions = checkConditions(rule as CommandDeclaration, cwd);
+        report.conditions = checkConditions(rule as CommandDeclaration, cwd, programs);
       }
       rules.push(report);
     }
@@ -148,8 +152,9 @@ export function audit(file = defaultConfigPath(), filter: Filter = {}): SetRepor
   const index = readJson(file, warnings);
   if (!index) throw new Error(warnings.join("; ") || `Cannot read ${file}`);
   const reports: SetReport[] = [];
+  const programs = filter.programs ?? loadPrograms(index.programs);
   const add = (name: string, set: RuleSet) => {
-    const report = auditSet(name, set, process.cwd(), filter);
+    const report = auditSet(name, set, process.cwd(), { ...filter, programs });
     if (report.rules.length) reports.push(report);
     else if (!filter.rule) throw new Error(`${name}: no rules`);
   };

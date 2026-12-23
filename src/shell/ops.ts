@@ -5,83 +5,9 @@ import * as fs from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { Args } from "./argv";
 import { absoluteWord, parseCommands, pathSuffix, type ParsedCommand, type PathWord, type ScriptReader } from "./commands";
-import { tarMode } from "./scripts";
-import { AWK_PROGRAMS, SHELLS } from "./program";
 import { isRuntimeWord } from "./tokenize";
 import type { PathOp, PathTarget } from "../types";
 export type { PathTarget } from "../types";
-
-/** Programs whose first operand is a pattern, not a path. */
-const PATTERN_PROGRAMS = new Set(["grep", "egrep", "rg", "ag", ...AWK_PROGRAMS]);
-const PATTERN_FLAGS = ["-e", "--regexp", "-f", "--file"];
-
-const READ = new Set([
-  "cat",
-  "bat",
-  "head",
-  "tail",
-  "less",
-  "more",
-  ...PATTERN_PROGRAMS,
-  "crontab",
-  "strings",
-  "xxd",
-  "od",
-  "hexdump",
-  "file",
-  "wc",
-  "diff",
-  "cmp",
-  "md5sum",
-  "sha1sum",
-  "sha256sum",
-  "sha512sum",
-  "gpg",
-  "jq",
-  "yq",
-  "column",
-  "sort",
-  "uniq",
-  "cut",
-  "envsubst",
-]);
-
-const WRITE = new Set([
-  "tee",
-  "truncate",
-  "touch",
-  "install",
-  "ln",
-  "chmod",
-  "chown",
-  "chgrp",
-  "setfacl",
-  "patch",
-]);
-
-const DELETE = new Set(["rm", "unlink", "shred", "rmdir"]);
-
-/** First operand is the source (read), the rest are written. */
-const COPY = new Set(["cp", "mv", "rsync", "scp", "dd"]);
-
-/** Subcommands whose words are not paths at all. */
-const NO_PATH_OPERANDS: Record<string, Set<string>> = {
-  git: new Set(["config", "help", "version", "tag", "update-ref"]),
-};
-
-/** The sed options that name the script, so every positional is a file. */
-const SED_SCRIPT_FLAGS = ["-e", "-f", "--expression", "--file"];
-
-/** Programs whose target is a positional word at a fixed place. */
-interface PositionalSpec {
-  subcommand?: string;
-  index: number;
-  op: PathOp;
-}
-
-const POSITIONAL_PARAMS: Record<string, PositionalSpec[]> = {
-  git: [{ subcommand: "clone", index: -1, op: "write" }],
-};
 
 const EXTENSION = /\.[A-Za-z0-9_]+$/;
 const MAX_GLOB_MATCHES = 50;
@@ -162,157 +88,64 @@ function redirectTargets(call: ParsedCommand, omitted?: PathTarget[]): PathTarge
   );
 }
 
-/** tar's own grammar: the mode decides the archive, `-C` rebases later words. */
-function tarTargets(argv: PathWord[], cwd: PathWord): PathTarget[] {
-  const targets: PathTarget[] = [];
-  const mode = tarMode(argv.map(word => word.text));
-  const archiveOp: PathOp = mode === "create" || mode === "append" ? "write" : "read";
-  let base = cwd;
-  const absolute = (word: PathWord) => absoluteWord(base, word);
-  const members: PathWord[] = [];
-  for (let index = 1; index < argv.length; index += 1) {
-    const word = argv[index];
-    const token = word.text;
-    if (token === "--") {
-      members.push(...argv.slice(index + 1));
-      break;
-    }
-    if (token.startsWith("--")) {
-      const equals = token.indexOf("=");
-      const name = equals < 0 ? token : token.slice(0, equals);
-      const value = equals < 0 ? argv[++index] : pathSuffix(word, token.slice(equals + 1));
-      if (name === "--directory" && value) base = absolute(value);
-      else if (name === "--file" && value) targets.push(...resolveTarget(absolute(value), archiveOp, cwd, true));
-      continue;
-    }
-    if (token.startsWith("-") && token !== "-") {
-      const letters = token.slice(1);
-      for (let position = 0; position < letters.length; position += 1) {
-        const letter = letters[position];
-        if (letter !== "f" && letter !== "C") continue;
-        const rest = letters.slice(position + 1);
-        const value = rest ? pathSuffix(word, rest) : argv[++index];
-        if (!value) break;
-        if (letter === "C") base = absolute(value);
-        else targets.push(...resolveTarget(absolute(value), archiveOp, cwd, true));
-        break;
-      }
-      continue;
-    }
-    members.push(word);
-  }
-  // When creating an archive the words are files to read; on extraction they
-  // name members, and the paths they write are only known from the archive.
-  if (mode !== "extract" && mode !== "list") {
-    for (const member of members) {
-      for (const target of resolveTarget(absolute(member), "read", cwd, true)) targets.push(target);
-    }
-  }
-  return targets;
-}
-
-/** Operation shared by all positional words, even if a name is missing. */
 function operandOp(args: Args): PathOp | undefined {
-  if (DELETE.has(args.program)) return "delete";
-  if (WRITE.has(args.program)) return "write";
-  if (!READ.has(args.program)) return undefined;
-  if (!PATTERN_PROGRAMS.has(args.program) || PATTERN_FLAGS.some((flag) => args.flags.has(flag))) return "read";
-  if (AWK_PROGRAMS.has(args.program) && args.flags.has("--source")) return "read";
-  return undefined;
+  const role = args.plan?.rest;
+  return role === "write" || role === "read" || role === "delete" ? role : undefined;
 }
 
 function targetsOf(call: ParsedCommand, args: Args, omitted: PathTarget[]): PathTarget[] {
   const { pathWords, cwd } = call;
   const targets = redirectTargets(call, omitted);
-  const add = (word: PathWord, op: PathOp, alwaysPath = false) => {
-    for (const target of resolveTarget(word, op, cwd, alwaysPath, omitted)) {
+  const add = (word: PathWord, op: PathOp, alwaysPath = false, index?: number, initial = false) => {
+    const entry = call.entryCwd ?? cwd;
+    const base = initial || index === undefined ? entry : call.bases?.[index] ?? entry;
+    for (const target of resolveTarget(word, op, base, alwaysPath, omitted)) {
+      if ((initial || base !== cwd) && !target.unresolved && !target.basenameOnly) target.path = resolve(base.text, target.path);
       targets.push(alwaysPath ? target : { ...target, inferred: true });
     }
   };
 
-  // `trap 'cmd' SIGNAL`: the body is walked by collectTargets, and the signal
-  // names are not paths.
-  if (args.program === "trap") return targets;
-
-  if (args.program === "tar") {
-    targets.push(...tarTargets(pathWords.filter(word => !isRuntimeWord(word.text)), cwd));
-    return targets;
+  for (const { path, role, index, initial } of args.files) {
+    add(pathSuffix(pathWords[index], path), role === "write" ? "write" : "read", true, index, initial);
   }
-
-  for (const { path, role, index } of args.files) {
-    add(pathSuffix(pathWords[index], path), role === "write" ? "write" : "read", true);
-  }
-  if (NO_PATH_OPERANDS[args.program]?.has(args.positional[0] ?? "")) return targets;
-  const operands = args.positionalIndices.map(index => pathWords[index]);
-  const positionalParams = POSITIONAL_PARAMS[args.program];
-  if (positionalParams) {
-    for (const spec of positionalParams) {
-      if (spec.subcommand !== undefined && spec.subcommand !== args.positional[0]) continue;
-      const value = operands.at(spec.index);
-      if (value) add(value, spec.op, true);
-    }
-    // The other words of such a command are not paths: `git clone <url> <dir>`.
-    if (positionalParams.some((spec) => spec.subcommand === args.positional[0])) return targets;
-  }
-
-  // `dd` names its files with `if=`/`of=`; a bare operand is not one.
-  if (args.program === "dd") {
-    for (const word of operands) {
-      if (word.text.startsWith("if=")) add(pathSuffix(word, word.text.slice(3)), "read", true);
-      if (word.text.startsWith("of=")) add(pathSuffix(word, word.text.slice(3)), "write", true);
-    }
-    return targets;
-  }
-
-  if (args.program === "cd" || args.program === "pushd") return targets;
-
-  // The `-c` script is walked by collectTargets; its text is not an operand.
-  if (SHELLS.has(args.program)) {
-    for (const operand of operands) if (operand.text !== call.inline) add(operand, "read");
-    return targets;
-  }
-
-  // These programs take paths as operands: the word is a path whatever it looks
-  // like, so a bare name in a protected directory cannot slip past a rule.
-  const op = operandOp(args);
-  if (op) {
-    for (const operand of operands) add(operand, op, true);
-    return targets;
-  }
-
-  if (COPY.has(args.program)) {
-    // A move deletes its source; a copy only reads it.
-    const sourceOp: PathOp = args.program === "mv" ? "delete" : "read";
-    operands.forEach((operand, index) => {
-      add(operand, index === operands.length - 1 ? "write" : sourceOp, true);
-    });
-    return targets;
-  }
-
-  if (args.program === "sed") {
-    const inPlace = args.flags.has("-i") || args.flags.has("--in-place");
-    // A script named by `-e`/`-f` leaves every positional a file: `sed -e 's/a/b/' f`.
-    const scriptInOption = SED_SCRIPT_FLAGS.some((flag) => args.flags.has(flag));
-    const files = scriptInOption ? operands : operands.slice(1);
-    for (const operand of files) add(operand, inPlace ? "write" : "read", true);
-    return targets;
-  }
-
-  if (PATTERN_PROGRAMS.has(args.program)) {
-    // Without a pattern flag, the first positional is the pattern itself.
-    for (const operand of operands.slice(1)) add(operand, "read", true);
-    return targets;
-  }
-
-  // Unknown program: its operands are paths by position, but a path in one of its
-  // options could be read or written, so it is recorded as unread instead of
-  // being counted as a read.
-  for (const operand of operands) add(operand, "read");
+  if (args.child) return targets;
+  // Leading arguments can name a file (e.g. a local database). Only the verb is syntax.
+  const leading = args.operandStart - (args.scope?.depth ?? 0);
+  for (const index of args.operandIndices.slice(0, leading)) add(pathWords[index], "read", false, index);
+  // An unclassified option value is not a positional or a confirmed read.
   for (const { value, index } of args.unclassifiedValues) {
     const word = pathSuffix(pathWords[index], value);
-    for (const target of resolveTarget(word, "read", cwd, false)) targets.push({ ...target, unclassified: true });
+    const base = call.bases?.[index] ?? call.entryCwd ?? cwd;
+    for (const target of resolveTarget(word, "read", base, false)) {
+      if (base !== cwd && !target.unresolved && !target.basenameOnly) target.path = resolve(base.text, target.path);
+      targets.push({ ...target, unclassified: true });
+    }
   }
-
+  const plan = args.plan;
+  if (plan) {
+    const start = args.operandStart + (plan.skip ?? 0);
+    const end = args.operandIndices.length;
+    for (let i = start; i < end; i++) {
+      const index = args.operandIndices[i];
+      const word = pathWords[index];
+      if (isRuntimeWord(word.text) || word.text === plan.stream) continue;
+      if (plan.first && index === args.firstOperand) continue;
+      if (plan.filesByKey) {
+        const equals = word.text.indexOf("=");
+        const key = word.text.slice(0, equals);
+        if (equals > 0 && Object.hasOwn(plan.filesByKey, key)) {
+          add(pathSuffix(word, word.text.slice(equals + 1)), plan.filesByKey[key], true, index);
+        }
+      }
+      const role = plan.last && end - start > 1 && i === end - 1 ? plan.last : plan.rest;
+      // Script operands were already bound alongside script options.
+      if (role === "text" || role === "alias" || role === "assignments" || role === "script") continue;
+      if (role === "infer") add(word, "read", false, index);
+      else add(word, role, true, index);
+    }
+    return targets;
+  }
+  for (const index of args.operandIndices.slice(args.operandStart)) add(pathWords[index], "read", false, index);
   return targets;
 }
 

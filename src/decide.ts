@@ -2,8 +2,8 @@ import { parseArgs, type Args } from "./shell/argv";
 import { parseCommands, type ParsedCommand, type ScriptReader } from "./shell/commands";
 import { matchCommands, type ObserveMatch } from "./match";
 import {
-  commandConfigKey, commandInOption, optionValueIsRead, readsFirstOperand,
-  runsItsOperands, scriptPreview, tarMode,
+  executionFacts, optionValueIsRead, readsFirstOperand,
+  runsItsOperands, scriptPreview,
 } from "./shell/scripts";
 import { isRuntimeWord, RUNTIME_WORD, visible, type SimpleCommand, type WordMeta } from "./shell/tokenize";
 import type { Action, FactKind, FactsSection, GateRules, Trace, TraceEntry, Verdict } from "./types";
@@ -59,45 +59,6 @@ function verdict(action: Action, matched: boolean): Verdict {
   return { action, reasons: [], terminate: false, matched };
 }
 
-const CONFIG_QUERY_FLAGS = new Set([
-  "--get",
-  "--get-all",
-  "--get-regexp",
-  "--list",
-  "-l",
-  "--unset",
-  "--unset-all",
-  "--edit",
-  "-e",
-]);
-
-/** `git config <key> <value>` when the key names a command the tool will run. */
-function configCommand(args: Args): string | undefined {
-  if (args.program !== "git" || args.positional[0] !== "config") return undefined;
-  for (const flag of CONFIG_QUERY_FLAGS) if (args.flags.has(flag)) return undefined;
-  const key = args.positional[1];
-  const value = args.positional[2];
-  if (key === undefined || value === undefined || !commandConfigKey(key)) return undefined;
-  return `${key} ${value}`;
-}
-
-/**
- * An alias defined in the command text runs a command the gate never sees:
- * `git -c alias.x='…'`, `git config alias.x …`, or the shell's `alias`.
- */
-function aliasDefinition(simple: SimpleCommand, args: Args | undefined): string | undefined {
-  const words = simple.argv;
-  for (let index = 0; index + 1 < words.length; index += 1) {
-    if (words[index] === "-c" && /^alias\.[^=]+=/.test(words[index + 1] as string)) return words[index + 1];
-  }
-  if (args === undefined) return undefined;
-  if (args.program === "alias") return words.slice(1).join(" ") || undefined;
-  if (args.program === "git" && args.positional[0] === "config" && (args.positional[1] ?? "").startsWith("alias.")) {
-    return args.positional.slice(1).join(" ");
-  }
-  return undefined;
-}
-
 /** A program name built from a substitution, escape or glob is not a name. */
 function isLiteralProgram(meta: WordMeta | undefined): boolean {
   if (!meta) return true;
@@ -118,18 +79,24 @@ function selectorArgs(simple: SimpleCommand, argv: string[], args: Args, index: 
     words ??= argv.slice();
     words[i] = (option?.[1] ?? "") + RUNTIME_WORD;
   }
-  return words ? parseArgs(words)! : args;
+  if (!words) return args;
+  const expanded = parseArgs(words, args.programs)!;
+  expanded.child = args.child;
+  return expanded;
 }
 
 /** An unknown option value cannot stand in for a flag or a subcommand. */
 function readsRuntimeWord(args: Args): boolean {
-  const { program, prefix, dynamic, runtimeOptions } = args;
+  const { prefix, dynamic, runtimeOptions } = args;
   if (dynamic.length === 0) return false;
-  if (runtimeOptions.some((flag) => optionValueIsRead(program, flag)) || args.files.some((file) => isRuntimeWord(file.path))) {
+  if (runtimeOptions.some((flag) => optionValueIsRead(args, flag)) || args.files.some((file) => isRuntimeWord(file.path))) {
     return true;
   }
   if (runtimeOptions.length === dynamic.length) return false;
-  return runsItsOperands(args) || (prefix[0] === RUNTIME_WORD && readsFirstOperand(program));
+  const first = args.plan?.first;
+  if ((first === "inline" || first === "shell-code") &&
+    args.firstOperand !== undefined && isRuntimeWord(args.argv[args.firstOperand])) return true;
+  return runsItsOperands(args) || (prefix[0] === RUNTIME_WORD && readsFirstOperand(args));
 }
 
 function decideOne(args: Args, hits: GateRules, fallback: Action, trace?: Trace): Verdict {
@@ -202,7 +169,7 @@ export function decide(
     mergeInto(merged, decision);
   };
 
-  for (const { simple, argv, args, targets, inputs } of calls) {
+  for (const { simple, argv, args, targets, inputs, environment } of calls) {
     if (!argv) continue;
     const index = args?.programIndex ?? -1;
     const meta = index < 0 ? undefined : simple.words[simple.argv.length - argv.length + index];
@@ -216,17 +183,18 @@ export function decide(
       record("runtime-word", visible(argv).join(" "));
     }
     if (args && runsItsOperands(args)) record("runner-operand", visible(argv).join(" "));
-    const alias = aliasDefinition(simple, args);
-    if (alias !== undefined) record("alias-definition", alias);
     if (!args || !matches) continue;
-    const option = commandInOption(args.program, simple.argv) ?? configCommand(args);
-    if (option !== undefined) record("option-command", option);
-    if (args.program === "tar" && tarMode(argv) === "extract") record("archive-extract", visible(argv).join(" "));
+    for (const [kind, subject] of executionFacts(args, environment ?? [])) record(kind, subject);
+    if (args.plan?.fact) record(args.plan.fact, visible(argv).join(" "));
 
     const commandTrace: Trace | undefined = trace && targets
       ? (entry) => trace({ ...entry, targets })
       : trace;
-    mergeInto(merged, decideOne(args, matches.hits, fallback, commandTrace));
+    // A transparent layer is still subject to explicit rules. Only the payload needs a fallback.
+    const { hits } = matches;
+    if (!args.child || hits.deny.length || hits.ask.length || hits.allow.length) {
+      mergeInto(merged, decideOne(args, hits, fallback, commandTrace));
+    }
     for (const { kind, subject, readText } of inputs) record(kind, subject, readText);
   }
   // A later denial can still cancel the prompt. Opaque files are for display only.

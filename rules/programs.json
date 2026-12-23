@@ -1,0 +1,979 @@
+[
+  {
+    "program": ["cd", "pushd"],
+    "builtin": true,
+    "operands": [{"first": "cwd", "rest": "text"}]
+  },
+  {
+    "program": ["export", "declare", "typeset", "readonly", "local"],
+    "builtin": true,
+    "operands": [{"rest": "assignments"}]
+  },
+  {
+    "program": "trap",
+    "builtin": true,
+    "afterOperand": "data",
+    "options": [{"id": "queryOrReset", "names": ["-p", "-l", "-"], "role": "flag"}],
+    "operands": [
+      {"ifAny": ["queryOrReset"], "rest": "text"},
+      {"first": "shell-code", "rest": "text"}
+    ]
+  },
+  {
+    "program": "bash",
+    "options": [
+      {"id": "interactive", "names": ["-i"], "role": "flag"},
+      {"names": ["--init-file", "--rcfile"], "role": "read", "ifAny": ["interactive"]}
+    ]
+  },
+  {
+    "program": ["sh", "zsh", "dash", "ksh", "fish"],
+    "options": [{"names": ["--init-file", "--rcfile"], "role": "value"}]
+  },
+  {
+    "program": ["sh", "bash", "zsh", "dash", "ksh"],
+    "runner": "shell",
+    "afterOperand": "data",
+    "noexec": ["syntax"],
+    "stdinIfAny": ["stdin"],
+    "options": [
+      {"names": ["-o", "+o", "-O", "+O"], "role": "value"},
+      {"names": ["-s"], "role": "flag", "id": "stdin"},
+      {"names": ["-c"], "role": "shell-code"},
+      {"names": ["-n", "--noexec"], "role": "flag", "id": "syntax"}
+    ]
+  },
+  {
+    "program": ["time", "command"],
+    "builtin": true,
+    "wrapper": {},
+    "options": [{"names": ["-p"], "role": "flag"}]
+  },
+  {
+    "program": "nice",
+    "wrapper": {"numericFlag": true},
+    "options": [{"names": ["-n", "--adjustment"], "role": "text", "attached": true}]
+  },
+  {
+    "program": "nohup",
+    "wrapper": {}
+  },
+  {
+    "program": "setsid",
+    "wrapper": {},
+    "options": [{"names": ["-f", "-c", "-w", "--fork", "--ctty", "--wait"], "role": "flag"}]
+  },
+  {
+    "program": "timeout",
+    "wrapper": {"positional": 1},
+    "options": [
+      {"names": ["--preserve-status", "--foreground"], "role": "flag"},
+      {"names": ["-k", "-s", "--kill-after", "--signal"], "role": "text", "attached": true}
+    ]
+  },
+  {
+    "program": "stdbuf",
+    "wrapper": {},
+    "options": [{"names": ["-i", "-o", "-e", "--input", "--output", "--error"], "role": "text", "attached": true}]
+  },
+  {
+    "program": "env",
+    "wrapper": {"assignmentsOnly": true},
+    "afterOperand": "data",
+    "options": [
+      {"names": ["-S"], "role": "value", "attached": true},
+      {"names": ["--split-string"], "role": "value"},
+      {"names": ["-u", "-a"], "role": "text", "attached": true},
+      {"names": ["--unset", "--argv0"], "role": "text"},
+      {"names": ["-C"], "role": "read", "attached": true},
+      {"names": ["--chdir", "--env0-from"], "role": "read"}
+    ]
+  },
+  {
+    "program": "sudo",
+    "afterOperand": "data",
+    "options": [
+      {"names": ["-u", "-g", "-p", "-h", "-C"], "role": "text", "attached": true},
+      {"names": ["--user", "--group", "--prompt", "--host", "--close-from"], "role": "text"}
+    ]
+  },
+  {
+    "program": "doas",
+    "afterOperand": "data",
+    "options": [
+      {"names": ["-u", "-C"], "role": "value"}
+    ]
+  },
+  {
+    "program": "pkexec",
+    "afterOperand": "data",
+    "options": [
+      {"names": ["--user"], "role": "value"}
+    ]
+  },
+  {
+    "program": "rsync",
+    "options": [
+      {"names": ["-e", "--rsh", "--rsync-path"], "role": "command", "attached": true},
+      {"names": ["-f", "-M", "-B"], "role": "text", "attached": true},
+      {"names": ["--filter", "--exclude", "--include", "--suffix", "--out-format", "--backup-dir", "--partial-dir", "--remote-option", "--block-size"], "role": "text"},
+      {"names": ["--exclude-from", "--include-from", "--files-from"], "role": "read"},
+      {"names": ["--log-file"], "role": "write"}
+    ]
+  },
+  {
+    "program": "wipefs",
+    "options": [
+      {"names": ["-o", "-O", "-t"], "role": "text", "attached": true},
+      {"names": ["--offset", "--output", "--types"], "role": "text"}
+    ]
+  },
+  {
+    "program": "sfdisk",
+    "options": [
+      {"names": ["-o", "-X", "-Y"], "role": "text", "attached": true},
+      {"names": ["--output", "--label", "--label-nested"], "role": "text"}
+    ]
+  },
+  {
+    "program": "redis-cli",
+    "afterOperand": "data",
+    "caseInsensitiveVerb": true,
+    "options": [
+      {"names": ["-h", "-p", "-a", "-u", "-n", "-r", "-i", "--user", "--sni", "--repeat", "--interval", "-d", "-D"], "role": "text"},
+      {"names": ["-s", "--cert", "--key", "--cacert", "--cacertdir"], "role": "read"}
+    ]
+  },
+  {
+    "program": "alembic",
+    "options": [
+      {"names": ["-n", "-x"], "role": "text", "attached": true},
+      {"names": ["--name"], "role": "text"},
+      {"names": ["-c"], "role": "read", "attached": true},
+      {"names": ["--config"], "role": "read"}
+    ]
+  },
+  {
+    "program": "goose",
+    "beforeVerb": {"first": ["postgres", "mysql", "sqlite3", "spanner", "mssql", "azuresql", "redshift", "tidb", "clickhouse", "ydb", "starrocks", "turso"], "count": 2},
+    "options": [
+      {"names": ["-table", "--table", "-timeout", "--timeout"], "role": "text"},
+      {"names": ["-dir", "--dir", "-env", "--env", "-certfile", "--certfile", "-ssl-cert", "--ssl-cert", "-ssl-key", "--ssl-key"], "role": "read"}
+    ]
+  },
+  {
+    "program": "prisma",
+    "options": [
+      {"names": ["--name", "-n"], "role": "text"},
+      {"names": ["--schema", "--config"], "role": "read"}
+    ]
+  },
+  {
+    "program": "rake",
+    "options": [
+      {"names": ["-I", "-r"], "role": "text", "attached": true},
+      {"names": ["--libdir", "--require"], "role": "text"},
+      {"names": ["-f"], "role": "read", "attached": true},
+      {"names": ["--rakefile"], "role": "read"}
+    ]
+  },
+  {
+    "program": "sqlx",
+    "options": [
+      {"names": ["--database-url", "-D"], "role": "text"},
+      {"names": ["--source"], "role": "read"}
+    ]
+  },
+  {
+    "program": "fish",
+    "runner": "shell",
+    "afterOperand": "data",
+    "noexec": ["syntax"],
+    "stdinIfAny": ["stdin"],
+    "options": [
+      {"names": ["-o", "+o", "-O", "+O"], "role": "value"},
+      {"names": ["-s"], "role": "flag", "id": "stdin"},
+      {"names": ["-c"], "role": "shell-code", "attached": true},
+      {"names": ["-n", "--noexec"], "role": "flag", "id": "syntax"}
+    ]
+  },
+  {
+    "program": ["python", "pypy"],
+    "versioned": true,
+    "runner": "script",
+    "afterOperand": "forward",
+    "options": [
+      {"names": ["-m"], "role": "module", "attached": true, "entry": true},
+      {"names": ["-c"], "role": "inline", "attached": true},
+      {"names": ["-W", "-X", "-Q"], "role": "value", "attached": true},
+      {"names": ["--check-hash-based-pycs"], "role": "value"}
+    ]
+  },
+  {
+    "program": ["node", "nodejs"],
+    "runner": "script",
+    "afterOperand": "forward",
+    "options": [
+      {"names": ["-r", "--require", "--loader", "--import"], "role": "module"},
+      {"names": ["-e", "--eval", "-p", "--print"], "role": "inline"},
+      {"names": ["--inspect-port"], "role": "value"},
+      {"names": ["--test"], "role": "flag", "entry": true}
+    ]
+  },
+  {
+    "program": "bun",
+    "runner": "script",
+    "options": [
+      {"names": ["-e"], "role": "inline", "attached": true},
+      {"names": ["--eval", "-p", "--print"], "role": "inline"},
+      {"names": ["--cwd", "--config"], "role": "read"}
+    ]
+  },
+  {
+    "program": "perl",
+    "runner": "script",
+    "options": [
+      {"names": ["-I"], "role": "value", "attached": true},
+      {"names": ["-M"], "role": "module", "attached": true},
+      {"names": ["-e", "-E"], "role": "inline", "attached": true}
+    ]
+  },
+  {
+    "program": "ruby",
+    "runner": "script",
+    "options": [
+      {"names": ["-I"], "role": "value", "attached": true},
+      {"names": ["-r"], "role": "module", "attached": true},
+      {"names": ["-e"], "role": "inline", "attached": true}
+    ]
+  },
+  {
+    "program": "php",
+    "runner": "script",
+    "options": [
+      {"names": ["-r"], "role": "inline", "attached": true}
+    ]
+  },
+  {
+    "program": "lua",
+    "versioned": true,
+    "afterOperand": "forward",
+    "runner": "script",
+    "options": [
+      {"names": ["-e"], "role": "inline", "attached": true, "entry": false}
+    ]
+  },
+  {
+    "program": "osascript",
+    "runner": "script",
+    "options": [
+      {"names": ["-e"], "role": "inline", "attached": true}
+    ]
+  },
+  {
+    "program": ["pwsh", "powershell"],
+    "runner": "script",
+    "options": [
+      {"names": ["-Command", "-EncodedCommand"], "role": "inline"},
+      {"names": ["-File"], "role": "script"}
+    ]
+  },
+  {
+    "program": "bun",
+    "subcommand": ["test", "build", "install", "add", "remove", "pm", "create"],
+    "operands": [{"rest": "infer"}]
+  },
+  {
+    "program": "deno",
+    "subcommand": ["test", "bench", "fmt", "lint", "check", "doc", "publish"],
+    "operands": [{"rest": "infer"}]
+  },
+  {
+    "program": "deno",
+    "subcommand": ["eval"],
+    "operands": [{"first": "inline", "rest": "infer"}]
+  },
+  {
+    "program": ["deno", "Rscript", "rscript", "groovy", "tclsh", "wish"],
+    "runner": "script"
+  },
+  {
+    "program": ["find", "gfind"],
+    "separator": "expression",
+    "options": [
+      {"names": ["-name", "-iname", "-lname", "-ilname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex", "-printf"], "role": "text"}
+    ]
+  },
+  {
+    "program": "shred",
+    "options": [
+      {"names": ["-n", "-s"], "role": "text", "attached": true},
+      {"names": ["--iterations", "--size"], "role": "text"},
+      {"names": ["--random-source"], "role": "read"}
+    ]
+  },
+  {
+    "program": "fdisk",
+    "options": [
+      {"names": ["-b", "-o", "-t", "-w", "-W", "-C", "-H", "-S"], "role": "value", "attached": true},
+      {"names": ["-c", "-L", "-u"], "role": "text", "optional": true, "attached": true}
+    ]
+  },
+  {
+    "program": "git",
+    "verbFlags": {"-h": "help", "--help": "help", "-v": "version", "--version": "version"},
+    "operands": [{"skip": 1, "rest": "infer"}],
+    "options": [
+      {"names": ["-C"], "role": "cwd", "local": true},
+      {"names": ["-c"], "role": "setting", "local": true},
+      {"names": ["--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"], "role": "value", "local": true}
+    ]
+  },
+  {
+    "program": "git",
+    "subcommand": ["clone"],
+    "operands": [{"rest": "infer", "last": "write"}]
+  },
+  {
+    "program": "git",
+    "subcommand": ["hash-object"],
+    "options": [{"names": ["--path", "-t"], "role": "text"}],
+    "operands": [{"rest": "read"}]
+  },
+  {
+    "program": "git",
+    "subcommand": ["config", "help", "version", "tag", "update-ref"],
+    "operands": [{"rest": "text"}]
+  },
+  {
+    "program": "git",
+    "subcommand": ["add"],
+    "abbreviate": true,
+    "options": [
+      {"names": ["-U"], "role": "text", "attached": true},
+      {"names": ["--unified", "--inter-hunk-context", "--chmod"], "role": "text"},
+      {"names": ["--pathspec-from-file"], "role": "read"},
+      {"names": ["--dry-run", "-n"], "role": "flag", "id": "dry-run"},
+      {"names": ["--no-dry-run"], "role": "flag", "clears": ["dry-run"]}
+    ]
+  },
+  {
+    "program": "git",
+    "subcommand": ["archive"],
+    "abbreviate": true,
+    "options": [
+      {"names": ["--format", "--prefix", "--add-virtual-file", "--mtime", "--remote", "--exec"], "role": "text"},
+      {"names": ["-o"], "role": "write", "attached": true},
+      {"names": ["--output"], "role": "write"},
+      {"names": ["--add-file"], "role": "read"}
+    ]
+  },
+  {
+    "program": "git",
+    "subcommand": ["branch"],
+    "options": [
+      {"names": ["-d", "--delete"], "role": "flag", "id": "delete", "equivalent": true},
+      {"names": ["-f", "--force"], "role": "flag", "id": "force", "equivalent": true},
+      {"names": ["-D"], "role": "flag", "id": "both", "sets": ["delete", "force"]},
+      {"names": ["--no-delete"], "role": "flag", "clears": ["delete", "both"]},
+      {"names": ["--no-force"], "role": "flag", "clears": ["force", "both"]}
+    ]
+  },
+  {
+    "program": "git",
+    "subcommand": ["checkout"],
+    "options": [
+      {"names": ["-b", "-B", "-U"], "role": "text", "attached": true},
+      {"names": ["--orphan", "--conflict", "--unified", "--inter-hunk-context"], "role": "text"},
+      {"names": ["--pathspec-from-file"], "role": "read"},
+      {"names": ["-p", "--patch"], "role": "flag", "id": "patch"},
+      {"names": ["--no-patch"], "role": "flag", "clears": ["patch"]},
+      {"names": ["-f", "--force"], "role": "flag", "id": "force"},
+      {"names": ["--no-force"], "role": "flag", "clears": ["force"]}
+    ]
+  },
+  {
+    "program": "git",
+    "subcommand": ["clean"],
+    "abbreviate": true,
+    "options": [
+      {"names": ["-e"], "role": "text", "attached": true},
+      {"names": ["--exclude"], "role": "text"},
+      {"names": ["--dry-run", "-n"], "role": "flag", "id": "dry-run"},
+      {"names": ["--no-dry-run"], "role": "flag", "clears": ["dry-run"]}
+    ]
+  },
+  {
+    "program": "git",
+    "subcommand": ["commit"],
+    "abbreviate": true,
+    "options": [
+      {"names": ["-m", "-c", "-C", "-U"], "role": "text", "attached": true},
+      {"names": ["--message", "--reedit-message", "--reuse-message", "--author", "--date", "--fixup", "--squash", "--trailer", "--cleanup", "--unified", "--inter-hunk-context"], "role": "text"},
+      {"names": ["-F", "--file"], "role": "read", "attached": true, "stream": "-"},
+      {"names": ["-t", "--template", "--pathspec-from-file"], "role": "read", "attached": true},
+      {"names": ["-S", "-u"], "role": "text", "optional": true, "attached": true},
+      {"names": ["--dry-run"], "role": "flag", "id": "dry-run"},
+      {"names": ["--no-dry-run"], "role": "flag", "clears": ["dry-run"]},
+      {"names": ["--short"], "role": "flag", "id": "short"},
+      {"names": ["--no-short"], "role": "flag", "clears": ["short"]},
+      {"names": ["--long"], "role": "flag", "id": "long"},
+      {"names": ["--no-long"], "role": "flag", "clears": ["long"]},
+      {"names": ["--porcelain"], "role": "flag", "id": "porcelain"},
+      {"names": ["--no-porcelain"], "role": "flag", "clears": ["porcelain"]},
+      {"names": ["-z", "--null"], "role": "flag", "id": "null"},
+      {"names": ["--no-null"], "role": "flag", "clears": ["null"]}
+    ]
+  },
+  {
+    "program": "git",
+    "subcommand": ["push"],
+    "abbreviate": true,
+    "options": [
+      {"names": ["--repo", "--receive-pack", "--exec"], "role": "value"},
+      {"names": ["-o"], "role": "text", "attached": true},
+      {"names": ["--push-option", "--recurse-submodules"], "role": "text"},
+      {"names": ["--dry-run", "-n"], "role": "flag", "id": "dry-run"},
+      {"names": ["--no-dry-run"], "role": "flag", "clears": ["dry-run"]}
+    ]
+  },
+  {
+    "program": "git",
+    "subcommand": ["reflog"],
+    "abbreviate": true,
+    "options": [
+      {"names": ["--grep"], "role": "text"},
+      {"names": ["--dry-run", "-n"], "role": "flag", "id": "dry-run"},
+      {"names": ["--no-dry-run"], "role": "flag", "clears": ["dry-run"]}
+    ]
+  },
+  {
+    "program": "git",
+    "subcommand": ["restore"],
+    "options": [
+      {"names": ["-s", "-U"], "role": "text", "attached": true},
+      {"names": ["--source", "--conflict", "--unified", "--inter-hunk-context"], "role": "text"},
+      {"names": ["--pathspec-from-file"], "role": "read"},
+      {"names": ["--staged", "-S"], "role": "flag", "id": "staged"},
+      {"names": ["--no-staged"], "role": "flag", "clears": ["staged"]},
+      {"names": ["--worktree", "-W"], "role": "flag", "id": "worktree"},
+      {"names": ["--no-worktree"], "role": "flag", "clears": ["worktree"]},
+      {"names": ["--patch", "-p"], "role": "flag", "id": "patch"},
+      {"names": ["--no-patch"], "role": "flag", "clears": ["patch"]}
+    ]
+  },
+  {
+    "program": "git",
+    "subcommand": ["stash"],
+    "abbreviate": true,
+    "options": [
+      {"names": ["-m"], "role": "text", "attached": true},
+      {"names": ["--message"], "role": "text"}
+    ]
+  },
+  {
+    "program": "git",
+    "subcommand": ["tag"],
+    "abbreviate": true,
+    "options": [
+      {"names": ["-m"], "role": "text", "attached": true},
+      {"names": ["--message", "--format", "--sort", "--cleanup", "--points-at"], "role": "text"},
+      {"names": ["-u", "--local-user"], "role": "text", "attached": true, "id": "local-user"},
+      {"names": ["--trailer"], "role": "text", "id": "trailer"},
+      {"names": ["-F", "--file"], "role": "read", "attached": true, "stream": "-"},
+      {"names": ["-a", "--annotate"], "role": "flag", "id": "annotate"},
+      {"names": ["--no-annotate"], "role": "flag", "clears": ["annotate"]},
+      {"names": ["-s", "--sign"], "role": "flag", "id": "sign"},
+      {"names": ["--no-sign"], "role": "flag", "clears": ["sign"]},
+      {"names": ["--no-trailer"], "role": "flag", "clears": ["trailer"]},
+      {"names": ["--no-local-user"], "role": "flag", "clears": ["local-user"]}
+    ]
+  },
+  {
+    "program": "git",
+    "subcommand": ["update-ref"],
+    "options": [
+      {"names": ["-m"], "role": "text", "attached": true}
+    ]
+  },
+  {
+    "program": ["docker", "podman", "nerdctl"],
+    "options": [
+      {"names": ["-H", "--host", "--context", "--config", "--log-level"], "role": "value", "local": true},
+      {"id": "help", "names": ["--help"], "role": "flag", "boolean": true}
+    ]
+  },
+  {
+    "program": ["docker", "podman", "nerdctl"],
+    "subcommand": ["exec",["container", "exec"]],
+    "afterOperand": "data",
+    "options": [
+      {"names": ["-e", "-u", "-w"], "role": "text", "attached": true},
+      {"names": ["--env", "--user", "--workdir", "--detach-keys"], "role": "text"},
+      {"names": ["--env-file"], "role": "read"},
+      {"names": ["--privileged"], "role": "flag", "boolean": true}
+    ]
+  },
+  {
+    "program": ["docker", "podman", "nerdctl"],
+    "subcommand": ["run", "create",["container", "run"],["container", "create"]],
+    "afterOperand": "data",
+    "options": [
+      {"names": ["-v"], "role": "value", "attached": true},
+      {"names": ["--volume", "--mount", "--device", "--device-read-bps", "--device-read-iops", "--device-write-bps", "--device-write-iops"], "role": "value"},
+      {"names": ["-e", "-u", "-w", "-a", "-c", "-h", "-l", "-m", "-p"], "role": "text", "attached": true},
+      {"names": ["--env", "--user", "--workdir", "--detach-keys", "--attach", "--cpu-shares", "--hostname", "--label", "--memory", "--publish", "--add-host", "--annotation", "--blkio-weight", "--blkio-weight-device", "--cap-add", "--cap-drop", "--cgroup-parent", "--cgroupns", "--cpu-count", "--cpu-percent", "--cpu-period", "--cpu-quota", "--cpu-rt-period", "--cpu-rt-runtime", "--cpus", "--cpuset-cpus", "--cpuset-mems", "--device-cgroup-rule", "--dns", "--dns-option", "--dns-search", "--domainname", "--entrypoint", "--expose", "--gpus", "--group-add", "--health-cmd", "--health-interval", "--health-retries", "--health-start-interval", "--health-start-period", "--health-timeout", "--io-maxbandwidth", "--io-maxiops", "--ip", "--ip6", "--ipc", "--isolation", "--link", "--link-local-ip", "--log-driver", "--log-opt", "--mac-address", "--memory-reservation", "--memory-swap", "--memory-swappiness", "--name", "--net", "--network", "--network-alias", "--oom-score-adj", "--pid", "--pids-limit", "--platform", "--pull", "--restart", "--runtime", "--security-opt", "--shm-size", "--stop-signal", "--stop-timeout", "--storage-opt", "--sysctl", "--tmpfs", "--ulimit", "--umask", "--userns", "--uts", "--volume-driver", "--volumes-from"], "role": "text"},
+      {"names": ["--env-file", "--label-file"], "role": "read"},
+      {"names": ["--cidfile"], "role": "write"},
+      {"names": ["--privileged", "--use-api-socket"], "role": "flag", "boolean": true}
+    ]
+  },
+  {
+    "program": ["docker", "podman", "nerdctl"],
+    "subcommand": ["compose"],
+    "options": [
+      {"names": ["--ansi", "--parallel", "--profile", "--progress", "--project-name"], "role": "text", "local": true},
+      {"names": ["-p"], "role": "text", "attached": true, "local": true},
+      {"names": ["-f"], "role": "read", "attached": true, "local": true},
+      {"names": ["--file", "--env-file", "--project-directory"], "role": "read", "local": true},
+      {"id": "dry-run", "names": ["--dry-run"], "role": "flag", "boolean": true}
+    ]
+  },
+  {
+    "program": ["docker", "podman", "nerdctl"],
+    "subcommand": [
+      ["compose", "exec"]
+    ],
+    "afterOperand": "data",
+    "options": [
+      {"names": ["-e", "-u", "-w"], "role": "text", "attached": true},
+      {"names": ["--env", "--user", "--workdir", "--detach-keys", "--index"], "role": "text"},
+      {"names": ["--env-file"], "role": "read"}
+    ]
+  },
+  {
+    "program": ["docker", "podman", "nerdctl"],
+    "subcommand": [
+      ["compose", "run"]
+    ],
+    "afterOperand": "data",
+    "options": [
+      {"names": ["-e", "-u", "-w", "-l", "-p", "-v"], "role": "text", "attached": true},
+      {"names": ["--env", "--user", "--workdir", "--detach-keys", "--index", "--cap-add", "--cap-drop", "--entrypoint", "--label", "--name", "--publish", "--pull", "--volume"], "role": "text"},
+      {"names": ["--env-from-file"], "role": "read"}
+    ]
+  },
+  {
+    "program": ["docker", "podman", "nerdctl"],
+    "subcommand": [
+      ["compose", "down"]
+    ],
+    "options": [
+      {"names": ["--rmi", "-t", "--timeout"], "role": "text"},
+      {"names": ["-v", "--volumes"], "role": "flag", "boolean": true, "equivalent": true}
+    ]
+  },
+  {
+    "program": "docker-compose",
+    "options": [
+      {"names": ["--ansi", "--parallel", "--profile", "--progress", "--project-name"], "role": "text", "local": true},
+      {"names": ["-p"], "role": "text", "attached": true, "local": true},
+      {"names": ["-f"], "role": "read", "attached": true, "local": true},
+      {"names": ["--file", "--env-file", "--project-directory"], "role": "read", "local": true},
+      {"id": "query", "names": ["--help", "--dry-run"], "role": "flag", "boolean": true}
+    ]
+  },
+  {
+    "program": "docker-compose",
+    "subcommand": ["exec"],
+    "afterOperand": "data",
+    "options": [
+      {"names": ["-e", "-u", "-w"], "role": "text", "attached": true},
+      {"names": ["--env", "--user", "--workdir", "--detach-keys", "--index"], "role": "text"},
+      {"names": ["--env-file"], "role": "read"}
+    ]
+  },
+  {
+    "program": "docker-compose",
+    "subcommand": ["run"],
+    "afterOperand": "data",
+    "options": [
+      {"names": ["-e", "-u", "-w", "-l", "-p", "-v"], "role": "text", "attached": true},
+      {"names": ["--env", "--user", "--workdir", "--detach-keys", "--index", "--cap-add", "--cap-drop", "--entrypoint", "--label", "--name", "--publish", "--pull", "--volume"], "role": "text"},
+      {"names": ["--env-from-file"], "role": "read"}
+    ]
+  },
+  {
+    "program": "docker-compose",
+    "subcommand": ["down"],
+    "options": [
+      {"names": ["--rmi", "-t", "--timeout"], "role": "text"},
+      {"names": ["-v", "--volumes"], "role": "flag", "boolean": true, "equivalent": true}
+    ]
+  },
+  {
+    "program": "gh",
+    "options": [
+      {"names": ["-R", "--repo"], "role": "value"}
+    ]
+  },
+  {
+    "program": "npm",
+    "options": [
+      {"names": ["-w", "--workspace", "--prefix", "--registry", "--cache"], "role": "value"},
+      {"names": ["--userconfig"], "role": "read"}
+    ]
+  },
+  {
+    "program": "pnpm",
+    "options": [
+      {"names": ["-C", "--dir", "--filter", "-F"], "role": "value"},
+      {"id": "recursive", "names": ["--recursive", "-r"], "role": "flag", "boolean": true, "equivalent": true},
+      {"id": "dry-run", "names": ["--dry-run"], "role": "flag", "boolean": true},
+      {"id": "help", "names": ["--help", "-h"], "role": "flag", "boolean": true, "equivalent": true}
+    ]
+  },
+  {
+    "program": "pnpm",
+    "subcommand": ["run"],
+    "afterOperand": "data",
+    "task": {"target": true, "unlessAll": ["recursive", "dry-run"]}
+  },
+  {
+    "program": "yarn",
+    "options": [
+      {"names": ["--cwd"], "role": "value"}
+    ]
+  },
+  {
+    "program": "kubectl",
+    "options": [
+      {"names": ["--context", "--kubeconfig", "-n", "--namespace", "--cluster", "--user", "-v", "--v", "--as", "--as-group", "--as-uid", "--as-user-extra", "--cache-dir", "--password", "--profile", "--proxy-url", "--request-timeout", "-s", "--server", "--tls-server-name", "--token", "--username", "--vmodule", "--storage-driver-buffer-duration", "--storage-driver-db", "--storage-driver-host", "--storage-driver-password", "--storage-driver-table", "--storage-driver-user"], "role": "value"},
+      {"names": ["-l", "--selector", "--field-selector", "-o", "--output", "--field-manager", "--patch", "-p", "--timeout", "--grace-period", "--cascade", "--template", "--pod-selector"], "role": "text"},
+      {"names": ["-f", "--filename", "-k", "--kustomize", "--patch-file", "--certificate-authority", "--client-certificate", "--client-key", "--kuberc"], "role": "read"},
+      {"names": ["--profile-output"], "role": "write"},
+      {"id": "dry-run", "names": ["--dry-run"], "role": "flag", "boolean": true, "enabledValues": ["client", "server"]},
+      {"id": "help", "names": ["--help", "-h"], "role": "flag", "boolean": true, "equivalent": true},
+      {"names": ["--force", "--prune", "--list"], "role": "flag", "boolean": true}
+    ]
+  },
+  {
+    "program": "kubectl",
+    "subcommand": [
+      ["set", "env"]
+    ],
+    "options": [
+      {"names": ["-c", "--containers", "--from", "--prefix", "-e", "--env", "--keys"], "role": "text"}
+    ]
+  },
+  {
+    "program": "helm",
+    "options": [
+      {"names": ["--kube-context", "--kubeconfig", "-n", "--namespace", "--kube-apiserver", "--kube-token", "--kube-ca-file", "--registry-config", "--repository-config", "--repository-cache", "--kube-as-user", "--kube-as-group", "--kube-tls-server-name", "--qps", "--burst-limit", "--color", "--colour", "--content-cache"], "role": "value"},
+      {"names": ["--description", "--timeout", "--cascade", "--set", "--set-string", "--set-json", "--set-literal", "--version", "--repo", "--username", "--password"], "role": "text"},
+      {"names": ["-f", "--values", "--key-file", "--cert-file"], "role": "read"},
+      {"names": ["--dry-run"], "role": "flag", "boolean": true, "enabledValues": ["client", "server"]},
+      {"names": ["-h", "--help"], "role": "flag", "boolean": true, "equivalent": true}
+    ]
+  },
+  {
+    "program": "terraform",
+    "options": [
+      {"names": ["-chdir"], "role": "value"}
+    ]
+  },
+  {
+    "program": "cargo",
+    "options": [
+      {"names": ["--manifest-path"], "role": "value"}
+    ]
+  },
+  {
+    "program": ["ssh", "mosh", "at", "batch"],
+    "stdin": "shell"
+  },
+  {
+    "program": "ssh",
+    "options": [
+      {"names": ["-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-P", "-p", "-Q", "-R", "-S", "-W", "-w"], "role": "value", "attached": true}
+    ]
+  },
+  {
+    "program": ["grep", "egrep", "rg"],
+    "options": [
+      {"id": "pattern", "names": ["-e", "--regexp"], "role": "text", "attached": true},
+      {"id": "patternFile", "names": ["-f", "--file"], "role": "read", "attached": true, "stream": "-"}
+    ],
+    "operands": [
+      {"ifAny": ["pattern", "patternFile"], "rest": "read", "stream": "-"},
+      {"skip": 1, "rest": "read", "stream": "-"}
+    ]
+  },
+  {
+    "program": "ag",
+    "options": [
+      {"id": "pattern", "names": ["-e", "-f", "--regexp", "--file"], "role": "value", "attached": true}
+    ],
+    "operands": [{"ifAny": ["pattern"], "rest": "read"}, {"skip": 1, "rest": "read"}]
+  },
+  {
+    "program": ["awk", "gawk", "mawk", "nawk"],
+    "options": [
+      {"names": ["-v", "-F", "--assign", "--field-separator"], "role": "text", "attached": true},
+      {"id": "source", "names": ["-e", "--source"], "role": "text", "attached": true},
+      {"id": "file", "names": ["-f", "--file"], "role": "script", "attached": true}
+    ],
+    "operands": [{"ifAny": ["source", "file"], "rest": "read"}, {"skip": 1, "rest": "read"}]
+  },
+  {
+    "program": ["at", "batch"],
+    "options": [
+      {"names": ["-f"], "role": "shell", "attached": true}
+    ]
+  },
+  {
+    "program": "crontab",
+    "stdin": "script",
+    "operands": [{"rest": "script", "stream": "-"}],
+    "options": [
+      {"names": ["-u"], "role": "text", "attached": true}
+    ]
+  },
+  {
+    "program": ["vim", "nvim"],
+    "options": [
+      {"names": ["--cmd", "-c", "-u"], "role": "value"},
+      {"names": ["-S"], "role": "script"}
+    ]
+  },
+  {
+    "program": "dd",
+    "operands": [{"filesByKey": {"if": "read", "of": "write"}, "rest": "text"}]
+  },
+  {
+    "program": "sed",
+    "options": [
+      {"id": "expression", "names": ["-e", "--expression"], "role": "text", "attached": true},
+      {"id": "source", "names": ["-f", "--file"], "role": "script", "attached": true, "stream": "-"},
+      {"id": "edit", "names": ["-i", "--in-place"], "role": "text", "optional": true, "attached": true},
+      {"id": "editWithSuffix", "names": ["-I"], "role": "text", "attached": true}
+    ],
+    "operands": [
+      {"ifAny": ["expression", "source"], "rest": "read", "writeIfAny": ["edit", "editWithSuffix"]},
+      {"skip": 1, "rest": "read", "writeIfAny": ["edit", "editWithSuffix"]}
+    ]
+  },
+  {
+    "program": "cat",
+    "operands": [{"rest": "read", "stream": "-"}]
+  },
+  {
+    "program": ["bat", "head", "tail", "less", "more", "strings", "xxd", "od", "hexdump", "file", "wc", "diff", "cmp", "md5sum", "sha1sum", "sha256sum", "sha512sum", "gpg", "jq", "yq", "column", "sort", "uniq", "cut", "envsubst"],
+    "operands": [{"rest": "read"}]
+  },
+  {
+    "program": ["chmod", "chown"],
+    "abbreviate": true,
+    "options": [{"names": ["--reference"], "role": "read"}]
+  },
+  {
+    "program": "chown",
+    "options": [{"names": ["--from"], "role": "text"}]
+  },
+  {
+    "program": ["tee", "truncate", "touch", "install", "ln", "chmod", "chown", "chgrp", "setfacl", "patch"],
+    "operands": [{"rest": "write"}]
+  },
+  {
+    "program": ["rm", "unlink", "shred", "rmdir"],
+    "operands": [{"rest": "delete"}]
+  },
+  {
+    "program": ["cp", "mv"],
+    "options": [{"id": "target", "names": ["-t", "--target-directory"], "role": "write", "attached": true}]
+  },
+  {
+    "program": "cp",
+    "operands": [{"ifAny": ["target"], "rest": "read"}, {"rest": "read", "last": "write"}]
+  },
+  {
+    "program": "mv",
+    "operands": [{"ifAny": ["target"], "rest": "delete"}, {"rest": "delete", "last": "write"}]
+  },
+  {
+    "program": ["rsync", "scp"],
+    "operands": [{"rest": "read", "last": "write"}]
+  },
+  {
+    "program": ["tar", "bsdtar"],
+    "options": [
+      {"names": ["-I", "--use-compress-program", "--to-command"], "role": "command", "attached": true},
+      {"names": ["-C", "--directory"], "role": "cwd", "attached": true},
+      {"names": ["-f", "--file"], "role": "read", "attached": true, "base": "initial", "writeIfAny": ["create"], "stream": "-"},
+      {"id": "create", "names": ["-c", "--create", "-u", "--update", "-r", "--append"], "role": "flag"},
+      {"id": "extract", "names": ["-x", "--extract", "--get"], "role": "flag"},
+      {"id": "list", "names": ["-t", "--list"], "role": "flag"}
+    ],
+    "operands": [
+      {"ifAny": ["extract"], "rest": "text", "fact": "archive-extract"},
+      {"ifAny": ["list"], "rest": "text"},
+      {"rest": "read"}
+    ]
+  },
+  {
+    "program": "git",
+    "commandEnv": ["GIT_PAGER", "PAGER", "GIT_SSH_COMMAND", "GIT_EDITOR", "EDITOR"],
+    "settings": {
+      "commands": ["core.pager", "core.editor", "core.sshCommand", "core.fsmonitor", "core.askPass", "credential.helper", "diff.external", "interactive.diffFilter", "sequence.editor", "pager.*", "*.command"],
+      "aliases": ["alias.*"]
+    }
+  },
+  {
+    "program": "git",
+    "subcommand": ["config"],
+    "options": [
+      {"id": "query", "names": ["--get", "--get-all", "--get-regexp", "--list", "-l", "--unset", "--unset-all", "--edit", "-e"], "role": "flag"}
+    ],
+    "keyValue": {"unlessAny": ["query"]}
+  },
+  {
+    "program": "git",
+    "subcommand": [["config", "set"]],
+    "keyValue": {"unlessAny": ["query"]},
+    "operands": [{"rest": "text"}]
+  },
+  {
+    "program": "alias",
+    "builtin": true,
+    "operands": [{"rest": "alias"}]
+  },
+  {
+    "program": ["npx", "make"],
+    "options": [
+      {"id": "query", "names": ["--help", "-h", "--version", "-v"], "role": "flag"}
+    ],
+    "task": {"unlessOnly": ["query"]}
+  },
+  {
+    "program": ["pnpx", "bunx", "uvx", "pipx", "just", "nix", "gradle", "mvn", "rake", "tox", "mise", "task"],
+    "options": [
+      {"id": "query", "names": ["--help", "-h", "--version"], "role": "flag"}
+    ],
+    "task": {"unlessOnly": ["query"]}
+  },
+  {
+    "program": ["npm", "yarn", "bun"],
+    "subcommand": ["run"],
+    "task": {"target": true}
+  },
+  {
+    "program": "npm",
+    "subcommand": ["run-script"],
+    "task": {"target": true}
+  },
+  {
+    "program": ["npm", "bun", "yarn"],
+    "subcommand": ["exec"],
+    "options": [
+      {"id": "help", "names": ["--help", "-h"], "role": "flag"}
+    ],
+    "task": {"unlessOnly": ["help"]}
+  },
+  {
+    "program": "npm",
+    "subcommand": ["x"],
+    "options": [
+      {"id": "help", "names": ["--help", "-h"], "role": "flag"}
+    ],
+    "task": {"unlessOnly": ["help"]}
+  },
+  {
+    "program": "pnpm",
+    "subcommand": ["exec", "dlx"],
+    "task": {"unlessOnly": ["help"]}
+  },
+  {
+    "program": "yarn",
+    "subcommand": ["dlx"],
+    "options": [
+      {"id": "help", "names": ["--help", "-h"], "role": "flag"}
+    ],
+    "task": {"unlessOnly": ["help"]}
+  },
+  {
+    "program": "bun",
+    "subcommand": ["x"],
+    "options": [
+      {"id": "query", "names": ["--help", "-h", "--version"], "role": "flag"}
+    ],
+    "task": {"unlessOnly": ["query"]}
+  },
+  {
+    "program": ["cargo", "go", "uv", "poetry", "deno"],
+    "subcommand": ["run"],
+    "options": [
+      {"id": "help", "names": ["--help", "-h"], "role": "flag"}
+    ],
+    "task": {"unlessOnly": ["help"]}
+  },
+  {
+    "program": "deno",
+    "subcommand": ["task"],
+    "options": [
+      {"id": "help", "names": ["--help", "-h"], "role": "flag"}
+    ],
+    "task": {"unlessOnly": ["help"]}
+  },
+  {
+    "program": "rails",
+    "subcommand": ["runner", "r"],
+    "task": {"target": true}
+  },
+  {
+    "program": ["docker", "podman", "nerdctl"],
+    "subcommand": ["run", "exec",["container", "run"],["container", "exec"]],
+    "task": {"target": true, "unlessAny": ["help"]}
+  },
+  {
+    "program": ["docker", "podman", "nerdctl"],
+    "subcommand": [["compose", "run"],["compose", "exec"]],
+    "task": {"target": true, "unlessAny": ["help", "dry-run"]}
+  },
+  {
+    "program": "docker-compose",
+    "subcommand": ["run", "exec"],
+    "task": {"target": true, "unlessAny": ["query"]}
+  },
+  {
+    "program": "kubectl",
+    "subcommand": ["exec"],
+    "task": {"target": true, "unlessAny": ["help"]}
+  },
+  {
+    "program": "sort",
+    "options": [
+      {"names": ["-o"], "role": "write", "attached": true},
+      {"names": ["--output"], "role": "write"}
+    ]
+  },
+  {
+    "program": "curl",
+    "options": [
+      {"names": ["-o"], "role": "write", "attached": true},
+      {"names": ["--output"], "role": "write"}
+    ]
+  },
+  {
+    "program": "openssl",
+    "options": [
+      {"names": ["-in"], "role": "read"},
+      {"names": ["-out"], "role": "write"}
+    ]
+  },
+  {
+    "program": "unzip",
+    "options": [
+      {"names": ["-d"], "role": "write"}
+    ]
+  }
+]

@@ -84,6 +84,39 @@ To ask about writes and deletes outside the session working directory with no ex
 - `allowPaths`: replace the [shipped exceptions](../rules/defaults.json), which include `/tmp/**` and caches. Exceptions skip only this check.
 - Patterns match the real destination. Relative patterns start at the real workspace root. Use an absolute pattern for another drive or network share.
 
+## Program declarations
+
+Use `programs` in the **global** configuration to describe command syntax. It extends the [shipped declarations](../rules/programs.json), independently of preset and ruleset selection. It never grants permission. A declaration can change what existing rules match, including path rules. A trusted project's config or a ruleset cannot supply it.
+
+For example, the following tells the gate that `dispatch --profile local ship` has verb `ship`, while `dispatch --profile ship status` does not. It checks `--input` against the active read rules even if no command rule names `dispatch`.
+
+```json
+{
+  "programs": [{
+    "program": "dispatch",
+    "options": [
+      { "names": ["--profile"], "role": "text" },
+      { "names": ["-i", "--input"], "role": "read", "attached": true, "stream": "-" }
+    ]
+  }]
+}
+```
+
+- Use a basename or an array of basenames, not a wildcard. `versioned: true` also matches numeric suffixes such as `dispatch3.12`, not `dispatch3-config`. Exact names add to family declarations. Names fold case only on Windows; option spellings stay case-sensitive.
+- `subcommand` selects one or more verb paths as in [command rules](#command-rules). Options also apply below that scope unless marked `local: true`. Duplicate spellings, conflicting declarations and invalid references are errors, not overrides.
+- `flag` consumes no value, `value` consumes an unclassified value, and `text` is not a file. `read` and `write` name files. `attached` accepts a joined short value; `optional` never consumes the next word. `stream` excludes only the exact marker.
+- `names` shares parsing, not switch state. Use `equivalent` for aliases and a local `id` for groups referenced by `sets`, `clears` or conditions. `operands` uses the first matching `ifAny`, then a final unconditional plan. Count from after the matched verb. `last` applies only when at least two operands remain after `skip`.
+- A `cwd` option affects following paths and chains by default. Use `scope: "command"` for the whole invocation (last directory wins unless `repeat: "chain"`). Redirects stay relative to the shell. A program's behavior depends on its implementation, not just the host OS.
+- Use `wrapper` for a separate command in the remaining arguments, `runner` for interpreters and `task` for delegated execution. A recovered wrapper still gets its own explicit rules; an outer grant never grants the child. `commandEnv`, `settings` and `keyValue` identify values carrying commands or aliases.
+- Set `entry: true` when an option selects what runs instead of a positional script. Inline code does this by default. A module can be the entry point (`python -m`) or a preload (`node --require`). Use `entry: false` for inline code that can precede a script, such as `lua -e`.
+- Use `stdin: "shell"` to follow available shell input or `stdin: "script"` to record it as unread. `stdinIfAny` names switches that select standard input. A script file's `stream` marker denotes input, not a literal file.
+- In an operand plan, `first` selects a code operand or a directory; `rest: "script"` identifies script files. `filesByKey` maps keys in `name=value` operands to file operations. `writeIfAny` turns reads into writes when a named option group is active; a file option's `ifAny` limits when it applies.
+- Only unqualified `builtin: true` invocations in the current shell can persist a directory change (`first: "cwd"`) or variable bindings (`rest: "assignments"`). An external wrapper starts a separate context.
+
+The shipped `sed` declaration accepts an attached backup suffix for `-i`. GNU and BSD implementations disagree on a separate suffix: in `sed -i '' 's/a/b/' file` the expression can also be checked as a filename. Use `-i.bak` for a shared spelling if a backup is wanted. See the [schema](../schema.json) for accepted combinations.
+
+Reload and check both an intended match and a near miss. Do not use a declaration to silence a prompt; change the permission rule instead.
+
 ## Rule declarations
 
 `commands`, `paths` and `facts` are arrays. Each rule has a unique `id`, a `when` object, an `action` and `examples`. All conditions must hold. Add `reason` to explain the decision.
@@ -105,18 +138,20 @@ Commands and paths accept `allow`, `ask` or `deny`. Facts accept `ask` or `deny`
 
 | `when` field | Match |
 |---|---|
-| `program` (required) | Program basename or list; `*` is a wildcard |
+| `program` (required) | Program basename or list; `*` is a wildcard. Literal names and patterns ignore case on Windows only. |
 | `subcommand` | Leading positional words: `["push", "commit"]` means either verb; `[["issue", "close"]]` means both words in order |
 | `args` | Any listed word appears as a positional argument |
 | `positionalCount` | Inclusive bounds, e.g. `{"min": 1, "max": 3}` |
 | `anyFlag` / `allFlags` | At least one / every listed flag is present |
 | `unlessFlag` | Exclude if any listed flag is present |
+| `unlessLeadingFlag` | Exclude if a listed flag is active before the first positional word or `--` and remains active |
 | `unlessOnlyFlag` | Exclude if a listed flag is the sole argument after the matched verb or program |
+| `unlessChildParsed` | Skip only this rule when the wrapper forwards a separately checked child command |
 | `unlessPrefix` | Exclude a program and leading positional words, e.g. `[["rails", "runner"]]` |
 | `argvRegex` | Regex over one command's arguments joined with spaces, including the program; dynamic words make the result unknown |
 | `ignoreArgRegex` | With `argvRegex`, mask matching arguments after the program. The regex must match before and after masking. |
 
-The parser skips known option values when finding subcommands. `git -C repo push` matches `push`; `git commit -m --dry-run` uses `--dry-run` as text. Unknown option values can count as positional arguments. `--` ends flag parsing.
+The parser skips known option values when finding subcommands. `git -C repo push` matches `push`; `git commit -m --dry-run` uses `--dry-run` as text. Unknown option values can count as positional arguments. `--` normally ends flag parsing. With `separator: "expression"` (as in `find` and `gfind`), the parser skips `--` and still recognizes expression options such as `-name`.
 
 The gate checks nested Bash commands, recognizable wrappers and readable shell scripts. Paths shown in a prompt are inferred, not a complete list of side effects.
 

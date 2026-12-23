@@ -10,6 +10,7 @@ export const FIELDS = {
   config: [
     "$schema",
     "description",
+    "programs",
     "rulesets",
     "presets",
     "preset",
@@ -32,7 +33,10 @@ export const FIELDS = {
   rule: [...RULE_FIELDS, "terminate"],
   factRule: RULE_FIELDS,
   pathRule: RULE_FIELDS,
-  commands: ["program", "args", "subcommand", "unlessPrefix", "anyFlag", "allFlags", "unlessFlag", "unlessOnlyFlag", "positionalCount", "argvRegex", "ignoreArgRegex"],
+  commands: [
+    "program", "args", "subcommand", "unlessPrefix", "anyFlag", "allFlags", "unlessFlag",
+    "unlessLeadingFlag", "unlessOnlyFlag", "unlessChildParsed", "positionalCount", "argvRegex", "ignoreArgRegex",
+  ],
   facts: ["fact"],
   paths: ["patterns", "except", "ops", "onlyIfExists"],
 } as const;
@@ -93,9 +97,10 @@ function invalidCondition(kind: RuleKind, when: Json): string | undefined {
     if (when.onlyIfExists !== undefined && typeof when.onlyIfExists !== "boolean") return "invalid onlyIfExists";
   } else {
     if (!present(when.program) && !strings(when.program)) return "invalid program";
-    for (const key of ["args", "anyFlag", "allFlags", "unlessFlag", "unlessOnlyFlag"]) {
+    for (const key of ["args", "anyFlag", "allFlags", "unlessFlag", "unlessLeadingFlag", "unlessOnlyFlag"]) {
       if (when[key] !== undefined && !strings(when[key])) return `invalid ${key}`;
     }
+    if (when.unlessChildParsed !== undefined && typeof when.unlessChildParsed !== "boolean") return "invalid unlessChildParsed";
     const { subcommand, unlessPrefix, positionalCount, argvRegex } = when;
     if (unlessPrefix !== undefined && (!Array.isArray(unlessPrefix) || !unlessPrefix.length ||
       !unlessPrefix.every((v) => strings(v) && v.length >= 2))) return "invalid unlessPrefix";

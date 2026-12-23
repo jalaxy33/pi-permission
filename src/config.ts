@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { compileOutside } from "./outside";
 import { compilePathRules } from "./paths";
 import { compileRules } from "./match";
+import { loadPrograms } from "./shell/programs";
 import { isObject } from "./validate";
 import {
   collectRules,
@@ -159,10 +160,21 @@ export function loadConfig(
     scopes.push({ path, baseDir: dirname(path), file });
   }
 
+  let programs: ResolvedConfig["programs"];
+  try {
+    const global = scopes.find(scope => scope.path === scopePaths[0]);
+    programs = loadPrograms(global?.file.programs);
+  } catch (error) {
+    return emptyConfig(fatal ?? `pi-permission: ${scopePaths[0]}: ${String(error)}`, warnings);
+  }
+
   let presetRef: PresetRef | undefined;
   const includes: IncludeLayer[] = [];
   const rulesets = new Map<string, LoadedRuleSet>();
   for (const scope of scopes) {
+    if (scope.path === scopePaths[1] && scope.file.programs !== undefined) {
+      return emptyConfig(fatal ?? `pi-permission: ${scope.path}: programs belong in the global config`, warnings);
+    }
     const shape = shapeError(scope.file, scope.path);
     if (shape) return emptyConfig(fatal ?? `pi-permission: ${shape}`, warnings);
     const { preset, include } = scope.file;
@@ -226,6 +238,7 @@ export function loadConfig(
 
   return {
     enabled,
+    programs,
     commands: policy.commands,
     paths: policy.paths,
     facts: policy.facts,

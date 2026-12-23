@@ -11,6 +11,11 @@
     "description": {
       "type": "string"
     },
+    "programs": {
+      "description": "Program syntax in the global config only. It applies independently of selected rulesets.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/programDeclaration" }
+    },
     "rulesets": {
       "description": "Named rulesets: inline rules or a path to a ruleset file. Merged by id; later files win.",
       "type": "object",
@@ -69,6 +74,283 @@
     }
   },
   "$defs": {
+    "programDeclaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "program": {
+          "oneOf": [
+            {"type": "string", "pattern": "^[^\\s*/\\\\]+$"},
+            {"type": "array", "items": {"type": "string", "pattern": "^[^\\s*/\\\\]+$"}, "minItems": 1, "uniqueItems": true}
+          ]
+        },
+        "versioned": {"const": true, "description": "Also match a numeric version suffix, e.g. tool3.12."},
+        "subcommand": {"$ref": "#/$defs/commandCondition/properties/subcommand", "uniqueItems": true},
+        "options": {"type": "array", "items": {"$ref": "#/$defs/programOption"}, "minItems": 1, "uniqueItems": true},
+        "wrapper": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "positional": {"type": "integer", "minimum": 0},
+            "assignmentsOnly": {"const": true},
+            "numericFlag": {"const": true}
+          }
+        },
+        "runner": {"enum": ["shell", "script"]},
+        "stdin": {"enum": ["shell", "script"], "description": "Interpret supplied input as shell code or opaque script content."},
+        "stdinIfAny": {"$ref": "#/$defs/programDeclaration/properties/noexec"},
+        "builtin": {"const": true, "description": "Only a direct, unqualified shell invocation can change shell state."},
+        "task": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "target": {"const": true},
+            "unlessAny": {
+              "type": "array",
+              "items": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"},
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "unlessOnly": {
+              "type": "array",
+              "items": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"},
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "unlessAll": {
+              "type": "array",
+              "items": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"},
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "not": {"required": ["target", "unlessOnly"]}
+        },
+        "commandEnv": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "commands": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true},
+            "aliases": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true}
+          },
+          "minProperties": 1
+        },
+        "keyValue": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "unlessAny": {
+              "type": "array",
+              "items": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"},
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          }
+        },
+        "noexec": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"}
+        },
+        "operands": {"type": "array", "items": {"$ref": "#/$defs/programOperands"}, "minItems": 1, "uniqueItems": true},
+        "afterOperand": {"enum": ["data", "forward"]},
+        "separator": {"enum": ["expression"]},
+        "abbreviate": {"const": true},
+        "caseInsensitiveVerb": {"const": true},
+        "verbFlags": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"type": "string", "pattern": "^[-+]\\S+$"},
+          "additionalProperties": {"type": "string", "pattern": "^\\S+$"}
+        },
+        "beforeVerb": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "first": {"type": "array", "items": {"type": "string", "pattern": "^\\S+$"}, "minItems": 1, "uniqueItems": true},
+            "count": {"type": "integer", "minimum": 1}
+          },
+          "required": ["first", "count"]
+        }
+      },
+      "required": ["program"],
+      "dependentRequired": {"noexec": ["runner"]},
+      "allOf": [
+        {
+          "anyOf": [
+            {"required": ["options"]},
+            {"required": ["operands"]},
+            {"required": ["runner"]},
+            {"required": ["stdin"]},
+            {"required": ["stdinIfAny"]},
+            {"required": ["wrapper"]},
+            {"required": ["task"]},
+            {"required": ["commandEnv"]},
+            {"required": ["settings"]},
+            {"required": ["keyValue"]},
+            {"required": ["afterOperand"]},
+            {"required": ["separator"]},
+            {"required": ["abbreviate"]},
+            {"required": ["caseInsensitiveVerb"]},
+            {"required": ["beforeVerb"]},
+            {"required": ["verbFlags"]}
+          ]
+        },
+        {
+          "if": {"required": ["subcommand"]},
+          "then": {
+            "not": {"anyOf": [
+              {"required": ["caseInsensitiveVerb"]}, {"required": ["beforeVerb"]}, {"required": ["verbFlags"]},
+              {"required": ["commandEnv"]}, {"required": ["settings"]}
+            ]}
+          }
+        },
+        {
+          "if": {"required": ["wrapper"]},
+          "then": {"not": {"anyOf": [
+            {"required": ["subcommand"]}, {"required": ["operands"]}, {"required": ["runner"]}, {"required": ["task"]}
+          ]}}
+        },
+        {
+          "not": {"required": ["runner", "task"]}
+        },
+        {
+          "if": {"required": ["stdin"]},
+          "then": {"not": {"anyOf": [{"required": ["runner"]}, {"required": ["wrapper"]}, {"required": ["task"]}]}}
+        },
+        {
+          "if": {"required": ["builtin"]},
+          "then": {
+            "anyOf": [{"required": ["operands"]}, {"required": ["wrapper"]}],
+            "not": {"anyOf": [
+              {"required": ["versioned"]}, {"required": ["subcommand"]}, {"required": ["runner"]}, {"required": ["task"]}
+            ]}
+          }
+        },
+        {
+          "if": {"required": ["versioned"]},
+          "then": {
+            "properties": {
+              "program": {
+                "oneOf": [
+                  {"type": "string", "pattern": "^[^\\\\/*\\s]*[^\\\\/*\\s.0-9]$"},
+                  {"type": "array", "items": {"type": "string", "pattern": "^[^\\\\/*\\s]*[^\\\\/*\\s.0-9]$"}}
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "programOperands": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ifAny": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"},
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "skip": {"type": "integer", "minimum": 0},
+        "first": {"enum": ["inline", "shell-code", "cwd"]},
+        "writeIfAny": {"$ref": "#/$defs/programOption/properties/writeIfAny"},
+        "filesByKey": {
+          "type": "object", "minProperties": 1,
+          "propertyNames": {"pattern": "^[^=\\s]+$"},
+          "additionalProperties": {"enum": ["read", "write", "delete"]}
+        },
+        "rest": {
+          "enum": ["text", "read", "write", "delete", "infer", "alias", "script", "assignments"],
+          "description": "Apply to remaining operands; infer checks only plausible paths; alias records only alias assignments."
+        },
+        "last": {
+          "enum": ["read", "write", "delete"],
+          "description": "Override the last remaining operand only if at least two remain after skip. The matched subcommand is not an operand."
+        },
+        "stream": {"type": "string", "pattern": "\\S"},
+        "fact": {"enum": ["archive-extract"]}
+      },
+      "required": ["rest"],
+      "allOf": [
+        {"if": {"required": ["stream"]}, "then": {"properties": {"rest": {"enum": ["read", "write", "delete", "script"]}}}},
+        {"if": {"required": ["first"]}, "then": {"properties": {"rest": {"enum": ["text", "infer"]}}}},
+        {"if": {"required": ["filesByKey"]}, "then": {"properties": {"rest": {"const": "text"}}}},
+        {"if": {"required": ["writeIfAny"]}, "then": {"properties": {"rest": {"const": "read"}}}},
+        {
+          "if": {"required": ["last"]},
+          "then": {"properties": {"rest": {"enum": ["read", "write", "delete", "infer"]}}}
+        }
+      ]
+    },
+    "programOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"},
+        "names": {"type": "array", "items": {"type": "string", "pattern": "^(?:[-+]\\S+|-)$"}, "minItems": 1, "uniqueItems": true},
+        "entry": {"type": "boolean", "description": "Selects the entry point instead of a positional script. Defaults to true for inline code only."},
+        "role": {"enum": ["flag", "text", "value", "read", "write", "script", "shell", "inline", "module", "shell-code", "cwd", "command", "setting"]},
+        "scope": {"enum": ["following", "command"]},
+        "repeat": {"enum": ["chain", "last"]},
+        "base": {"const": "initial"},
+        "ifAny": {"$ref": "#/$defs/programOperands/properties/ifAny"},
+        "writeIfAny": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"},
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "local": {"const": true, "description": "Use this option only at the declared command depth, not in its subcommands."},
+        "attached": {"const": true},
+        "optional": {"const": true, "description": "A value may be attached or supplied with =. Never consume the following argument."},
+        "equivalent": {
+          "const": true,
+          "description": "Explicitly give the spellings the same effective switch state. Grouping spellings alone shares only their parsing."
+        },
+        "boolean": {"const": true},
+        "enabledValues": {"type": "array", "items": {"type": "string", "pattern": "^\\S+$"}, "minItems": 1, "uniqueItems": true},
+        "sets": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"},
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "clears": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"},
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "stream": {"type": "string", "pattern": "\\S"}
+      },
+      "required": ["names", "role"],
+      "allOf": [
+        {
+          "if": {
+            "anyOf": [{"required": ["equivalent"]}, {"required": ["boolean"]}, {"required": ["sets"]}, {"required": ["clears"]}]
+          },
+          "then": {"properties": {"role": {"enum": ["flag"]}}}
+        },
+        {"if": {"properties": {"names": {"contains": {"const": "-"}}}}, "then": {"properties": {"role": {"const": "flag"}}}},
+        {"if": {"required": ["entry"]}, "then": {"properties": {"role": {"enum": ["inline", "module", "flag"]}}}},
+        {"if": {"required": ["enabledValues"]}, "then": {"required": ["boolean"]}},
+        {"if": {"required": ["optional"]}, "then": {"properties": {"role": {"enum": ["text"]}}, "required": ["attached"]}},
+        {"if": {"required": ["attached"]}, "then": {"not": {"properties": {"role": {"enum": ["flag"]}}}}},
+        {"if": {"required": ["boolean"]}, "then": {"not": {"anyOf": [{"required": ["sets"]}, {"required": ["clears"]}]}}},
+        {"not": {"required": ["sets", "clears"]}},
+        {"if": {"required": ["writeIfAny"]}, "then": {"properties": {"role": {"const": "read"}}}},
+        {"if": {"anyOf": [{"required": ["scope"]}, {"required": ["repeat"]}]}, "then": {"properties": {"role": {"const": "cwd"}}}},
+        {
+          "if": {"anyOf": [{"required": ["stream"]}, {"required": ["base"]}, {"required": ["ifAny"]}]},
+          "then": {"properties": {"role": {"enum": ["read", "write", "shell", "script"]}}}
+        }
+      ]
+    },
     "commands": { "type": "array", "items": { "$ref": "#/$defs/commandRule" } },
     "facts": { "type": "array", "items": { "$ref": "#/$defs/factRule" } },
     "pathRules": { "type": "array", "items": { "$ref": "#/$defs/pathRule" } },
@@ -142,6 +424,14 @@
         "anyFlag": { "type": "array", "items": { "type": "string", "pattern": "\\S" }, "minItems": 1 },
         "allFlags": { "type": "array", "items": { "type": "string", "pattern": "\\S" }, "minItems": 1 },
         "unlessFlag": { "type": "array", "items": { "type": "string", "pattern": "\\S" }, "minItems": 1 },
+        "unlessLeadingFlag": {
+          "description": "Exclude only if a listed switch is active before the first positional argument or -- and remains active.",
+          "$ref": "#/$defs/commandCondition/properties/unlessFlag"
+        },
+        "unlessChildParsed": {
+          "type": "boolean",
+          "description": "Exclude only this rule when a wrapped command is checked independently."
+        },
         "unlessOnlyFlag": {
           "description": "Exclude a single literal flag immediately after the program or matched subcommand, with no remaining arguments.",
           "type": "array", "items": { "type": "string", "pattern": "\\S" }, "minItems": 1

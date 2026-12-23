@@ -1,11 +1,11 @@
 import { onlyFlag, type Args } from "./shell/argv";
-import { tableOf } from "./shell/options";
-import { normalizeProgram } from "./shell/program";
+import { foldProgramCase, normalizeProgram } from "./shell/program";
 import { RUNTIME_WORD } from "./shell/tokenize";
 import type { CompiledRule, CompileResult, GateRules, MatchResult, Rule } from "./types";
 
 function wildcardRegex(pattern: string): RegExp {
-  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+  // Only fold case. Stripping a suffix from a pattern like "*.exe" would turn it into "*".
+  const escaped = foldProgramCase(pattern).replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
   return new RegExp(`^${escaped}$`);
 }
 
@@ -58,7 +58,7 @@ function matchSubcommand(rule: Rule, args: Args): MatchResult {
     return flag !== undefined && rule.unlessOnlyFlag?.includes(flag);
   };
   if (!rule.subcommand) return excluded(0) ? "noMatch" : "match";
-  const table = tableOf(args.program);
+  const table = args.syntax;
   const leading = table?.beforeVerb;
   const offset = leading?.first.includes(args.prefix[0]) ? leading.count : 0;
   if (offset && args.prefix.slice(0, offset).includes(RUNTIME_WORD)) return "unknown";
@@ -75,12 +75,26 @@ function matchSubcommand(rule: Rule, args: Args): MatchResult {
 }
 
 export function matchRule(rule: CompiledRule, args: Args): MatchResult {
-  if (!matchesProgram(rule, args.program)) return "noMatch";
+  if (!matchesProgram(rule, args.program) || (rule.unlessChildParsed && args.child)) return "noMatch";
+  if (args.child && (rule.positionalCount || rule.args || rule.argvRegex || rule.unlessOnlyFlag)) {
+    // Forwarded words count as arguments, never as switches of the wrapper.
+    const tail = args.child.words.slice(args.child.start);
+    const known = tail.filter(word => !word.includes(RUNTIME_WORD));
+    args = {
+      ...args,
+      argv: [...args.argv, ...tail],
+      positional: [...args.positional, ...known],
+      dynamic: known.length === tail.length ? args.dynamic : [...args.dynamic, -1],
+      trailingFlag: undefined,
+    };
+  }
   // Programs sharing a rule can give the same positional different meanings.
   if (rule.unlessPrefix?.some(([program, ...words]) => normalizeProgram(program) === args.program &&
     words.every((word, i) => args.prefix[i] === word))) return "noMatch";
   const prefix = matchSubcommand(rule, args);
-  if (prefix === "noMatch" || rule.unlessFlag?.some((flag) => args.flags.has(flag))) return "noMatch";
+  const hasFlag = (flag: string) => args.flags.has(flag) || !!args.forwardedFlags?.has(flag);
+  if (prefix === "noMatch" || rule.unlessFlag?.some(hasFlag)) return "noMatch";
+  if (rule.unlessLeadingFlag?.some(flag => args.leadingFlags.has(flag) && args.flags.has(flag))) return "noMatch";
 
   // An option's unknown value cannot supply a positional or a new flag.
   const missingOperand = args.dynamic.length > args.runtimeOptions.length;
@@ -91,12 +105,12 @@ export function matchRule(rule: CompiledRule, args: Args): MatchResult {
   }
   const possibleFlag = (flag: string) =>
     args.couldBeFlag || args.runtimeOptions.some((name) => flag === name || flag.startsWith(`${name}=`));
-  if (rule.anyFlag && !rule.anyFlag.some((flag) => args.flags.has(flag))) {
+  if (rule.anyFlag && !rule.anyFlag.some(hasFlag)) {
     if (!rule.anyFlag.some(possibleFlag)) return "noMatch";
     unknown = true;
   }
   for (const flag of rule.allFlags ?? []) {
-    if (args.flags.has(flag)) continue;
+    if (hasFlag(flag)) continue;
     if (!possibleFlag(flag)) return "noMatch";
     unknown = true;
   }
@@ -127,7 +141,8 @@ export type ObserveMatch = (id: string, result: MatchResult) => void;
 
 /** Known selectors still count when a different operand or flag cannot be read. */
 function readsExtraWord(rule: CompiledRule, args: Args): boolean {
-  if (args.couldBeFlag && (rule.anyFlag || rule.allFlags || rule.unlessFlag)) return true;
+  if (args.couldBeFlag && (rule.anyFlag || rule.allFlags || rule.unlessFlag ||
+    (rule.unlessLeadingFlag && args.prefix[0] === RUNTIME_WORD))) return true;
   return args.dynamic.length > args.runtimeOptions.length && !!(rule.args || rule.positionalCount);
 }
 

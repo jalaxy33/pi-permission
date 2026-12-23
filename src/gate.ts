@@ -205,7 +205,7 @@ export function evaluate(
 
   if (!config.enabled.paths && file?.op === "read") return { kind: "allow" };
   if (!config.enabled.commands && !config.enabled.paths && config.outside.mode === "allow") return { kind: "allow" };
-  const targets = toolTargets(toolName, input, cwd, { readScript: files.readScript, isFile: files.isScriptFile });
+  const targets = toolTargets(toolName, input, cwd, { readScript: files.readScript, isFile: files.isScriptFile, programs: config.programs });
   if (!targets) return { kind: "allow" };
 
   // An ask is pending until every independent check has had a chance to block.

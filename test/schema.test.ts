@@ -30,6 +30,17 @@ describe("schema", () => {
     }
   });
 
+  test("program syntax is independent of rulesets and does not contain actions", () => {
+    const programs = JSON.parse(readFileSync(join(root, "rules", "programs.json"), "utf8"));
+    expect([validate({ programs }), validate.errors]).toEqual([true, null]);
+    expect(validateRuleSet({ programs })).toBe(false);
+    expect(validate({ programs: [{ ...programs[0], action: "allow" }] })).toBe(false);
+    expect(validate({ programs: [{ program: "tool", options: [{ names: ["-f"], role: "redd" }] }] })).toBe(false);
+    expect(validate({ programs: [{ program: "tool", options: [{ names: ["-x"], role: "text", entry: true }] }] })).toBe(false);
+    expect(validate({ programs: [{ program: "tool", stdin: "script", runner: "shell" }] })).toBe(false);
+    expect(validate({ programs: [{ program: "tool", operands: [{ rest: "text", filesByKey: { src: "allow" } }] }] })).toBe(false);
+  });
+
   test("accepts a full user config", () => {
     const doc = {
       $schema: "./schema.json",

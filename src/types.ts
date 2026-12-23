@@ -1,3 +1,5 @@
+import type { ProgramDeclaration, Programs } from "./shell/programs";
+
 /** What a rule match does. Commands, path rules and defaults share the vocabulary. */
 export type Action = "allow" | "ask" | "deny";
 
@@ -41,6 +43,10 @@ export interface CommandCondition {
   allFlags?: string[];
   /** Never matches when any of these flags is present. */
   unlessFlag?: string[];
+  /** Only switches before the first positional word or -- can exclude this call. */
+  unlessLeadingFlag?: string[];
+  /** Skip this rule only when the wrapper's child is checked independently. */
+  unlessChildParsed?: boolean;
   /** A literal flag must be the only argument after the program or matched verb. */
   unlessOnlyFlag?: string[];
   /** Bounds the number of positional arguments, after global value flags. */
@@ -217,6 +223,7 @@ export interface OutsideRule {
 
 /** A config file. The shipped `rules/defaults.json` is one too. */
 export interface ConfigFile extends RuleSet {
+  programs?: ProgramDeclaration[];
   $schema?: string;
   /** Named rulesets: inline rules or a path to a ruleset file. Merged by id. */
   rulesets?: Record<string, RuleSet | string>;
@@ -293,6 +300,7 @@ export interface ActiveRuleSet {
 }
 
 export interface ResolvedConfig {
+  programs?: Programs;
   enabled: { commands: boolean; paths: boolean };
   commands: GateRules;
   paths: CompiledPathRule[];

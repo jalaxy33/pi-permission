@@ -1,17 +1,16 @@
 /** One execution order and working directory for both the command and path checks. */
 import { homedir } from "node:os";
 import { isAbsolute, resolve, sep } from "node:path";
-import { parseArgs, programWordIndex, type Args } from "./argv";
-import { SHELLS } from "./program";
-import {
-  inlineCode, isCodeRunner, isSyntaxCheck, looksBinary, scriptHash, scriptOperandIndex,
-  shellCommand, shebangProgram, STDIN_EXECUTORS, STDIN_FILES, trapBody,
-} from "./scripts";
+import { parseArgs, type Args } from "./argv";
+import { tableOf } from "./options";
+import { anyActive, type Programs } from "./programs";
+import { looksBinary, scriptHash, scriptOperandIndex, shebangProgram } from "./scripts";
 import { ASSIGNMENT, isRuntimeWord, tokenize, type Redirect, type SimpleCommand, type WordMeta } from "./tokenize";
 import type { FactKind, PathTarget } from "../types";
 import { unlayer } from "./unlayer";
 
 export interface ScriptReader {
+  programs?: Programs;
   readScript?: (path: string) => string | undefined;
   isFile?: (path: string) => boolean;
 }
@@ -40,7 +39,12 @@ export interface ParsedCommand {
   pathWords: PathWord[];
   redirects: { op: Redirect["op"]; word: PathWord }[];
   pathArgs?: Args;
-  inline?: string;
+  /** A wrapper may change its child's directory, but not the shell redirect base. */
+  entryCwd?: PathWord;
+  /** Bindings from assignment prefixes, never from wrapper option values. */
+  environment?: string[];
+  /** Option/operand paths use the program's base; redirects always use the shell's. */
+  bases?: PathWord[];
   inputs: ScriptFact[];
   targets?: PathTarget[];
 }
@@ -70,9 +74,9 @@ export function absoluteWord(base: PathWord, word: PathWord): PathWord {
 }
 
 function cwdAfter({ pathArgs: args, pathWords, cwd }: ParsedCommand): PathWord {
-  if (args?.program !== "cd" && args?.program !== "pushd") return cwd;
-  const target = pathWords[args.positionalIndices[0]];
-  if (!target?.text || target.text === "-") return cwd;
+  if (args?.plan?.first !== "cwd" || args.firstOperand === undefined) return cwd;
+  const target = pathWords[args.firstOperand];
+  if (!target?.text || target.text === "-" || isRuntimeWord(target.text)) return cwd;
   return absoluteWord(cwd, target);
 }
 
@@ -126,28 +130,76 @@ function pathWord(word: string, meta: WordMeta, vars: Map<string, PathWord>): Pa
   return { text, variable, pattern: glob ? pattern : undefined };
 }
 
-/** Builtins that keep an assignment for the rest of the command text. */
-const ASSIGNMENT_BUILTINS = new Set(["export", "declare", "typeset", "readonly", "local"]);
+function directoryBases(args: Args, words: PathWord[], cwd: PathWord): PathWord[] | undefined {
+  if (!args.directories.length) return;
+  let initial = cwd;
+  for (const dir of args.directories) {
+    if (dir.command) initial = absoluteWord(dir.chain ? initial : cwd, pathSuffix(words[dir.index], dir.path));
+  }
+  // The extra entry is the base inherited by a child after the last option.
+  const bases = Array<PathWord>(words.length + 1);
+  let at = 0, base = initial;
+  for (const dir of args.directories) {
+    if (dir.command) continue;
+    bases.fill(base, at, dir.index + 1);
+    at = dir.index + 1;
+    base = absoluteWord(dir.chain ? base : initial, pathSuffix(words[dir.index], dir.path));
+  }
+  return bases.fill(base, at);
+}
 
-function parseCommand(simple: SimpleCommand, cwd: PathWord, vars: Map<string, PathWord>): ParsedCommand {
-  const argv = unlayer(simple.argv);
-  const args = argv && parseArgs(argv);
-  const program = argv === simple.argv ? args?.programIndex ?? -1 : programWordIndex(simple.argv);
+function parseCommand(
+  simple: SimpleCommand, cwd: PathWord, vars: Map<string, PathWord>, programs: Programs | undefined,
+  layers: ParsedCommand[],
+): ParsedCommand {
+  const wrappers: { start: number; end: number; outer: Args }[] = [];
+  function parseInvocation(tokens: string[]) {
+    let inShell = true;
+    const argv = unlayer(tokens, programs, (start, end) => {
+      const outer = parseArgs(tokens.slice(start, end), programs, inShell)!;
+      if (tokens === simple.argv) wrappers.push({ start, end, outer });
+      inShell = inShell && !!outer.syntax?.builtin;
+    });
+    return { argv, inShell, args: argv && parseArgs(argv, programs, inShell) };
+  }
+  const invocation = parseInvocation(simple.argv);
+  const { argv, args, inShell } = invocation;
   const words = simple.argv.map((word, i) => pathWord(word, simple.words[i], vars));
   const redirects = simple.redirects.map(({ op, target, meta }) => ({ op, word: pathWord(target, meta, vars) }));
-  // Prefix assignments are not visible while the shell expands this command.
-  if (program === -1 || ASSIGNMENT_BUILTINS.has(simple.argv[program].toLowerCase())) {
-    for (const word of words) {
+  // Only assignment-only commands and shell declarations outlive this call.
+  if (argv && inShell && (!args || args.plan?.rest === "assignments")) {
+    const offset = words.length - argv.length;
+    const assignments = words.slice(offset + (args ? args.programIndex + 1 : 0));
+    for (const word of assignments) {
       const match = ASSIGNMENT.exec(word.text);
       if (match) vars.set(match[1], pathSuffix(word, word.text.slice(match[0].length)));
     }
   }
   const changed = words.some((word, i) => word.text !== simple.argv[i]);
-  const pathArgv = changed ? unlayer(words.map(word => word.text)) : argv;
-  const pathArgs = changed ? pathArgv && parseArgs(pathArgv) : args;
+  const environment: string[] = [];
+  let entryCwd = cwd;
+  for (const { start, end, outer } of wrappers) {
+    const prefix = simple.argv.slice(start, end);
+    environment.push(...prefix.slice(0, outer.programIndex));
+    if (outer.syntax?.wrapper?.assignmentsOnly) environment.push(...prefix.slice(outer.programIndex + 1));
+    const pathWords = words.slice(start, end);
+    const pathArgs = changed ? parseArgs(pathWords.map(word => word.text), programs) ?? outer : outer;
+    outer.child = pathArgs.child = { words: simple.argv, start: end };
+    const bases = directoryBases(pathArgs, pathWords, entryCwd);
+    // The payload and the redirects belong to the innermost call, not to every wrapper.
+    layers.push({
+      simple: { ...simple, argv: prefix, words: simple.words.slice(start, end), redirects: [] },
+      argv: prefix, args: outer, pathWords, pathArgs, cwd, entryCwd, bases,
+      redirects: [], inputs: [],
+    });
+    entryCwd = bases?.at(-1) ?? entryCwd;
+  }
+  const { argv: pathArgv, args: pathArgs } = changed ? parseInvocation(words.map(word => word.text)) : invocation;
   const offset = words.length - (pathArgv?.length ?? 0);
   const pathWords = offset ? words.slice(offset) : words;
-  return { simple, cwd, argv, args, pathWords, pathArgs, redirects, inputs: [] };
+  const bases = pathArgs && directoryBases(pathArgs, pathWords, entryCwd);
+  if (args?.programIndex) environment.push(...args.argv.slice(0, args.programIndex));
+  return { simple, cwd, argv, args, environment, entryCwd, pathWords, pathArgs, bases, redirects, inputs: [] };
 }
 
 function followScripts(
@@ -158,88 +210,86 @@ function followScripts(
   const { simple, argv, args, cwd, inputs } = call;
   if (!args || !argv) return;
   // Never open a literal namesake of a runtime path for inspection or preview.
-  const here = (path: string, word?: PathWord) => {
-    if (word?.variable || (cwd.variable && !isAbsolute(path))) return undefined;
-    return cwd.text ? resolve(cwd.text, path) : path;
+  const here = (path: string, word?: PathWord, base = call.entryCwd ?? cwd) => {
+    if (word?.variable || (base.variable && !isAbsolute(path))) return undefined;
+    return base.text ? resolve(base.text, path) : path;
   };
   // Resolve a known script name without replacing the literal command used by rules.
   const resolved = call.pathArgs?.program === args.program ? call.pathArgs : undefined;
-  const { programIndex, files, positional } = resolved ?? args;
-  const words = (resolved?.argv ?? argv).slice(programIndex);
+  const parsed = resolved ?? args;
+  const { programIndex, files, scope } = parsed;
+  const words = parsed.argv.slice(programIndex);
   const program = words[0];
-  const fileAt = (index: number) => here(words[index], call.pathWords[programIndex + index]);
+  const fileAt = (index: number) => here(words[index], call.pathWords[programIndex + index],
+    index === 0 ? call.entryCwd : call.bases?.[programIndex + index]);
 
-  if (program.includes("/") || program.startsWith(".")) {
+  if (program.includes("/") || program.includes(sep) || program.startsWith(".")) {
     const file = fileAt(0);
     const text = file && reader.readScript?.(file);
     if (text === undefined || looksBinary(text)) {
       inputs.push({ kind: "program-path", subject: program });
     } else {
-      const interpreter = shebangProgram(text);
-      if (interpreter === undefined || SHELLS.has(interpreter)) visit(text, file);
-      else inputs.push({ kind: "program-path", subject: program });
+      const interpreter = shebangProgram(text, args.programs);
+      if (interpreter === undefined || tableOf(interpreter, args.programs)?.runner === "shell") {
+        visit(text, file);
+      } else inputs.push({ kind: "program-path", subject: program });
     }
   }
-  for (const { path, role, index } of files) {
+  for (const { path, role, index, initial } of files) {
     if ((role !== "script" && role !== "shell") || isRuntimeWord(path)) continue;
-    const file = here(path, call.pathWords[index]);
+    const file = here(path, call.pathWords[index], initial ? call.entryCwd : call.bases?.[index]);
     const text = role === "shell" && file ? reader.readScript?.(file) : undefined;
     if (text !== undefined && !looksBinary(text)) visit(text, file);
     else inputs.push({ kind: "script-file", subject: file ?? path });
   }
-  if (args.program === "trap") {
-    const body = trapBody(words);
-    if (body !== undefined) visit(body);
-  }
-
-  const shell = SHELLS.has(args.program);
-  const stdinRunner = STDIN_EXECUTORS.has(args.program);
-  const stdinFile = STDIN_FILES.has(args.program);
-  if (!shell && !stdinRunner && !stdinFile && !isCodeRunner(args.program)) return;
-  if (isSyntaxCheck(args.program, words)) return;
+  const shell = scope?.runner === "shell";
+  const streamMode = parsed.scriptStream ?? scope?.stdin;
+  if (!scope?.runner && !streamMode && !parsed.code.length) return;
+  if (scope?.noexec && anyActive(scope, scope.noexec, parsed.flags)) return;
 
   const redirect = call.redirects.find((r) => r.op === "<")?.word;
   const heredocs = simple.stdinText === undefined ? simple.heredocs ?? [] : [];
-  const fed = simple.stdinPiped || simple.processSubstitution || simple.stdinText !== undefined ||
-    heredocs.length > 0 || args.flags.has("-") || (shell && args.flags.has("-s")) || !!redirect;
-  const inputFile = redirect && here(redirect.text, redirect);
+  const explicitStdin = scope?.stdinIfAny && anyActive(scope, scope.stdinIfAny, parsed.flags);
+  const stream = parsed.plan?.stream;
+  const fed = !!parsed.scriptStream || simple.stdinPiped || simple.processSubstitution || simple.stdinText !== undefined ||
+    heredocs.length > 0 || parsed.flags.has("-") || !!explicitStdin || !!redirect ||
+    (stream !== undefined && parsed.positional.slice(parsed.operandStart).includes(stream));
+  const inputFile = redirect && here(redirect.text, redirect, cwd);
   const stdin = () => simple.stdinText ?? (inputFile && reader.readScript?.(inputFile)) ??
     (heredocs.length ? heredocs.join("\n") : undefined);
   const recordStdin = () => {
     const text = stdin();
     inputs.push({ kind: "script-stdin", subject: text === undefined ? "" : scriptHash(text) });
   };
-  const command = shell && shellCommand(args.program, words);
+  const command = parsed.code.find(item => item.role === "shell-code");
   if (command) {
-    if (fed) recordStdin();
-    call.inline = command.text;
+    if (fed && shell) recordStdin();
     if (command.text) visit(command.text);
-    const built = !command.text && simple.words[simple.argv.length - words.length + command.index]?.expansion;
-    if (built || /\$(?!\()/.test(command.text)) {
+    const expansion = simple.words[simple.argv.length - argv.length + command.index]?.expansion;
+    const built = !command.text && expansion;
+    // Literal handler bodies are parsed when visited, not expanded by the declaring command.
+    const literalBody = parsed.plan?.first === "shell-code" && command.index === parsed.firstOperand && !expansion;
+    if (built || (!literalBody && /\$(?!\()/.test(command.text))) {
       inputs.push({ kind: "script-expansion", subject: scriptHash(built ? argv.join(" ") : command.text) });
     }
     return;
   }
-  if (stdinRunner || stdinFile) {
-    const operand = positional[0];
-    if (stdinFile && operand && operand !== "-") inputs.push({ kind: "script-file", subject: here(operand) ?? operand });
+  for (const item of parsed.code) {
+    if (item.role === "inline") inputs.push({ kind: "script-inline", subject: scriptHash(item.text) });
+    if (item.role === "module") inputs.push({ kind: "script-module", subject: item.text });
+  }
+  if (streamMode) {
     if (!fed) return;
-    const text = stdinRunner ? stdin() : undefined;
+    const text = streamMode === "shell" ? stdin() : undefined;
     if (text !== undefined) visit(text, inputFile);
     else recordStdin();
     return;
   }
-
-  const code = inlineCode(args.program, words);
-  for (const item of code) {
-    if (item.kind === "inline") inputs.push({ kind: "script-inline", subject: scriptHash(item.text) });
-    else inputs.push({ kind: "script-module", subject: item.text });
-  }
   if (shell) for (const body of heredocs) visit(body);
-  const operand = scriptOperandIndex(args.program, words, (index) => {
+  const operand = scope?.runner && !explicitStdin ? scriptOperandIndex(parsed, (index) => {
     const file = fileAt(index);
     return file !== undefined && reader.isFile?.(file) === true;
-  });
+  }) : undefined;
   if (operand !== undefined) {
     const file = fileAt(operand);
     if (file === undefined) {
@@ -253,7 +303,7 @@ function followScripts(
     const text = reader.readScript?.(file);
     if (text === undefined) inputs.push({ kind: "script-file", subject: file });
     else visit(text, file);
-  } else if (!code.length) {
+  } else if (!parsed.code.length) {
     if (heredocs.length) {
       if (!shell) inputs.push({ kind: "script-heredoc", subject: scriptHash(heredocs.join("\n")) });
     } else if (fed) recordStdin();
@@ -283,9 +333,14 @@ export function parseCommands(text: string, cwd: string, files: ScriptReader = {
     const vars = new Map<string, PathWord>();
     let current = dir;
     for (const simple of tokenize(body)) {
-      const call = parseCommand(simple, current, vars);
+      const start = commands.length;
+      const call = parseCommand(simple, current, vars, files.programs, commands);
       commands.push(call);
-      followScripts(call, reader, (text, source) => walk(text, call.cwd, source));
+      const end = commands.length;
+      for (let i = start; i < end; i++) {
+        const layer = commands[i];
+        followScripts(layer, reader, (text, source) => walk(text, layer.entryCwd ?? layer.cwd, source));
+      }
       current = cwdAfter(call);
     }
     if (file) activeFiles.delete(file);

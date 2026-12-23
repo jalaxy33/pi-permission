@@ -13,6 +13,7 @@
  */
 
 import { wrappedCommandIndex } from "./prefixes";
+import type { Programs } from "./programs";
 
 /** Segments that never carry a command of their own. */
 const SKIP_WORDS = new Set(["for", "in", "case", "fi", "done", "esac", "}"]);
@@ -25,19 +26,24 @@ const PREFIX_WORDS = new Set(["then", "do", "else", "elif", "if", "while", "unti
  * holds no command at all. Word-exact, position zero only: `cp a in` keeps `in`
  * as an operand.
  */
-export function unlayer(argv: string[]): string[] | undefined {
+export function unlayer(
+  argv: string[], programs?: Programs, onWrapper?: (start: number, end: number) => void,
+): string[] | undefined {
   // Every step consumes a keyword or at least one wrapper word. Keep an
   // untouched suffix so word metadata still lines up with the original argv.
   let start = 0;
+  let wrapped = false;
   while (start < argv.length) {
     const head = argv[start];
-    if (SKIP_WORDS.has(head)) return undefined;
-    if (PREFIX_WORDS.has(head)) {
+    if (!wrapped && SKIP_WORDS.has(head)) return undefined;
+    if (!wrapped && PREFIX_WORDS.has(head)) {
       start++;
       continue;
     }
-    const inner = wrappedCommandIndex(argv, start);
+    const inner = wrappedCommandIndex(argv, start, programs);
     if (inner === undefined) break;
+    wrapped = true;
+    onWrapper?.(start, inner);
     start = inner;
   }
   return start ? argv.slice(start) : argv;

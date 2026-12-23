@@ -315,6 +315,13 @@ describe("code the runner wrote into its own command", () => {
     }
   });
 
+  test("Lua version suffixes select the interpreter, not other Lua tools", () => {
+    expect(factsOf("lua5.5 -e 'print(1)'")).toContain("unreadable-script-inline");
+    expect(factsOf("lua5.5.exe job.lua")).toContain("unreadable-script-file");
+    expect(factsOf("luac5.5 job.lua")).not.toContain("unreadable-script-file");
+    expect(factsOf("lua-language-server -e 'print(1)'")).not.toContain("unreadable-script-inline");
+  });
+
   test("a module is recorded as the code it loads", () => {
     expect(factsOf("python3 -m http.server 8000")).toContain("script-module");
     expect(factsOf("python3 -mpip install x")).toContain("script-module");

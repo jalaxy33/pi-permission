@@ -6,219 +6,22 @@
  */
 
 import { createHash } from "node:crypto";
+import { extname, isAbsolute, sep } from "node:path";
 import { onlyFlag, type Args } from "./argv";
-import { optionValue, tableOf, takesNextWord } from "./options";
-import { normalizeProgram, programFamily, SHELLS } from "./program";
+import { normalizeProgram } from "./program";
+import { tableOf } from "./options";
+import { anyActive, type Programs } from "./programs";
 import { ASSIGNMENT, isRuntimeWord } from "./tokenize";
 
-export { programFamily };
-
-/** Programs whose first non-flag argument is source code. */
-const INTERPRETERS =
-  /^(python[0-9.]*|pypy[0-9.]*|node|nodejs|bun|deno|perl|ruby|php|lua|rscript|osascript|pwsh|powershell|groovy|tclsh|wish)$/;
-
-export function isCodeRunner(program: string): boolean {
-  return INTERPRETERS.test(normalizeProgram(program).toLowerCase());
+export function optionValueIsRead(args: Args, flag: string): boolean {
+  const role = args.scope?.options.get(flag)?.role ?? args.syntax?.options.get(flag)?.role;
+  return !!role && ["script", "shell", "inline", "module", "shell-code", "command", "setting"].includes(role);
 }
 
-/**
- * Whether the gate reads the value of one option: a file it runs, a command it
- * starts, code written into the command. Syntax, like the tables it reads.
- */
-export function optionValueIsRead(program: string, flag: string): boolean {
-  const name = normalizeProgram(program).toLowerCase();
-  const family = programFamily(program);
-  const role = tableOf(name)?.files?.[flag];
-  if (role === "script" || role === "shell") return true;
-  if (COMMAND_FLAGS[name]?.has(flag) === true) return true;
-  if (INLINE_CODE_FLAGS[family]?.has(flag) === true) return true;
-  if (INLINE_CODE_FLAGS[name]?.has(flag) === true) return true;
-  if (MODULE_CODE_FLAGS[family]?.has(flag) === true) return true;
-  if (MODULE_CODE_FLAGS[name]?.has(flag) === true) return true;
-  // A shell runs the text `-c` names and sources the file the other two name.
-  return SHELLS.has(name) && (flag === "-c" || flag === "--init-file" || flag === "--rcfile");
-}
-
-/**
- * Whether the first operand is something the gate reads: a script, code, the
- * entrypoint of a runner, tar's mode.
- */
-export function readsFirstOperand(program: string): boolean {
-  const name = normalizeProgram(program).toLowerCase();
-  if (SHELLS.has(name) || isCodeRunner(name)) return true;
-  if (RUNNERS.has(name) || RUNNER_ARGS[name] !== undefined) return true;
-  return name === "tar";
-}
-
-/** Options whose value is code written into the command, by family or program. */
-const INLINE_CODE_FLAGS: Record<string, Set<string>> = {
-  python: new Set(["-c"]),
-  node: new Set(["-e", "--eval", "-p", "--print"]),
-  bun: new Set(["-e", "--eval", "-p"]),
-  nodejs: new Set(["-e", "--eval", "-p", "--print"]),
-  perl: new Set(["-e", "-E"]),
-  ruby: new Set(["-e"]),
-  php: new Set(["-r"]),
-  lua: new Set(["-e"]),
-  pwsh: new Set(["-Command", "-EncodedCommand"]),
-  powershell: new Set(["-Command", "-EncodedCommand"]),
-  osascript: new Set(["-e"]),
-};
-
-/** Options whose value names code that is loaded from a module. */
-const MODULE_CODE_FLAGS: Record<string, Set<string>> = {
-  python: new Set(["-m"]),
-  perl: new Set(["-M"]),
-  ruby: new Set(["-r"]),
-  node: new Set(["-r", "--require", "--import", "--loader"]),
-  nodejs: new Set(["-r", "--require", "--import", "--loader"]),
-};
-
-/** Subcommands that take their code as the next word (`deno eval '…'`). */
-const INLINE_CODE_SUBCOMMANDS: Record<string, Set<string>> = {
-  deno: new Set(["eval"]),
-};
-
-/** Code a code runner wrote into its own command line or named as a module. */
-export interface InlineCode {
-  kind: "inline" | "module";
-  /** The code itself, or the module that carries it. */
-  text: string;
-}
-
-/**
- * The code a runner wrote into its own arguments: `python3 -c'…'`,
- * `node --require ./x.js`, `deno eval '…'`. This is syntax: it says the code is
- * there and that no file names it. One command can carry both a module and
- * inline code (`ruby -rjson -e'…'`), so every match is reported.
- */
-export function inlineCode(program: string, argv: string[]): InlineCode[] {
-  const family = programFamily(program);
-  const name = normalizeProgram(program).toLowerCase();
-  const inline = INLINE_CODE_FLAGS[family] ?? INLINE_CODE_FLAGS[name];
-  const module = MODULE_CODE_FLAGS[family] ?? MODULE_CODE_FLAGS[name];
-  const subcommands = INLINE_CODE_SUBCOMMANDS[family] ?? INLINE_CODE_SUBCOMMANDS[name];
-  const found: InlineCode[] = [];
-  for (let index = 1; index < argv.length; index += 1) {
-    const token = argv[index] as string;
-    if (subcommands?.has(token)) {
-      const text = argv.slice(index + 1).join(" ");
-      if (text !== "") found.push({ kind: "inline", text });
-      continue;
-    }
-    const option = optionValue(program, token);
-    if (!option) continue;
-    const value = option.takesWord ? argv[index + 1] : option.inline;
-    if (value === undefined || isRuntimeWord(value)) continue;
-    if (inline?.has(option.flag)) found.push({ kind: "inline", text: value });
-    else if (module?.has(option.flag)) found.push({ kind: "module", text: value });
-    if (option.takesWord) index += 1;
-  }
-  return found;
-}
-
-/** Options that name code inline or a module, so no script file is read. */
-const MODULE_FLAGS: Record<string, Set<string>> = {
-  python: new Set(["-m", "-c"]),
-  node: new Set(["-e", "--eval", "-p", "--print", "--test"]),
-  bun: new Set(["-e", "--eval"]),
-  poppler: new Set(),
-};
-
-/** Subcommands that run a project task instead of a named script. */
-const RUNNER_SUBCOMMANDS: Record<string, Set<string>> = {
-  bun: new Set(["test", "run", "x", "build", "install", "add", "remove", "pm", "create"]),
-  deno: new Set(["task", "test", "bench", "fmt", "lint", "check", "doc", "publish"]),
-};
-
-/**
- * Programs that run something the gate did not read: a downloaded tool, a task
- * from a project file, an image's entrypoint. This is syntax, like the value
- * tables above: it says an unread item exists, not what to do about it.
- */
-const RUNNERS = new Set([
-  "npx",
-  "pnpx",
-  "bunx",
-  "uvx",
-  "pipx",
-  "just",
-  "make",
-  "nix",
-  "gradle",
-  "mvn",
-  "rake",
-  "tox",
-  "mise",
-  "task",
-]);
-
-const RUNNER_ARGS: Record<string, Set<string>> = {
-  npm: new Set(["run", "run-script", "exec", "x"]),
-  pnpm: new Set(["run", "exec", "dlx"]),
-  yarn: new Set(["run", "exec", "dlx"]),
-  bun: new Set(["run", "exec", "x"]),
-  docker: new Set(["run", "exec"]),
-  podman: new Set(["run", "exec"]),
-  nerdctl: new Set(["run", "exec"]),
-  cargo: new Set(["run"]),
-  go: new Set(["run"]),
-  deno: new Set(["run", "task"]),
-  uv: new Set(["run"]),
-  poetry: new Set(["run"]),
-  kubectl: new Set(["exec"]),
-  rails: new Set(["runner", "r"]),
-  "docker-compose": new Set(["run", "exec"]),
-};
-
-const CONTAINER_PROGRAMS = new Set(["docker", "podman", "nerdctl"]);
-const RUNNER_QUERIES = new Set(["--help", "--version", "-h"]);
-const LIST_SCRIPTS = new Set(["npm", "pnpm", "yarn", "bun"]);
-
-/** Programs that run the code arriving on stdin: a shell is one of them. */
-export const STDIN_EXECUTORS = new Set(["ssh", "mosh", "at", "batch"]);
-
-/**
- * Programs whose stdin is a file in a syntax the gate does not read: cron lines
- * are not shell, so the text is recorded as unread instead of judged as a
- * command line. Putting one of these in `STDIN_EXECUTORS` would read every
- * schedule as a shell command whose name is the first time field.
- */
-export const STDIN_FILES = new Set(["crontab"]);
-
-/**
- * Options whose value is a command the program will run, and the variables and
- * config keys that carry one. This is syntax: it says the text is there, not
- * whether it runs or what to do about it.
- */
-const COMMAND_FLAGS: Record<string, Set<string>> = {
-  tar: new Set(["--to-command", "--use-compress-program", "-I"]),
-  rsync: new Set(["-e", "--rsh", "--rsync-path"]),
-};
-
-export const COMMAND_CONFIG_KEYS = new Set([
-  "core.pager",
-  "core.editor",
-  "core.sshCommand",
-  "core.fsmonitor",
-  "core.askPass",
-  "credential.helper",
-  "diff.external",
-  "interactive.diffFilter",
-  "sequence.editor",
-]);
-
-const COMMAND_VARIABLES = new Set(["GIT_PAGER", "PAGER", "GIT_SSH_COMMAND", "GIT_EDITOR", "EDITOR"]);
-
-/**
- * The body `trap` will run, when the shell reads one. `trap -`, `trap ''`,
- * `trap -l` and `trap -p` carry no command.
- */
-export function trapBody(argv: string[]): string | undefined {
-  const first = argv[1];
-  if (first === undefined || first === "" || first === "-") return undefined;
-  if (first === "-l" || first === "-p" || first === "--") return undefined;
-  return first;
+export function readsFirstOperand(args: Args): boolean {
+  const syntax = args.syntax;
+  return !!syntax && (!!syntax.runner || !!syntax.task || !!args.plan?.fact ||
+    args.plan?.rest === "script" || [...syntax.subcommands.values()].some(child => child.task));
 }
 
 /**
@@ -226,13 +29,13 @@ export function trapBody(argv: string[]): string | undefined {
  * none. `env`, `-S` and leading assignments are peeled: `#!/usr/bin/env -S bash -e`
  * names `bash`; a file with no shebang names nothing.
  */
-export function shebangProgram(text: string): string | undefined {
+export function shebangProgram(text: string, programs?: Programs): string | undefined {
   if (!text.startsWith("#!")) return undefined;
   const line = (text.slice(2).split("\n")[0] ?? "").replace(/\r$/, "").trim();
   const words = line.split(/\s+/).filter((word) => word !== "");
   if (words.length === 0) return undefined;
   let index = 0;
-  if (normalizeProgram(words[0] as string) === "env") {
+  if (tableOf(words[0], programs)?.wrapper?.assignmentsOnly) {
     index = 1;
     // `env -S bash -e`, `env -i FOO=1 bash`: skip options and assignments.
     while (index < words.length) {
@@ -245,7 +48,7 @@ export function shebangProgram(text: string): string | undefined {
     }
   }
   const name = words[index];
-  return name === undefined ? undefined : normalizeProgram(name).toLowerCase();
+  return name === undefined ? undefined : normalizeProgram(name);
 }
 
 /** Whether the text is a binary the gate must not read as a script. */
@@ -253,173 +56,71 @@ export function looksBinary(text: string): boolean {
   return text.slice(0, 512).includes("\u0000");
 }
 
-/** tar's mode letter, which decides whether the archive is read or written. */
-export type TarMode = "create" | "extract" | "list" | "append";
-export function tarMode(argv: string[]): TarMode | undefined {
-  for (let index = 1; index < argv.length; index += 1) {
-    const token = argv[index] as string;
-    if (token === "--") break;
-    if (token.startsWith("--")) {
-      if (token === "--create") return "create";
-      if (token === "--extract" || token === "--get") return "extract";
-      if (token === "--list") return "list";
-      if (token === "--append" || token === "--update") return "append";
-      continue;
-    }
-    if (!token.startsWith("-") || token === "-") continue;
-    for (const letter of token.slice(1)) {
-      if (letter === "c") return "create";
-      if (letter === "x") return "extract";
-      if (letter === "t") return "list";
-      if (letter === "r" || letter === "u") return "append";
-      if (letter === "f" || letter === "C") break;
-    }
-  }
-  return undefined;
+function matchesKey(patterns: string[] | undefined, key: string) {
+  return patterns?.some(pattern => pattern.startsWith("*") ? key.endsWith(pattern.slice(1))
+    : pattern.endsWith("*") ? key.startsWith(pattern.slice(0, -1)) : key === pattern);
 }
 
-/** Whether a config key names a command the tool will run. */
-export function commandConfigKey(key: string): boolean {
-  return COMMAND_CONFIG_KEYS.has(key) || key.startsWith("pager.") || key.endsWith(".command");
-}
-
-/** The command hidden in an option value or a variable, if there is one. */
-export function commandInOption(program: string, argv: string[]): string | undefined {
-  const name = normalizeProgram(program).toLowerCase();
-  const flags = COMMAND_FLAGS[name];
-  for (let index = 0; index < argv.length; index += 1) {
-    const token = argv[index] as string;
-    const assignment = ASSIGNMENT.exec(token);
-    if (assignment && COMMAND_VARIABLES.has(assignment[1] as string)) return token;
-    if (name === "git" && token === "-c") {
-      const value = argv[index + 1] ?? "";
-      const equals = value.indexOf("=");
-      if (COMMAND_CONFIG_KEYS.has(equals < 0 ? value : value.slice(0, equals))) return value;
-    }
-    if (flags === undefined) continue;
-    if (flags.has(token) && index + 1 < argv.length) {
-      const value = argv[index + 1] as string;
-      return isRuntimeWord(value) ? undefined : `${token} ${value}`;
-    }
-    for (const flag of flags) {
-      if (token.startsWith(`${flag}=`)) {
-        return isRuntimeWord(token) ? undefined : token;
+/** Only bound settings and assignments before the program can supply an execution fact. */
+export function executionFacts(args: Args, prefix: string[]) {
+  const facts = new Map<"option-command" | "alias-definition", string>();
+  const { syntax, scope, flags } = args;
+  const setting = (key: string, text: string) => {
+    if (matchesKey(syntax?.settings?.commands, key)) facts.set("option-command", text);
+    if (matchesKey(syntax?.settings?.aliases, key)) facts.set("alias-definition", text);
+  };
+  if (syntax?.commandEnv) {
+    for (const token of prefix) {
+      const match = ASSIGNMENT.exec(token);
+      if (match && syntax.commandEnv.includes(match[1]) && token.length > match[0].length) {
+        facts.set("option-command", token);
       }
     }
   }
-  return undefined;
+  for (const { flag, value, role } of args.settings) {
+    if (role === "command") facts.set("option-command", `${flag} ${value}`);
+    else {
+      const split = value.indexOf("=");
+      if (split > 0) setting(value.slice(0, split), value);
+    }
+  }
+  if (scope?.keyValue && !anyActive(scope, scope.keyValue.unlessAny ?? [], flags)) {
+    const [key, value] = args.positional.slice(args.operandStart);
+    if (key && value !== undefined) setting(key, `${key} ${value}`);
+  }
+  if (args.plan?.rest === "alias") {
+    const values = args.positional.slice(args.operandStart + (args.plan.skip ?? 0));
+    const bindings = values.filter(word => word.indexOf("=") > 0);
+    if (bindings.length) facts.set("alias-definition", bindings.join(" "));
+  }
+  return facts;
 }
 
-/** Whether this program runs code that came from its own arguments. */
 export function runsItsOperands(args: Args): boolean {
-  const name = args.program.toLowerCase();
-  const { prefix, positional, flags } = args;
-  if (RUNNERS.has(name)) {
-    const flag = onlyFlag(args, 0);
-    if (flag === "-v" && (name === "npx" || name === "make")) return false;
-    return flag === undefined || !RUNNER_QUERIES.has(flag);
-  }
-
-  const verbs = RUNNER_ARGS[name];
-  if (!verbs) return false;
-  const container = CONTAINER_PROGRAMS.has(name);
-  const compose = name === "docker-compose" || (container && prefix[0] === "compose");
-  const index = container && (prefix[0] === "container" || compose) ? 1 : 0;
-  const verb = prefix[index];
-  if (!verbs.has(verb)) return false;
-
-  const noTarget = positional.length === index + 1 && args.dynamic.length === args.runtimeOptions.length;
-  // Container option parsing stops at the image, service or container.
-  // A forwarded --help is therefore not a query to the outer program.
-  if (container || compose || name === "kubectl") {
-    return !noTarget && !flags.has("--help") && !(compose && flags.has("--dry-run"));
-  }
-
-  const flag = onlyFlag(args, 1);
-  if (flag === "--help" || flag === "-h") return false;
-  if (name === "bun" && verb === "x" && flag === "--version") return false;
-  if (name === "pnpm" && verb === "run" && flags.has("--recursive") && flags.has("--dry-run")) return false;
-
-  // Listing scripts runs nothing. npm exec and cargo run, in contrast,
-  // can run a shell or the default binary even without a target.
-  if (noTarget && name === "rails") return false;
-  if (noTarget && LIST_SCRIPTS.has(name) && (verb === "run" || verb === "run-script")) return false;
-  return true;
+  const { scope, flags } = args;
+  const task = scope?.task;
+  if (!scope || !task) return false;
+  if (task.target && args.positional.length === args.operandStart && args.dynamic.length === args.runtimeOptions.length) return false;
+  if (task.unlessAny && anyActive(scope, task.unlessAny, flags)) return false;
+  if (task.unlessAll?.every(id => anyActive(scope, [id], flags))) return false;
+  const query = onlyFlag(args, args.operandStart);
+  return query === undefined || !task.unlessOnly?.some(id => scope.groups.get(id)!.names.includes(query));
 }
 
-const SCRIPT_NAME = /\.(sh|bash|zsh|ksh|dash|fish|py|pyw|js|mjs|cjs|ts|pl|rb|php|lua|ps1|tcl)$/i;
-
-/** Whether this option consumes the word after it. */
-function optionTakesValue(program: string, token: string): boolean {
-  if (token === "--" || !token.startsWith("-") || token === "-") return false;
-  if (token.includes("=")) return false;
-  return takesNextWord(program, token);
-}
-
-/** Index of the first word that is not the program and not an option. */
-function firstOperandIndex(program: string, argv: string[]): number {
-  for (let i = 1; i < argv.length; i += 1) {
-    const token = argv[i] as string;
-    if (token === "--") continue;
-    if (optionTakesValue(program, token)) {
-      i += 1;
-      continue;
-    }
-    if (token.startsWith("-") && token !== "-") continue;
-    return i;
-  }
-  return -1;
-}
-
-/**
- * Script text of `sh -c "..."`, so nested commands are checked too.
- * Reads the token after `-c`, not the first positional: `bash -o pipefail -c '...'`.
- * A `-c` after the script name is the script's own argument, not a shell option.
- */
-export function shellCommand(program: string, argv: string[]): { text: string; index: number } | undefined {
-  for (let i = 1; i < argv.length; i++) {
-    const token = argv[i];
-    if (!token.startsWith("-") || token === "-" || token === "--") break;
-    const option = optionValue(program, token);
-    if (option?.flag === "-c") {
-      const index = option.takesWord ? i + 1 : i;
-      const text = option.takesWord ? argv[index] : option.inline;
-      return text === undefined || isRuntimeWord(text) ? undefined : { text, index };
-    }
-    if (option?.takesWord) i++;
-  }
-  return undefined;
-}
-
-/** Whether a shell only parses its script (`-n`) instead of running it. */
-export function isSyntaxCheck(program: string, argv: string[]): boolean {
-  if (!SHELLS.has(program)) return false;
-  const firstOperand = firstOperandIndex(program, argv);
-  const options = firstOperand === -1 ? argv.slice(1) : argv.slice(1, firstOperand);
-  return options.includes("-n") || options.includes("--noexec");
-}
-
-/**
- * Index of the positional that names source code. `bash --init-file safe.sh danger.sh`
- * names `danger.sh`; `bun test x.ts` and `python -m pytest x.py` name none.
- */
-export function scriptOperandIndex(
-  program: string,
-  argv: string[],
-  isFile?: (index: number) => boolean,
-): number | undefined {
-  const index = firstOperandIndex(program, argv);
-  if (index === -1) return undefined;
-  const moduleFlags = MODULE_FLAGS[programFamily(program)];
-  if (moduleFlags && argv.slice(1, index).some((token) => moduleFlags.has(token))) return undefined;
-  const token = argv[index] as string;
-  if (RUNNER_SUBCOMMANDS[programFamily(program)]?.has(token) === true) return undefined;
-  if (SCRIPT_NAME.test(token) || token.startsWith("./") || token.startsWith("../") || token.startsWith("/")) {
+/** A script operand is relative to the program, not to leading shell assignments. */
+export function scriptOperandIndex(args: Args, isFile: (index: number) => boolean): number | undefined {
+  const first = args.firstOperand;
+  if (first === undefined || args.entry) return undefined;
+  const index = first - args.programIndex;
+  const token = args.argv[first];
+  if (isRuntimeWord(token)) return undefined;
+  if (extname(token) || isAbsolute(token) || token.startsWith("./") || token.startsWith("../") ||
+    token.startsWith(`.${sep}`) || token.startsWith(`..${sep}`)) {
     return index;
   }
   // `bash build` runs a file called build. A name that is not a file is not a
   // script: bash reports it, and asking about it would be noise.
-  return isFile?.(index) === true ? index : undefined;
+  return isFile(index) ? index : undefined;
 }
 
 export function scriptHash(text: string): string {

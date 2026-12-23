@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join, sep } from "node:path";
 import { decide } from "../src/decide";
 import { evaluate } from "../src/gate";
+import { compileRules, matchesProgram } from "../src/match";
 import { compilePathRules, expandTilde } from "../src/paths";
 import { normalizeProgram } from "../src/shell/program";
 import { tokenize } from "../src/shell/tokenize";
@@ -25,6 +26,25 @@ describe("program names from other shells", () => {
     expect(normalizeProgram("/c/Windows/System32/cmd.exe")).toBe("cmd");
     expect(normalizeProgram("C:\\Program Files\\Git\\bin\\bash.exe")).toBe("bash");
     expect(normalizeProgram("git")).toBe("git");
+  });
+
+  test("literal and wildcard selectors use the same host case rules", () => {
+    const [exact, pattern] = compileRules([
+      { id: "tool", program: "TaskRunner" },
+      { id: "family", program: "Task*" },
+    ]).rules;
+    for (const rule of [exact, pattern]) {
+      expect(matchesProgram(rule, normalizeProgram("/bin/TaskRunner.exe"))).toBe(true);
+      expect(matchesProgram(rule, normalizeProgram("/bin/taskrunner.exe"))).toBe(process.platform === "win32");
+    }
+  });
+
+  test("syntax and policy agree on the identity of an executable", () => {
+    const check = (command: string) => evaluate(config, "bash", { command }, item.project).kind;
+    expect(check("git.exe commit -m .env")).toBe("prompt");
+    expect(check("GIT.EXE commit -m .env")).toBe(process.platform === "win32" ? "prompt" : "block");
+    expect(check("python3.12.exe -c 'print(1)'")).toBe("prompt");
+    expect(check("python3-config -c 'print(1)'")).toBe("allow");
   });
 
   test("a suffixed shell is still followed", () => {

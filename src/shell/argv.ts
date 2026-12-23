@@ -1,18 +1,34 @@
 /** Turns the argv of one simple command into the pieces rules match on. */
 
-import { expandOption, readOption, tableOf, type FileRole } from "./options";
+import { expandOption, readOption, tableOf } from "./options";
+import { anyActive, type FileRole, type OperandPlan, type OptionTable, type Programs } from "./programs";
 import { normalizeProgram } from "./program";
 import { ASSIGNMENT, isRuntimeWord, RUNTIME_WORD } from "./tokenize";
 
 export interface Args {
   program: string;
+  programs?: Programs;
+  syntax?: OptionTable;
+  /** The forwarded tail is not parsed as the wrapper's own options. */
+  child?: { words: readonly string[]; start: number };
+  scope?: OptionTable;
+  operandStart: number;
+  /** A bound option or code operand took the place of a positional script. */
+  entry: boolean;
+  /** Index in argv of the first unskipped operand, even when it is a runtime word. */
+  firstOperand?: number;
+  scriptStream?: "script" | "shell";
+  plan?: OperandPlan;
+  settings: { role: "command" | "setting"; flag: string; value: string }[];
+  directories: { index: number; path: string; command: boolean; chain: boolean }[];
+  code: { role: "shell-code" | "inline" | "module"; text: string; index: number }[];
   programIndex: number;
   positional: string[];
-  /** Keep each operand tied to its own shell word, even for identical spellings. */
-  positionalIndices: number[];
+  /** Unlike selector positionals, these indices keep runtime slots so a later word cannot change roles. */
+  operandIndices: number[];
   /** Leading positionals, ending at a separator or with the first unknown word. */
   prefix: string[];
-  files: { path: string; role: FileRole; index: number }[];
+  files: { path: string; role: FileRole; index: number; initial?: boolean }[];
   /** Values written as flag=value whose role is unknown. */
   unclassifiedValues: { value: string; index: number }[];
   /** Flags whose values the shell builds, not unknown positional words. */
@@ -20,6 +36,10 @@ export interface Args {
   /** A runtime word in option position, not an option value or a forwarded argument. */
   couldBeFlag: boolean;
   flags: Set<string>;
+  /** Switches in effect before the first operand or end of options. */
+  leadingFlags: ReadonlySet<string>;
+  /** Visible to command conditions, never to the interpreter's own option logic. */
+  forwardedFlags?: Set<string>;
   /** Final literal flag directly after the last positional (or the program). */
   trailingFlag?: string;
   /** Preserve word boundaries for rules that inspect argument text. */
@@ -39,22 +59,35 @@ export function programWordIndex(argv: string[], start = 0): number {
   return -1;
 }
 
-function readSwitch(groups: string[][], token: string, flags: Set<string>): boolean {
+function setFlag(flags: Set<string>, name: string, enabled = true) {
+  if (enabled) flags.add(name);
+  else flags.delete(name);
+  if (name.startsWith("--")) {
+    if (enabled) flags.add(name.slice(2));
+    else flags.delete(name.slice(2));
+  }
+}
+
+function applyFlag(table: OptionTable | undefined, name: string, flags: Set<string>) {
+  setFlag(flags, name);
+  const spec = table?.options.get(name);
+  if (!table || !spec) return;
+  if (spec.equivalent) for (const alias of spec.names) setFlag(flags, alias);
+  for (const key of spec.sets ?? spec.clears ?? []) {
+    for (const target of table.groups.get(key)!.names) setFlag(flags, target, !!spec.sets);
+  }
+}
+
+function readSwitch(table: OptionTable, token: string, flags: Set<string>): boolean {
   const equals = token.indexOf("=");
   const name = equals < 0 ? token : token.slice(0, equals);
-  const group = groups.find((names) => names.includes(name));
-  if (!group) return false;
-  const enabled = equals < 0 || group.includes(token) || /^(?:true|t|1)$/i.test(token.slice(equals + 1));
-  for (const alias of group) {
-    if (alias.includes("=")) continue;
-    for (const flag of flags) {
-      if (flag === alias || flag.startsWith(alias + "=")) flags.delete(flag);
-    }
-    if (alias.startsWith("--")) flags.delete(alias.slice(2));
-    if (enabled) {
-      flags.add(alias);
-      if (alias.startsWith("--")) flags.add(alias.slice(2));
-    }
+  const spec = table.options.get(name);
+  if (!spec?.boolean) return false;
+  const value = token.slice(equals + 1);
+  const enabled = equals < 0 || spec.enabledValues?.includes(value) || /^(?:true|t|1)$/i.test(value);
+  for (const alias of spec.equivalent ? spec.names : [name]) {
+    for (const flag of flags) if (flag.startsWith(alias + "=")) flags.delete(flag);
+    setFlag(flags, alias, enabled);
   }
   if (equals >= 0) flags.add(token);
   return true;
@@ -67,120 +100,214 @@ export function onlyFlag(args: Args, verbLength: number): string | undefined {
     : undefined;
 }
 
-export function parseArgs(argv: string[]): Args | undefined {
+const NO_FLAGS: ReadonlySet<string> = new Set();
+
+export function parseArgs(argv: string[], programs?: Programs, inShell = true): Args | undefined {
   const programIndex = programWordIndex(argv);
   if (programIndex === -1) return undefined;
   const program = normalizeProgram(argv[programIndex]);
 
   const positional: string[] = [];
-  const positionalIndices: number[] = [];
+  const operandIndices: number[] = [];
   const operand = (value: string, index: number) => {
     positional.push(value);
-    positionalIndices.push(index);
+    operandIndices.push(index);
   };
   const flags = new Set<string>();
   const dynamic: number[] = [];
   const runtimeOptions: string[] = [];
+  const code: Args["code"] = [];
   const files: Args["files"] = [];
+  const directories: Args["directories"] = [];
+  const settings: Args["settings"] = [];
+  const fileOptions: { table: OptionTable; flag: string; path: string; role: FileRole; index: number }[] = [];
   const unclassifiedValues: Args["unclassifiedValues"] = [];
   let prefix: string[] | undefined;
   let lastOperand = programIndex;
   let trailingFlag: string | undefined;
   let afterDoubleDash = false;
+  let forwarding = false;
+  let forwardedFlags: Set<string> | undefined;
+  let leadingFlags: ReadonlySet<string> | undefined;
   let couldBeFlag = false;
-  let table = tableOf(program);
+  let entry = false;
+  let scriptStream: Args["scriptStream"];
+  const declared = tableOf(argv[programIndex], programs);
+  const syntax = declared?.builtin && (!inShell || argv[programIndex] !== program) ? undefined : declared;
+  let table = syntax;
   let subcommands = table?.subcommands;
+  let verbOffset = 0;
 
   for (let i = programIndex + 1; i < argv.length; i++) {
     const token = argv[i] as string;
+    // Preserve the prefix only if a later option could change the set.
+    if (!leadingFlags && (token === "--" || (operandIndices.length && (token[0] === "-" || token[0] === "+")))) {
+      leadingFlags = flags.size ? new Set(flags) : NO_FLAGS;
+    }
     if (isRuntimeWord(token)) {
       dynamic.push(i);
       if (!afterDoubleDash && token.startsWith("-") && token.endsWith("=" + RUNTIME_WORD)) {
         runtimeOptions.push(token.slice(0, token.indexOf("=")));
         continue;
       }
+      operandIndices.push(i);
       if (!afterDoubleDash) couldBeFlag = true;
       prefix ??= [...positional, RUNTIME_WORD];
       subcommands = undefined;
       continue;
     }
-    if (afterDoubleDash) {
+    // A declared lone dash can select a mode even after the end of options.
+    if (token === "-" && table?.options.has("-") && operandIndices.length === verbOffset + table.depth) {
+      applyFlag(table, token, flags);
+      continue;
+    }
+    if (afterDoubleDash || (token === "-" && table?.operands)) {
       operand(token, i);
       continue;
     }
     if (token === "--") {
-      if (table?.expressionAfterSeparator) continue;
+      if (table?.separator === "expression") continue;
       if (positional.length > 0) prefix ??= positional.slice();
       afterDoubleDash = true;
       continue;
     }
-    if (token.startsWith("-")) {
+    if (token.startsWith("-") || (token.startsWith("+") && table?.options.has(token))) {
       // A flag used as an option value was consumed by the previous iteration.
       if (i === argv.length - 1 && i === lastOperand + 1 && token !== "-") trailingFlag = token;
-      const verb = table?.verbFlags?.[token];
+      if (forwarding) {
+        setFlag(forwardedFlags ??= new Set(), token);
+        continue;
+      }
+      const verb = syntax?.verbFlags?.[token];
       if (verb && !prefix && positional.length === 0) {
         flags.add(token);
         if (token.startsWith("--")) flags.add(token.slice(2));
         operand(verb, i);
+        table = subcommands?.get(verb) ?? table;
         afterDoubleDash = true;
         continue;
       }
       const expanded = expandOption(table, token);
-      if (table?.switches && readSwitch(table.switches, expanded, flags)) continue;
+      if (table && readSwitch(table, expanded, flags)) continue;
       const option = readOption(table, expanded);
-      const role = option && table?.files?.[option.flag];
-      const text = option && table?.text?.includes(option.flag);
-      if (!role && !text) {
+      const spec = table?.options.get(option?.flag ?? expanded);
+      if (!spec || spec.role === "value" || spec.role === "module") {
         const equals = token.indexOf("=");
         if (equals > 0) unclassifiedValues.push({ value: token.slice(equals + 1), index: i });
       }
-      for (const flag of table?.cancels?.[expanded] ?? []) {
-        flags.delete(flag);
-        if (flag.startsWith("--")) flags.delete(flag.slice(2));
-      }
-      flags.add(token);
-      if (token.startsWith("--")) flags.add(token.slice(2));
+      const cluster = !spec && !option && /^-[A-Za-z0-9]+$/.test(token);
+      if (cluster) flags.add(token);
+      else applyFlag(table, expanded, flags);
+      if (expanded !== token) setFlag(flags, token);
       if (option) {
-        flags.add(option.flag);
-        // `--flag=value` also answers to its flag name, so a rule can name it
-        // whatever value the caller attaches.
-        if (option.flag.startsWith("--")) flags.add(option.flag.slice(2));
-        for (const letter of option.letters) flags.add(letter);
+        setFlag(flags, option.flag);
+        for (const letter of option.letters) applyFlag(table, letter, flags);
         const value = option.takesWord ? argv[++i] : option.inline;
-        if (role && value !== undefined) files.push({ path: value, role, index: i });
-        if (text && value !== undefined && !isRuntimeWord(value)) flags.add(`${option.flag}=${value}`);
+        const role = spec?.role;
+        if (value !== undefined && (spec?.entry ?? (role === "inline" || role === "shell-code"))) {
+          entry = true;
+          subcommands = undefined;
+          if (table?.afterOperand === "forward") forwarding = true;
+          if (table?.afterOperand === "data") afterDoubleDash = true;
+        }
+        if (table && value !== undefined && (role === "read" || role === "write" || role === "script" || role === "shell")) {
+          fileOptions.push({ table, flag: option.flag, path: value, role, index: i });
+        }
+        if (role === "cwd" && value) {
+          const command = spec?.scope === "command";
+          directories.push({ path: value, index: i, command, chain: spec?.repeat ? spec.repeat === "chain" : !command });
+        }
+        if (value !== undefined && !isRuntimeWord(value)) {
+          if (role === "text") flags.add(`${option.flag}=${value}`);
+          if (role === "setting" || role === "command") settings.push({ role, flag: option.flag, value });
+          if (role === "inline" || role === "module" || role === "shell-code") {
+            code.push({ role, text: value, index: i });
+            if (role === "shell-code") afterDoubleDash = true;
+          }
+        }
         if (option.takesWord && value !== undefined && isRuntimeWord(value)) {
           dynamic.push(i);
           runtimeOptions.push(option.flag);
         }
         continue;
       }
-      if (/^-[A-Za-z0-9]+$/.test(token)) {
-        for (const letter of token.slice(1)) {
-          flags.add(`-${letter}`);
-          for (const implied of table?.implies?.[`-${letter}`] ?? []) flags.add(implied);
-        }
-      }
+      if (cluster) for (const letter of token.slice(1)) applyFlag(table, `-${letter}`, flags);
       continue;
     }
     lastOperand = i;
     operand(token, i);
-    if (subcommands && Object.hasOwn(subcommands, token)) {
-      table = subcommands[token];
-      subcommands = table.subcommands;
+    if (operandIndices.length === 1 && syntax?.beforeVerb?.first.includes(token)) verbOffset = syntax.beforeVerb.count;
+    if (positional.length <= verbOffset) continue;
+    const key = positional.length === verbOffset + 1 && syntax?.caseInsensitiveVerb ? token.toLowerCase() : token;
+    const child = subcommands?.get(key);
+    if (child) {
+      table = child;
+      subcommands = child.subcommands;
     } else {
       subcommands = undefined;
-      if (table?.stopAtOperand) afterDoubleDash = true;
+      if (table?.afterOperand === "data") afterDoubleDash = true;
+      if (table?.afterOperand === "forward") forwarding = true;
     }
   }
 
+  // A mode switch may follow its file. Resolve conditions in the option's original scope.
+  for (const { table, flag, path, role, index } of fileOptions) {
+    const spec = table.options.get(flag)!;
+    if (spec.ifAny && !anyActive(table, spec.ifAny, flags)) continue;
+    if (spec.stream === path) {
+      if (role === "script" || role === "shell") scriptStream = role;
+      continue;
+    }
+    const write = spec.writeIfAny && anyActive(table, spec.writeIfAny, flags);
+    files.push({ path, role: write ? "write" : role, index, initial: spec.base === "initial" });
+  }
+  const scope = table;
+  if (scope?.runner && !entry) {
+    for (const flag of flags) {
+      const spec = scope.options.get(flag);
+      if (spec?.role === "flag" && spec.entry) {
+        entry = true;
+        break;
+      }
+    }
+  }
+  const operandStart = verbOffset + (scope?.depth ?? 0);
+  let plan = scope?.operands?.find(p => !p.ifAny || anyActive(scope, p.ifAny, flags));
+  const start = operandStart + (plan?.skip ?? 0);
+  const firstOperand = operandIndices[start];
+  if (scope && plan) {
+    if (plan.writeIfAny && anyActive(scope, plan.writeIfAny, flags)) plan = { ...plan, rest: "write" };
+    if (firstOperand !== undefined && !isRuntimeWord(argv[firstOperand]) &&
+      (plan.first === "inline" || plan.first === "shell-code")) {
+      code.push({ role: plan.first, text: argv[firstOperand], index: firstOperand });
+      entry = true;
+    }
+    if (plan.rest === "script") {
+      for (const i of operandIndices.slice(start)) {
+        if (argv[i] !== plan.stream) files.push({ role: "script", path: argv[i], index: i });
+      }
+    }
+  }
   return {
     program,
+    programs,
+    plan,
+    directories,
+    settings,
+    syntax,
+    scope,
+    operandStart,
+    entry,
+    firstOperand,
+    scriptStream,
+    code,
     programIndex,
     positional,
-    positionalIndices,
+    operandIndices,
     prefix: prefix ?? positional,
     flags,
+    leadingFlags: leadingFlags ?? flags,
+    forwardedFlags,
     trailingFlag,
     files,
     unclassifiedValues,
