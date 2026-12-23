@@ -46,21 +46,27 @@
   },
   {
     "program": "bash",
-    "shellEnv": {"name": "BASH_ENV", "unlessAny": ["interactive", "syntax", "posix", "privileged"]},
+    "shellEnv": {"name": "BASH_ENV", "unlessEnv": "POSIXLY_CORRECT", "unlessAny": ["interactive", "syntax", "posix", "privileged"]},
     "options": [
       {"id": "interactive", "names": ["-i"], "role": "flag"},
       {"names": ["+i"], "role": "flag", "clears": ["interactive"]},
       {"id": "posix", "names": ["--posix"], "role": "flag"},
+      {"names": ["-o"], "role": "value", "ifValue": "posix", "sets": ["posix"]},
+      {"names": ["+o"], "role": "value", "ifValue": "posix", "clears": ["posix"]},
       {"id": "privileged", "names": ["-p"], "role": "flag"},
       {"names": ["+p"], "role": "flag", "clears": ["privileged"]},
       {"id": "noStartup", "names": ["-l", "--login", "--norc"], "role": "flag"},
       {"names": ["--init-file", "--rcfile"], "role": "shell", "repeat": "last",
-       "ifAny": ["interactive"], "unlessAny": ["noStartup", "syntax", "posix"]}
+       "ifAny": ["interactive"], "unlessAny": ["noStartup", "syntax", "posix"], "unlessEnv": "POSIXLY_CORRECT"}
     ]
   },
   {
     "program": ["sh", "zsh", "dash", "ksh", "fish"],
     "options": [{"names": ["--init-file", "--rcfile"], "role": "value"}]
+  },
+  {
+    "program": ["sh", "zsh", "dash", "ksh"],
+    "options": [{"names": ["-o", "+o"], "role": "value"}]
   },
   {
     "program": ["sh", "bash", "zsh", "dash", "ksh"],
@@ -69,7 +75,7 @@
     "noexec": ["syntax"],
     "stdinIfAny": ["stdin"],
     "options": [
-      {"names": ["-o", "+o", "-O", "+O"], "role": "value"},
+      {"names": ["-O", "+O"], "role": "value"},
       {"names": ["-s"], "role": "flag", "id": "stdin"},
       {"names": ["-c"], "role": "flag", "id": "command"},
       {"names": ["-n", "--noexec"], "role": "flag", "id": "syntax"},
@@ -836,6 +842,7 @@
   },
   {
     "program": "chmod",
+    "afterOperand": {"dataIfSet": "POSIXLY_CORRECT"},
     "dashOperands": "rwxXstugo01234567,+=",
     "options": [{"names": ["-R", "--recursive", "--rec", "--recu", "--recur", "--recurs", "--recursi", "--recursiv"], "role": "flag", "equivalent": true}],
     "operands": [{"ifAny": ["reference"], "rest": "write"}, {"skip": 1, "rest": "write"}]

@@ -118,7 +118,7 @@ export function promptDetail(entries: TraceEntry[], preview?: string): string | 
     for (const target of entry.targets ?? []) {
       if (target.inferred) continue;
       const line = `${entry.subject}: ${formatTarget(target)}`;
-      if (target.unresolved || target.basenameOnly || target.unclassified) uncertain.add(line);
+      if (!target.op || target.unresolved || target.basenameOnly || target.unclassified) uncertain.add(line);
       else known.add(line);
     }
   }

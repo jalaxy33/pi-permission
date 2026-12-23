@@ -22,6 +22,8 @@ interface Option {
   envEffect?: "clear" | "unset";
   attached?: true;
   optional?: true;
+  ifValue?: string;
+  unlessEnv?: string;
   stream?: string;
   boolean?: true;
   enabledValues?: string[];
@@ -51,12 +53,12 @@ interface Syntax {
   wrapper?: { assignmentsOnly?: true; numericFlag?: true; positional?: number };
   task?: { target?: true; unlessAny?: string[]; unlessOnly?: string[]; unlessAll?: string[] };
   commandEnv?: string[];
-  shellEnv?: { name: string; unlessAny?: string[] };
+  shellEnv?: { name: string; unlessAny?: string[]; unlessEnv?: string };
   dashOperands?: string;
   settings?: { commands?: string[]; aliases?: string[] };
   keyValue?: { unlessAny?: string[] };
   noexec?: string[];
-  afterOperand?: "data" | "forward";
+  afterOperand?: "data" | "forward" | { dataIfSet: string };
   separator?: "expression";
   abbreviate?: true;
   caseInsensitiveVerb?: true;
@@ -73,6 +75,10 @@ export interface ProgramDeclaration extends Syntax {
 
 export interface OptionTable extends Syntax {
   depth: number;
+  /** Only the presence of these bindings affects parsing. */
+  modeNames?: string[];
+  /** All bindings needed in this scope or a descendant, before the verb is known. */
+  envNames?: string[];
   options: Map<string, Option>;
   groups: Map<string, Option>;
   subcommands: Map<string, OptionTable>;
@@ -82,6 +88,7 @@ export interface OptionTable extends Syntax {
 export type Programs = (name: string) => OptionTable | undefined;
 
 const id = /^[A-Za-z][A-Za-z0-9_-]*$/;
+const variable = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const word = /^\S+$/;
 const programName = /^[^\s*/\\]+$/;
 const fileRoles = new Set(["read", "write", "script", "shell"]);
@@ -102,7 +109,7 @@ function list(value: unknown, pattern: RegExp, where: string): asserts value is 
 
 function validateOption(value: unknown, where: string) {
   fields(value, where, ["names", "role", "id", "local", "attached", "optional", "stream", "boolean", "enabledValues", "equivalent", "sets", "clears",
-    "scope", "repeat", "base", "ifAny", "unlessAny", "writeIfAny", "entry", "modulePath", "envEffect"]);
+    "scope", "repeat", "base", "ifAny", "unlessAny", "writeIfAny", "entry", "modulePath", "envEffect", "ifValue", "unlessEnv"]);
   list(value.names, /^(?:[-+]\S+|-)$/, where);
   const { role, optional, attached, stream, boolean, equivalent, sets, clears, enabledValues } = value;
   check(typeof role === "string" && (fileRoles.has(role) || ["value", "text", "flag", "inline", "module", "shell-code", "cwd", "command", "setting"].includes(role)), where, "invalid role");
@@ -118,7 +125,13 @@ function validateOption(value: unknown, where: string) {
   if (stream !== undefined) check(fileRoles.has(role) && typeof stream === "string" && stream.trim(), where, "invalid stream");
   if (attached) check(role !== "flag", where, "flags do not take attached values");
   if (optional) check(role === "text" && attached, where, "optional requires attached text");
-  if (boolean || equivalent || sets !== undefined || clears !== undefined) check(role === "flag", where, "expected a flag");
+  if (value.ifValue !== undefined) {
+    check(role === "value" && typeof value.ifValue === "string" && word.test(value.ifValue) &&
+      !!(sets || clears), where, "ifValue requires a value option with sets or clears");
+  } else if (sets || clears) check(role === "flag", where, "expected a flag");
+  if (boolean || equivalent) check(role === "flag", where, "expected a flag");
+  if (value.unlessEnv !== undefined) check(role === "shell" && typeof value.unlessEnv === "string" &&
+    variable.test(value.unlessEnv), where, "invalid file condition");
   if (enabledValues !== undefined) {
     check(boolean, where, "enabledValues requires a boolean flag");
     list(enabledValues, word, where);
@@ -222,17 +235,22 @@ function validate(value: unknown, where: string): asserts value is ProgramDeclar
     check(value.runner, where, "noexec requires a runner");
     list(value.noexec, id, where);
   }
-  if (value.afterOperand !== undefined) check(value.afterOperand === "data" || value.afterOperand === "forward", where, "invalid afterOperand");
+  if (value.afterOperand !== undefined && value.afterOperand !== "data" && value.afterOperand !== "forward") {
+    fields(value.afterOperand, where, ["dataIfSet"]);
+    check(typeof value.afterOperand.dataIfSet === "string" && variable.test(value.afterOperand.dataIfSet), where, "invalid afterOperand");
+  }
   if (value.separator !== undefined) check(value.separator === "expression", where, "invalid separator");
   if (value.dashOperands !== undefined) {
     check(typeof value.dashOperands === "string" && /^[^\\\s-]+$/.test(value.dashOperands), where, "invalid dash operands");
   }
   if (value.shellEnv !== undefined) {
-    fields(value.shellEnv, where, ["name", "unlessAny"]);
-    check(typeof value.shellEnv.name === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value.shellEnv.name), where, "invalid shell variable");
+    fields(value.shellEnv, where, ["name", "unlessAny", "unlessEnv"]);
+    if (value.shellEnv.unlessEnv !== undefined) check(typeof value.shellEnv.unlessEnv === "string" &&
+      variable.test(value.shellEnv.unlessEnv), where, "invalid startup condition");
+    check(typeof value.shellEnv.name === "string" && variable.test(value.shellEnv.name), where, "invalid shell variable");
     if (value.shellEnv.unlessAny !== undefined) list(value.shellEnv.unlessAny, id, where);
   }
-  if (value.commandEnv !== undefined) list(value.commandEnv, /^[A-Za-z_][A-Za-z0-9_]*$/, where);
+  if (value.commandEnv !== undefined) list(value.commandEnv, variable, where);
   if (value.settings !== undefined) {
     fields(value.settings, where, ["commands", "aliases"]);
     check(Object.keys(value.settings).length, where, "expected setting names");
@@ -336,6 +354,16 @@ function compileScope(node: Scope, where: string, inherited: Option[] = [], dept
   }
   const shared = options.filter(o => !o.local);
   for (const [verb, child] of node.verbs) table.subcommands.set(verb, compileScope(child, `${where} ${verb}`, shared, depth + 1));
+  const names = new Set<string>();
+  if (table.shellEnv?.unlessEnv) names.add(table.shellEnv.unlessEnv);
+  if (typeof table.afterOperand === "object") names.add(table.afterOperand.dataIfSet);
+  for (const option of options) if (option.unlessEnv) names.add(option.unlessEnv);
+  for (const child of table.subcommands.values()) child.modeNames?.forEach(name => names.add(name));
+  if (names.size) table.modeNames = [...names];
+  if (table.shellEnv) names.add(table.shellEnv.name);
+  table.commandEnv?.forEach(name => names.add(name));
+  for (const child of table.subcommands.values()) child.envNames?.forEach(name => names.add(name));
+  if (names.size) table.envNames = [...names];
   return table;
 }
 

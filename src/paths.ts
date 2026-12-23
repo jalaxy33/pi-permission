@@ -202,7 +202,7 @@ function patternMatches(
 export const PROMPT_PATHS = 4;
 
 export function formatTarget(target: PathTarget): string {
-  const op = target.inferred ? "possible path" : target.unclassified ? "unknown operation" : target.op;
+  const op = target.inferred ? "possible path" : target.unclassified || !target.op ? "unknown operation" : target.op;
   const qualifier = target.unresolved ? " (unresolved)" : target.basenameOnly ? " (basename only)" : "";
   return `${op}${qualifier} ${JSON.stringify(target.path)}`;
 }

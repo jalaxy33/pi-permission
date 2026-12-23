@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import Ajv from "ajv/dist/2020";
+import { compilePrograms } from "../src/shell/programs";
 import { FIELDS } from "../src/validate";
 import { FACT_KINDS } from "../src/types";
 
@@ -48,6 +49,19 @@ describe("schema", () => {
       { role: "flag", envEffect: "unset" }, { role: "text", envEffect: "clear" },
     ]) {
       expect(validate({ programs: [{ program: "example", options: [{ names: ["-a"], ...option }] }] })).toBe(false);
+    }
+  });
+
+  test("schema and loader reject invalid option and environment conditions", () => {
+    for (const syntax of [
+      { afterOperand: { dataIfSet: "1BAD" } },
+      { runner: "shell", shellEnv: { name: "INIT", unlessEnv: "" } },
+      { options: [{ names: ["--file"], role: "read", unlessEnv: "SKIP" }] },
+      { options: [{ names: ["--mode"], role: "value", ifValue: "wide" }] },
+    ]) {
+      const programs = [{ program: "example", ...syntax }];
+      expect(validate({ programs })).toBe(false);
+      expect(() => compilePrograms(programs)).toThrow();
     }
   });
 

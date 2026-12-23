@@ -1,5 +1,5 @@
 import { parseArgs, type Args } from "./shell/argv";
-import { parseCommands, type ParsedCommand, type ScriptReader } from "./shell/commands";
+import { parseCommands, type ParsedCommand, type PathWord, type ScriptReader } from "./shell/commands";
 import { matchCommands, type ObserveMatch } from "./match";
 import {
   executionFacts, optionValueIsRead, readsFirstOperand,
@@ -67,7 +67,7 @@ function isLiteralProgram(meta: WordMeta | undefined): boolean {
 
 /** Only the matcher needs gaps for variable operands. Script and path readers
  * still need the original spellings, e.g. the file in `python "$SCRIPT"`. */
-function selectorArgs(simple: SimpleCommand, argv: string[], args: Args, index: number): Args {
+function selectorArgs(simple: SimpleCommand, argv: string[], args: Args, index: number, pathWords: PathWord[]): Args {
   const offset = simple.argv.length - argv.length;
   let words: string[] | undefined;
   for (let i = index + 1; i < argv.length; i++) {
@@ -80,7 +80,7 @@ function selectorArgs(simple: SimpleCommand, argv: string[], args: Args, index: 
     words[i] = (option?.[1] ?? "") + RUNTIME_WORD;
   }
   if (!words) return args;
-  const expanded = parseArgs(words, args.programs)!;
+  const expanded = parseArgs(words, args.programs, true, args.bound, pathWords)!;
   expanded.child = args.child;
   return expanded;
 }
@@ -169,7 +169,7 @@ export function decide(
     mergeInto(merged, decision);
   };
 
-  for (const { simple, argv, args, targets, inputs, environment } of calls) {
+  for (const { simple, argv, args, targets, inputs, environment, pathWords } of calls) {
     if (!argv) continue;
     const index = args?.programIndex ?? -1;
     const meta = index < 0 ? undefined : simple.words[simple.argv.length - argv.length + index];
@@ -178,8 +178,9 @@ export function decide(
     // An unknown parent directory does not hide a literal program basename.
     const unknownProgram = !!(meta?.glob || (meta?.expansion && (!args?.program ||
       args.program.includes("$") || isRuntimeWord(args.program))));
-    const matches = args && matchCommands(rules, args, unknownProgram, selectorArgs(simple, argv, args, index), observeMatch);
-    if (matches?.unread || (args && readsRuntimeWord(args)) || simple.redirects.some((r) => isRuntimeWord(r.target))) {
+    const matches = args && matchCommands(rules, args, unknownProgram, selectorArgs(simple, argv, args, index, pathWords), observeMatch);
+    if (matches?.unread || args?.uncertain || (args && readsRuntimeWord(args)) ||
+        simple.redirects.some((r) => isRuntimeWord(r.target))) {
       record("runtime-word", visible(argv).join(" "));
     }
     if (args && runsItsOperands(args)) record("runner-operand", visible(argv).join(" "));

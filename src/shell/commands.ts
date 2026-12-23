@@ -1,7 +1,7 @@
 /** One execution order and working directory for both the command and path checks. */
 import { homedir } from "node:os";
 import { isAbsolute, resolve, sep } from "node:path";
-import { parseArgs, type Args } from "./argv";
+import { groupState, parseArgs, programWordIndex, type Args } from "./argv";
 import { tableOf } from "./options";
 import { anyActive, type Programs } from "./programs";
 import { looksBinary, scriptHash, scriptOperandIndex, shebangProgram } from "./scripts";
@@ -180,25 +180,27 @@ function updateBindings(state: ShellState, args: Args | undefined, words: PathWo
 }
 
 /** Follow only explicitly supplied names that this program reads. Never import the host environment. */
-function bindEnvironment(call: ParsedCommand, state: ShellState, layers: ParsedCommand[], start: number) {
-  const { args, pathWords } = call;
-  if (!args || (!args.programIndex && start === layers.length && !state.exported.size)) return;
-  const source = args.scope?.shellEnv;
-  const name = source && args.scope && !anyActive(args.scope, source.unlessAny ?? [], args.flags)
-    ? source.name : undefined;
-  const keys = args.syntax?.commandEnv;
-  if (!name && !keys) return;
+function suppliedEnvironment(
+  argv: string[], programs: Programs | undefined, pathWords: PathWord[],
+  state: ShellState, layers: ParsedCommand[], start: number,
+) {
+  const index = programWordIndex(argv);
+  if (index < 0 || (!index && start === layers.length && !state.exported.size)) return;
+  const syntax = tableOf(argv[index], programs);
+  const keys = syntax?.envNames;
+  if (!keys) return;
   const values = new Map<string, PathWord>();
+  // A dynamic unset makes presence unknown. An assignment of an unknown value still sets the name.
+  const maybeUnset = { text: RUNTIME_WORD, variable: { first: 0 } };
   const inherit = (key: string) => {
     const value = state.vars.get(key);
     if (value && state.exported.has(key)) values.set(key, value);
   };
-  if (name) inherit(name);
-  keys?.forEach(inherit);
+  keys.forEach(inherit);
 
   const bind = (word: PathWord) => {
     const match = ASSIGNMENT.exec(word.text);
-    if (match && (name === match[1] || keys?.includes(match[1]))) {
+    if (match && keys.includes(match[1])) {
       values.set(match[1], pathSuffix(word, word.text.slice(match[0].length)));
     }
   };
@@ -213,15 +215,33 @@ function bindEnvironment(call: ParsedCommand, state: ShellState, layers: ParsedC
     for (const unset of outer.unsetEnv ?? []) {
       if (words[unset.index].variable) {
         // Any inherited binding may have been removed. Do not open its old path.
-        for (const key of values.keys()) values.set(key, { text: RUNTIME_WORD, variable: { first: 0 } });
+        for (const key of values.keys()) values.set(key, maybeUnset);
       } else values.delete(unset.name);
     }
     for (const j of outer.operandIndices) bind(words[j]);
   }
-  for (let i = 0; i < args.programIndex; i++) bind(pathWords[i]);
-  const input = name && values.get(name);
-  if (input && input.text) call.shellInput = input;
-  if (keys) call.environment = [...values].map(([key, value]) => `${key}=${value.text.replaceAll(RUNTIME_WORD, "$(…)")}`);
+  for (let i = 0; i < index; i++) bind(pathWords[i]);
+  const active = syntax.modeNames?.filter(key => values.has(key));
+  const bound = active?.length ? new Map(active.map(key =>
+    [key, values.get(key) === maybeUnset ? "unknown" as const : "set" as const])) : undefined;
+  return { values, bound };
+}
+
+function bindEnvironment(call: ParsedCommand, values: Map<string, PathWord>) {
+  const { args } = call;
+  if (!args) return;
+  const source = args.scope?.shellEnv;
+  const keys = args.syntax?.commandEnv;
+  const input = source && values.get(source.name);
+  const parsed = call.pathArgs?.program === args.program ? call.pathArgs : args;
+  if (input && input.text && source && parsed.scope) {
+    const binding = source.unlessEnv ? parsed.bound?.get(source.unlessEnv) : undefined;
+    const skip = groupState(parsed.scope, source.unlessAny, parsed.flags, parsed.uncertainFlags, binding);
+    if (skip === "unknown") parsed.uncertain = true;
+    else if (!skip) call.shellInput = input;
+  }
+  if (keys) call.environment = [...values].filter(([key]) => keys.includes(key))
+    .map(([key, value]) => `${key}=${value.text.replaceAll(RUNTIME_WORD, "$(…)")}`);
 }
 
 function parseCommand(
@@ -230,6 +250,7 @@ function parseCommand(
 ): ParsedCommand {
   const { vars } = state;
   const layerStart = layers.length;
+  const words = simple.argv.map((word, i) => pathWord(word, simple.words[i], vars));
   const wrappers: { start: number; end: number; outer: Args }[] = [];
   function parseInvocation(tokens: string[]) {
     let inShell = true;
@@ -238,13 +259,11 @@ function parseCommand(
       if (tokens === simple.argv) wrappers.push({ start, end, outer });
       inShell = inShell && !!outer.syntax?.builtin;
     });
-    return { argv, inShell, args: argv && parseArgs(argv, programs, inShell) };
+    return { argv, inShell };
   }
   const invocation = parseInvocation(simple.argv);
-  const { argv, args, inShell } = invocation;
-  const words = simple.argv.map((word, i) => pathWord(word, simple.words[i], vars));
+  const { argv, inShell } = invocation;
   const redirects = simple.redirects.map(({ op, target, meta }) => ({ op, word: pathWord(target, meta, vars) }));
-  if (argv && inShell) updateBindings(state, args, words, words.length - argv.length);
   const changed = words.some((word, i) => word.text !== simple.argv[i]);
   let entryCwd = cwd;
   for (const { start, end, outer } of wrappers) {
@@ -261,12 +280,15 @@ function parseCommand(
     });
     entryCwd = bases?.at(-1) ?? entryCwd;
   }
-  const { argv: pathArgv, args: pathArgs } = changed ? parseInvocation(words.map(word => word.text)) : invocation;
-  const offset = words.length - (pathArgv?.length ?? 0);
-  const pathWords = offset ? words.slice(offset) : words;
+  const lookup = changed ? parseInvocation(words.map(word => word.text)) : invocation;
+  const pathWords = lookup.argv && lookup.argv.length !== words.length ? words.slice(words.length - lookup.argv.length) : words;
+  const env = argv && suppliedEnvironment(argv, programs, pathWords, state, layers, layerStart);
+  const args = argv && parseArgs(argv, programs, inShell, env?.bound, pathWords);
+  if (argv && inShell) updateBindings(state, args, words, words.length - argv.length);
+  const pathArgs = changed && lookup.argv ? parseArgs(lookup.argv, programs, lookup.inShell, env?.bound, pathWords) : args;
   const bases = pathArgs && directoryBases(pathArgs, pathWords, entryCwd);
   const call = { simple, cwd, argv, args, entryCwd, pathWords, pathArgs, bases, redirects, inputs: [] };
-  bindEnvironment(call, state, layers, layerStart);
+  if (env) bindEnvironment(call, env.values);
   return call;
 }
 
@@ -295,6 +317,7 @@ function followScripts(
   // Resolve a known script name without replacing the literal command used by rules.
   const resolved = call.pathArgs?.program === args.program ? call.pathArgs : undefined;
   const parsed = resolved ?? args;
+  args.uncertain = parsed.uncertain;
   const { programIndex, files, scope } = parsed;
   const words = parsed.argv.slice(programIndex);
   const program = words[0].replaceAll(RUNTIME_WORD, "$(…)");

@@ -37,7 +37,7 @@ function nameStart(value: string): number {
 }
 
 /** A path by grammar, so no "looks like a path" guess is needed. */
-function resolveTarget(word: PathWord, op: PathOp, cwd: PathWord, alwaysPath: boolean): PathTarget[] {
+function resolveTarget(word: PathWord, op: PathOp | undefined, cwd: PathWord, alwaysPath: boolean): PathTarget[] {
   const { text: value, pattern } = word;
   if (!value) return [];
   if (!alwaysPath && isRuntimeWord(value) && !looksLikePath(value)) return [];
@@ -61,7 +61,7 @@ function resolveTarget(word: PathWord, op: PathOp, cwd: PathWord, alwaysPath: bo
       if (!pattern && literal && isRuntimeWord(basename)) target.nameParts = basename.split(RUNTIME_WORD);
     }
     // Only the directory before the first expansion can be resolved on disk.
-    const full = op === "read" ? undefined : absoluteWord(cwd, word);
+    const full = !op || op === "read" ? undefined : absoluteWord(cwd, word);
     if (full?.variable) {
       const cut = nameStart(full.text.slice(0, full.variable.first));
       target.prefix = { directory: full.text.slice(0, cut), rest: full.text.slice(cut).replaceAll(RUNTIME_WORD, "$(…)") };
@@ -74,7 +74,7 @@ function resolveTarget(word: PathWord, op: PathOp, cwd: PathWord, alwaysPath: bo
     if (matches.length || !alwaysPath) return matches.map((path) => ({ path, op }));
     // An unmatched pattern may be passed literally. Do not resolve an invented match.
     const target: PathTarget = { path: value, op, unresolved: true, unresolvedBy: "glob" };
-    if (op !== "read") {
+    if (op && op !== "read") {
       const cut = nameStart(value.slice(0, value.search(/[*?\[]/)));
       target.prefix = { directory: resolve(cwd.text, value.slice(0, cut)), rest: value.slice(cut) };
     }
@@ -127,7 +127,7 @@ function targetsOf(call: ParsedCommand): PathTarget[] {
     resolveTarget(word, op === "<" ? "read" : "write", cwd, true)
   );
   if (!args) return targets;
-  const add = (word: PathWord, op: PathOp, alwaysPath = false, index?: number, initial = false) => {
+  const add = (word: PathWord, op: PathOp | undefined, alwaysPath = false, index?: number, initial = false) => {
     const entry = call.entryCwd ?? cwd;
     const base = initial || index === undefined ? entry : call.bases?.[index] ?? entry;
     for (const target of resolveTarget(word, op, base, alwaysPath)) {
@@ -139,7 +139,8 @@ function targetsOf(call: ParsedCommand): PathTarget[] {
   for (const { path, role, index, initial, modulePath } of args.files) {
     const word = pathSuffix(pathWords[index], path);
     if (!modulePath) {
-      add(word, role === "write" ? "write" : "read", true, index, initial);
+      const op = role === "script" || role === "shell" ? "read" : role;
+      add(word, op === "unknown" ? undefined : op, true, index, initial);
       continue;
     }
     for (const file of moduleFiles(pathWords[index], word, modulePath, cwd)) add(file, "read", true, index);
@@ -183,6 +184,8 @@ function targetsOf(call: ParsedCommand): PathTarget[] {
     }
     return targets;
   }
+  // Unresolved plans have already bound the operands that are definitely files.
+  if (args.scope?.operands) return targets;
   for (const index of args.operandIndices.slice(args.operandStart)) add(pathWords[index], "read", false, index);
   return targets;
 }

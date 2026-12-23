@@ -74,6 +74,7 @@
     }
   },
   "$defs": {
+    "variableName": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
     "programDeclaration": {
       "type": "object",
       "additionalProperties": false,
@@ -127,7 +128,7 @@
         },
         "commandEnv": {
           "type": "array",
-          "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+          "items": {"$ref": "#/$defs/variableName"},
           "minItems": 1,
           "uniqueItems": true
         },
@@ -157,12 +158,21 @@
           "items": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"}
         },
         "operands": {"type": "array", "items": {"$ref": "#/$defs/programOperands"}, "minItems": 1, "uniqueItems": true},
-        "afterOperand": {"enum": ["data", "forward"]},
+        "afterOperand": {
+          "oneOf": [
+            {"enum": ["data", "forward"]},
+            {
+              "type": "object", "additionalProperties": false, "required": ["dataIfSet"],
+              "properties": {"dataIfSet": {"$ref": "#/$defs/variableName"}}
+            }
+          ]
+        },
         "dashOperands": {"type": "string", "pattern": "^[^\\s\\\\-]+$"},
         "shellEnv": {
           "type": "object", "additionalProperties": false, "required": ["name"],
           "properties": {
-            "name": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+            "name": {"$ref": "#/$defs/variableName"},
+            "unlessEnv": {"$ref": "#/$defs/variableName"},
             "unlessAny": {"$ref": "#/$defs/programOperands/properties/ifAny"}
           }
         },
@@ -321,6 +331,8 @@
         "local": {"const": true, "description": "Use this option only at the declared command depth, not in its subcommands."},
         "attached": {"const": true},
         "optional": {"const": true, "description": "A value may be attached or supplied with =. Never consume the following argument."},
+        "unlessEnv": {"$ref": "#/$defs/variableName"},
+        "ifValue": {"type": "string", "pattern": "^\\S+$"},
         "equivalent": {
           "const": true,
           "description": "Explicitly give the spellings the same effective switch state. Grouping spellings alone shares only their parsing."
@@ -344,10 +356,19 @@
       "required": ["names", "role"],
       "allOf": [
         {
-          "if": {
-            "anyOf": [{"required": ["equivalent"]}, {"required": ["boolean"]}, {"required": ["sets"]}, {"required": ["clears"]}]
+          "if": {"anyOf": [{"required": ["equivalent"]}, {"required": ["boolean"]}]},
+          "then": {"properties": {"role": {"const": "flag"}}}
+        },
+        {
+          "if": {"required": ["ifValue"]},
+          "then": {
+            "properties": {"role": {"const": "value"}},
+            "oneOf": [{"required": ["sets"]}, {"required": ["clears"]}]
           },
-          "then": {"properties": {"role": {"enum": ["flag"]}}}
+          "else": {
+            "if": {"anyOf": [{"required": ["sets"]}, {"required": ["clears"]}]},
+            "then": {"properties": {"role": {"const": "flag"}}}
+          }
         },
         {"if": {"properties": {"names": {"contains": {"const": "-"}}}}, "then": {"properties": {"role": {"const": "flag"}}}},
         {"if": {"required": ["entry"]}, "then": {"properties": {"role": {"enum": ["inline", "module", "flag"]}}}},
@@ -357,6 +378,7 @@
         {"if": {"properties": {"envEffect": {"const": "unset"}}, "required": ["envEffect"]}, "then": {"properties": {"role": {"const": "text"}}, "not": {"required": ["optional"]}}},
         {"if": {"required": ["enabledValues"]}, "then": {"required": ["boolean"]}},
         {"if": {"required": ["optional"]}, "then": {"properties": {"role": {"enum": ["text"]}}, "required": ["attached"]}},
+        {"if": {"required": ["unlessEnv"]}, "then": {"properties": {"role": {"const": "shell"}}}},
         {"if": {"required": ["attached"]}, "then": {"not": {"properties": {"role": {"enum": ["flag"]}}}}},
         {"if": {"required": ["boolean"]}, "then": {"not": {"anyOf": [{"required": ["sets"]}, {"required": ["clears"]}]}}},
         {"not": {"required": ["sets", "clears"]}},

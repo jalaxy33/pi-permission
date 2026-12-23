@@ -5,9 +5,19 @@ import { anyActive, type FileRole, type OperandPlan, type OptionTable, type Prog
 import { normalizeProgram } from "./program";
 import { ASSIGNMENT, isRuntimeWord, RUNTIME_WORD } from "./tokenize";
 
+type Binding = "set" | "unknown";
+type ArgumentWords = readonly { text: string; variable?: { first: number } }[];
+
 export interface Args {
   program: string;
   programs?: Programs;
+  /** Explicit environment switches, also needed when matching expanded words. */
+  bound?: ReadonlyMap<string, Binding>;
+  /** A source or argument boundary depends on an unresolved word. */
+  uncertain?: boolean;
+  /** Switches whose final state depends on a value, not just their spelling. */
+  uncertainFlags?: Set<string>;
+  uncertainLeadingFlags?: ReadonlySet<string>;
   syntax?: OptionTable;
   /** The forwarded tail is not parsed as the wrapper's own options. */
   child?: { words: readonly string[]; start: number };
@@ -30,7 +40,7 @@ export interface Args {
   operandIndices: number[];
   /** Leading positionals, ending at a separator or with the first unknown word. */
   prefix: string[];
-  files: { path: string; role: FileRole; index: number; initial?: boolean; modulePath?: "path" | "url" }[];
+  files: { path: string; role: FileRole | "delete" | "unknown"; index: number; initial?: boolean; modulePath?: "path" | "url" }[];
   /** Values written as flag=value whose role is unknown. */
   unclassifiedValues: { value: string; index: number }[];
   /** Flags whose values the shell builds, not unknown positional words. */
@@ -71,17 +81,24 @@ function setFlag(flags: Set<string>, name: string, enabled = true) {
   }
 }
 
-function applyFlag(table: OptionTable | undefined, name: string, flags: Set<string>) {
-  setFlag(flags, name);
+function applyFlag(
+  table: OptionTable | undefined, name: string, flags: Set<string>, pending?: Set<string>, value?: string,
+) {
   const spec = table?.options.get(name);
-  if (!table || !spec) return;
-  if (spec.equivalent) for (const alias of spec.names) setFlag(flags, alias);
+  for (const spelling of spec?.equivalent ? spec.names : [name]) {
+    setFlag(flags, spelling);
+    if (pending) setFlag(pending, spelling, false);
+  }
+  if (!table || !spec || (spec.ifValue && value !== spec.ifValue)) return;
   for (const key of spec.sets ?? spec.clears ?? []) {
-    for (const target of table.groups.get(key)!.names) setFlag(flags, target, !!spec.sets);
+    for (const target of table.groups.get(key)!.names) {
+      setFlag(flags, target, !!spec.sets);
+      if (pending) setFlag(pending, target, false);
+    }
   }
 }
 
-function readSwitch(table: OptionTable, token: string, flags: Set<string>): boolean {
+function readSwitch(table: OptionTable, token: string, flags: Set<string>, pending?: Set<string>): boolean {
   const equals = token.indexOf("=");
   const name = equals < 0 ? token : token.slice(0, equals);
   const spec = table.options.get(name);
@@ -91,9 +108,19 @@ function readSwitch(table: OptionTable, token: string, flags: Set<string>): bool
   for (const alias of spec.equivalent ? spec.names : [name]) {
     for (const flag of flags) if (flag.startsWith(alias + "=")) flags.delete(flag);
     setFlag(flags, alias, enabled);
+    if (pending) setFlag(pending, alias, false);
   }
   if (equals >= 0) flags.add(token);
   return true;
+}
+
+/** One certain condition settles a disjunction, even if another is unresolved. */
+export function groupState(
+  table: OptionTable, names: string[] | undefined, flags: Set<string>, pending?: Set<string>, binding?: Binding,
+): boolean | "unknown" {
+  if (binding === "set" || (names && anyActive(table, names, flags))) return true;
+  if (binding === "unknown" || (names && pending && anyActive(table, names, pending))) return "unknown";
+  return false;
 }
 
 /** Options before a verb may have values, but no operand may follow the verb. */
@@ -103,9 +130,55 @@ export function onlyFlag(args: Args, verbLength: number): string | undefined {
     : undefined;
 }
 
+function operandRole(plan: OperandPlan, i: number, count: number, word: string) {
+  const skip = plan.skip ?? 0;
+  if (i < skip || word === plan.stream) return;
+  if (i === skip && plan.first) return plan.first;
+  return plan.last && count - skip > 1 && i === count - 1 ? plan.last : plan.rest;
+}
+
+// Stop at the first certain match. Earlier unresolved conditions are not false.
+function operandPlan(
+  scope: OptionTable, flags: Set<string>, pending: Set<string> | undefined,
+  argv: string[], indices: number[], start: number, files: Args["files"],
+): OperandPlan | undefined {
+  const alternatives: OperandPlan[] = [];
+  for (const plan of scope.operands ?? []) {
+    const active = !plan.ifAny || groupState(scope, plan.ifAny, flags, pending);
+    if (!active) continue;
+    const write = groupState(scope, plan.writeIfAny, flags, pending);
+    // A conditional write can change the rest but not a fixed final destination.
+    if (write !== true) alternatives.push(plan);
+    if (write !== false) alternatives.push({ ...plan, rest: "write" });
+    if (active === true) break;
+  }
+  const [first] = alternatives;
+  if (alternatives.length === 1) return first;
+
+  // Compare only the supplied operands. Retain a path if every applicable plan names it.
+  const count = indices.length - start;
+  const shared: Args["files"] = [];
+  let differs = alternatives.some(p => p.fact !== first.fact || p.filesByKey !== first.filesByKey);
+  for (let i = 0; i < count; i++) {
+    const index = indices[start + i];
+    const path = argv[index];
+    const roles = alternatives.map(p => operandRole(p, i, count, path));
+    const role = roles[0];
+    const same = roles.every(r => r === role);
+    if (!same) differs = true;
+    if (roles.every(r => r === "read" || r === "write" || r === "delete")) {
+      shared.push({ index, path, role: same ? roles[0] : "unknown" });
+    }
+  }
+  if (!differs) return first;
+  for (const file of shared) files.push(file);
+}
+
 const NO_FLAGS: ReadonlySet<string> = new Set();
 
-export function parseArgs(argv: string[], programs?: Programs, inShell = true): Args | undefined {
+export function parseArgs(
+  argv: string[], programs?: Programs, inShell = true, bound?: ReadonlyMap<string, Binding>, words?: ArgumentWords,
+): Args | undefined {
   const programIndex = programWordIndex(argv);
   if (programIndex === -1) return undefined;
   const program = normalizeProgram(argv[programIndex]);
@@ -136,6 +209,10 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
   let leadingFlags: ReadonlySet<string> | undefined;
   let couldBeFlag = false;
   let entry = false;
+  let uncertain: boolean | undefined;
+  let uncertainFlags: Set<string> | undefined;
+  let uncertainLeadingFlags: ReadonlySet<string> | undefined;
+  let flagsBeforeBoundary: ReadonlySet<string> | undefined;
   let scriptStream: Args["scriptStream"];
   const declared = tableOf(argv[programIndex], programs);
   const syntax = declared?.builtin && (!inShell || argv[programIndex] !== program) ? undefined : declared;
@@ -146,15 +223,21 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
   // Operand boundaries depend on the word's role, not whether its value is known.
   const enterOperands = () => {
     subcommands = undefined;
-    if (table?.afterOperand === "data") afterDoubleDash = true;
-    if (table?.afterOperand === "forward") forwarding = true;
+    const mode = table?.afterOperand;
+    const binding = typeof mode === "object" && bound?.get(mode.dataIfSet);
+    if (mode === "data" || binding === "set") afterDoubleDash = true;
+    if (binding === "unknown") flagsBeforeBoundary ??= flags.size ? new Set(flags) : NO_FLAGS;
+    if (mode === "forward") forwarding = true;
   };
 
   for (let i = programIndex + 1; i < argv.length; i++) {
     const token = argv[i] as string;
+    if (flagsBeforeBoundary && !afterDoubleDash && token.length > 1 &&
+        (token.startsWith("-") || (token.startsWith("+") && table?.options.has(token)))) uncertain = true;
     // Preserve the prefix only if a later option could change the set.
     if (!leadingFlags && (token === "--" || (operandIndices.length && (token[0] === "-" || token[0] === "+")))) {
       leadingFlags = flags.size ? new Set(flags) : NO_FLAGS;
+      if (uncertainFlags?.size) uncertainLeadingFlags = new Set(uncertainFlags);
     }
     // A dynamic value is still bound to a known option, not a new operand.
     // A boolean switch, however, is unknown until we know its value.
@@ -176,7 +259,7 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
     }
     // A declared lone dash can select a mode even after the end of options.
     if (token === "-" && table?.options.has("-") && operandIndices.length === verbOffset + table.depth) {
-      applyFlag(table, token, flags);
+      applyFlag(table, token, flags, uncertainFlags);
       continue;
     }
     if (afterDoubleDash || (token === "-" && table?.operands)) {
@@ -208,7 +291,7 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
         continue;
       }
       const expanded = expandOption(table, token);
-      if (table && readSwitch(table, expanded, flags)) continue;
+      if (table && readSwitch(table, expanded, flags, uncertainFlags)) continue;
       const option = attached ?? readOption(table, expanded);
       const spec = table?.options.get(option?.flag ?? expanded);
       if (!spec || spec.role === "value" || (spec.role === "module" && !spec.modulePath)) {
@@ -217,12 +300,27 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
       }
       const cluster = !spec && !option && /^-[A-Za-z0-9]+$/.test(token);
       if (cluster) flags.add(token);
-      else applyFlag(table, expanded, flags);
+      else applyFlag(table, expanded, flags, uncertainFlags);
       if (expanded !== token) setFlag(flags, token);
       if (option) {
         setFlag(flags, option.flag);
-        for (const letter of option.letters) applyFlag(table, letter, flags);
+        for (const letter of option.letters) applyFlag(table, letter, flags, uncertainFlags);
         const value = option.takesWord ? argv[++i] : option.inline;
+        const word = words?.[i];
+        if (table && spec?.ifValue && value !== undefined) {
+          // Use the same explicit bindings as file checks, without rewriting the rule's argv.
+          const setting = word ? word.text.slice(argv[i].length - value.length) : value;
+          if (word?.variable || isRuntimeWord(setting)) {
+            // Unknown values only matter if applying the effect could change the switch.
+            for (const key of spec.sets ?? spec.clears ?? []) {
+              for (const name of table.groups.get(key)!.names) {
+                if (flags.has(name) === !!spec.sets) continue;
+                setFlag(uncertainFlags ??= new Set(), name);
+                setFlag(flags, name, false);
+              }
+            }
+          } else if (setting === spec.ifValue) applyFlag(table, option.flag, flags, uncertainFlags, setting);
+        }
         const role = spec?.role;
         if (value !== undefined && (spec?.entry ?? (role === "inline" || role === "shell-code"))) {
           entry = true;
@@ -248,13 +346,15 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
           }
         }
         if (value !== undefined && isRuntimeWord(value)) {
-          if (role === "module") code.push({ role, text: value.replaceAll(RUNTIME_WORD, "$(…)"), index: i });
+          if (role === "module") {
+            code.push({ role, text: value.replaceAll(RUNTIME_WORD, "$(…)"), index: i });
+          }
           dynamic.push(i);
           runtimeOptions.push(option.flag);
         }
         continue;
       }
-      if (cluster) for (const letter of token.slice(1)) applyFlag(table, `-${letter}`, flags);
+      if (cluster) for (const letter of token.slice(1)) applyFlag(table, `-${letter}`, flags, uncertainFlags);
       continue;
     }
     lastOperand = i;
@@ -271,18 +371,38 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
     }
   }
 
+  // If the suffix was data, it could neither set nor clear a switch. Only unchanged states are certain.
+  if (flagsBeforeBoundary) {
+    for (const flag of flags) {
+      if (flagsBeforeBoundary.has(flag)) continue;
+      (uncertainFlags ??= new Set()).add(flag);
+      flags.delete(flag);
+    }
+    for (const flag of flagsBeforeBoundary) {
+      if (!flags.has(flag)) (uncertainFlags ??= new Set()).add(flag);
+    }
+  }
+
   // A mode switch may follow its file. Resolve conditions in the option's original scope.
   for (const { table, flag, path, role, index } of fileOptions) {
     const spec = table.options.get(flag)!;
     if (spec.repeat === "last" && lastFile?.get(spec) !== index) continue;
-    if (spec.ifAny && !anyActive(table, spec.ifAny, flags)) continue;
-    if (spec.unlessAny && anyActive(table, spec.unlessAny, flags)) continue;
+    const required = groupState(table, spec.ifAny, flags, uncertainFlags);
+    const binding = spec.unlessEnv ? bound?.get(spec.unlessEnv) : undefined;
+    const excluded = groupState(table, spec.unlessAny, flags, uncertainFlags, binding);
+    if ((spec.ifAny && !required) || excluded === true) continue;
+    if (required === "unknown" || excluded === "unknown") {
+      uncertain = true;
+      continue;
+    }
     if (spec.stream === path) {
       if (role === "script" || role === "shell") scriptStream = role;
       continue;
     }
-    const write = spec.writeIfAny && anyActive(table, spec.writeIfAny, flags);
-    files.push({ path, role: write ? "write" : role, index, initial: spec.base === "initial" });
+    const write = groupState(table, spec.writeIfAny, flags, uncertainFlags);
+    if (write === "unknown") uncertain = true;
+    const fileRole = write === "unknown" ? "unknown" : write ? "write" : role;
+    files.push({ path, role: fileRole, index, initial: spec.base === "initial" });
   }
   const scope = table;
   if (scope?.runner && !entry) {
@@ -295,11 +415,13 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
     }
   }
   const operandStart = verbOffset + (scope?.depth ?? 0);
-  let plan = scope?.operands?.find(p => !p.ifAny || anyActive(scope, p.ifAny, flags));
+  const plan = scope?.operands
+    ? operandPlan(scope, flags, uncertainFlags, argv, operandIndices, operandStart, files) : undefined;
+  const unknownPlan = scope?.operands && !plan;
+  if (unknownPlan) uncertain = true;
   const start = operandStart + (plan?.skip ?? 0);
-  const firstOperand = operandIndices[start];
-  if (scope && plan) {
-    if (plan.writeIfAny && anyActive(scope, plan.writeIfAny, flags)) plan = { ...plan, rest: "write" };
+  const firstOperand = unknownPlan ? undefined : operandIndices[start];
+  if (plan) {
     if (firstOperand !== undefined && !isRuntimeWord(argv[firstOperand]) &&
       (plan.first === "inline" || plan.first === "shell-code")) {
       code.push({ role: plan.first, text: argv[firstOperand], index: firstOperand });
@@ -314,6 +436,10 @@ export function parseArgs(argv: string[], programs?: Programs, inShell = true): 
   return {
     program,
     programs,
+    bound,
+    uncertain,
+    uncertainFlags,
+    uncertainLeadingFlags: leadingFlags ? uncertainLeadingFlags : uncertainFlags,
     plan,
     directories,
     settings,

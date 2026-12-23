@@ -104,9 +104,12 @@ export function matchRule(rule: CompiledRule, args: Args): MatchResult {
   if (prefix === "noMatch" || rule.unlessFlag?.some(hasFlag)) return "noMatch";
   if (rule.unlessLeadingFlag?.some(flag => args.leadingFlags.has(flag) && args.flags.has(flag))) return "noMatch";
 
-  // An option's unknown value cannot supply a positional or a new flag.
+  // An unresolved option value can change a declared switch, not supply a positional.
   const missingOperand = args.dynamic.length > args.runtimeOptions.length;
-  let unknown = prefix === "unknown";
+  let unknown = prefix === "unknown" || !!rule.unlessFlag?.some(flag => args.uncertainFlags?.has(flag)) ||
+    !!rule.unlessLeadingFlag?.some(flag =>
+      (args.uncertainLeadingFlags?.has(flag) && (args.flags.has(flag) || args.uncertainFlags?.has(flag))) ||
+      (args.leadingFlags.has(flag) && args.uncertainFlags?.has(flag)));
   if (rule.firstArg) {
     const first = args.prefix[0];
     if (first === RUNTIME_WORD || args.firstArgUnknown) unknown = true;
@@ -117,7 +120,7 @@ export function matchRule(rule: CompiledRule, args: Args): MatchResult {
     unknown = true;
   }
   const possibleFlag = (flag: string) =>
-    args.couldBeFlag || args.runtimeOptions.some((name) => flag === name || flag.startsWith(`${name}=`));
+    args.uncertainFlags?.has(flag) || args.couldBeFlag || args.runtimeOptions.some((name) => flag === name || flag.startsWith(`${name}=`));
   if (rule.anyFlag && !rule.anyFlag.some(hasFlag)) {
     if (!rule.anyFlag.some(possibleFlag)) return "noMatch";
     unknown = true;

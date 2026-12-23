@@ -176,10 +176,10 @@ function decidePaths(
     trace?.({
       where: "paths", action: fallback, source: { kind: "default", scope: "paths" }, subject: path,
       ...((!command || !config.enabled.commands || fallback === "deny") &&
-        (target.unresolved || target.basenameOnly) && { targets: [target] }),
+        (target.unresolved || target.basenameOnly || !target.op) && { targets: [target] }),
     });
     if (fallback === "allow") continue;
-    const reason = `no path rule allows ${target.op} ${path}`;
+    const reason = `no path rule allows ${target.op ?? "an unknown operation on"} ${path}`;
     if (fallback === "deny") {
       deniedReason ??= `pi-permission: ${reason}`;
       continue;
@@ -277,7 +277,7 @@ export function evaluate(
 
   const outside: PathAsk[] = [];
   for (const target of config.outside.mode === "allow" ? [] : targets.paths) {
-    if (target.op === "read" || ((target.basenameOnly || target.unresolved) && !target.prefix)) continue;
+    if (!target.op || target.op === "read" || ((target.basenameOnly || target.unresolved) && !target.prefix)) continue;
     const path = resolvePath(target.prefix?.directory ?? target.path);
     const hit = checkOutside(config.outside, path, target.op, target.prefix?.rest);
     if (!hit) continue;

@@ -18,7 +18,7 @@ export interface CommandExamples extends Examples<string> {
 }
 
 export type FactExample = string | { tool: "powershell"; command: string };
-export type PathExample = Pick<PathTarget, "op" | "path">;
+export type PathExample = { op: PathOp; path: string };
 
 interface Declaration<Condition, Cases, A extends Action = Action> {
   id: string;
@@ -247,7 +247,8 @@ export type PathOp = "read" | "write" | "delete";
 
 export interface PathTarget {
   path: string;
-  op: PathOp;
+  /** The file is certain even when a runtime switch determines its operation. */
+  op: PathOp | undefined;
   /** Set when only the literal basename is known (e.g. `${HOME}/.env`). */
   basenameOnly?: boolean;
   /** A variable write can still start in a known directory outside the workspace. */
