@@ -35,7 +35,7 @@ describe("explain explains the decision it reports", () => {
   test("the CLI passes a file tool's path, not a shell command", () => {
     const result = Bun.spawnSync([
       process.execPath, join(import.meta.dirname, "..", "src", "explain.ts"),
-      "--json", "--home", item.home, "--cwd", item.project, "--tool", "read", "--", "@report #1.txt",
+      "--json", "--home", item.home, "--cwd", item.project, "--tool", "read", "--", "./report #1.txt",
     ]);
     expect(result.exitCode, result.stderr.toString()).toBe(0);
     expect(JSON.parse(result.stdout.toString()).trace).toMatchObject([

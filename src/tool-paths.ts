@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { VERSION } from "@earendil-works/pi-coding-agent";
+import { existsSync, lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,27 +33,67 @@ function expandPath(path: string): string | undefined {
   }
 }
 
-// Only read tries alternate spellings, in this order, even on non-macOS hosts.
-function selectReadPath(path: string): string {
-  const nfd = path.normalize("NFD");
-  const alternatives = new Set([
-    path.replace(/ (AM|PM)\./gi, "\u202f$1."),
+// Pi 1.11 changed both the interpretation of tool arguments and which tools
+// look up alternate spellings. The extension runs against the host's SDK.
+const [major, minor] = VERSION.split(".").map(Number);
+const legacy = major < 1 || (major === 1 && minor < 11);
+const unicodeSpaces = /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g;
+
+function variants(name: string): string[] {
+  const nfd = name.normalize("NFD");
+  return [
+    name,
+    name.replace(/ (AM|PM)\./gi, "\u202f$1."),
     nfd,
-    path.replaceAll("'", "\u2019"),
+    name.replaceAll("'", "\u2019"),
     nfd.replaceAll("'", "\u2019"),
-  ]);
-  alternatives.delete(path);
-  if (alternatives.size && !existsSync(path)) {
-    for (const candidate of alternatives) if (existsSync(candidate)) return candidate;
+  ];
+}
+
+function resolveToCwd(name: string, cwd: string): string | undefined {
+  const path = expandPath(name);
+  if (path === undefined) return undefined;
+  const base = isAbsolute(path) ? "" : expandPath(cwd);
+  return base === undefined ? undefined : resolve(base, path);
+}
+
+function hasEntry(path: string): boolean {
+  // A dangling link or an inaccessible entry stops Pi's lookup too.
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
   }
-  return path;
 }
 
 export function resolveToolPath(tool: string, raw: string, cwd: string): string | undefined {
-  const path = expandPath(raw.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ").replace(/^@/, ""));
-  if (path === undefined) return undefined;
-  const base = isAbsolute(path) ? "" : expandPath(cwd);
-  if (base === undefined) return undefined;
-  const absolute = resolve(base, path);
-  return tool === "read" ? selectReadPath(absolute) : absolute;
+  if (legacy) {
+    // Before 1.11 only read tried variants, and it varied the whole resolved path.
+    const path = resolveToCwd(raw.replace(unicodeSpaces, " ").replace(/^@/, ""), cwd);
+    if (path === undefined || tool !== "read") return path;
+    const candidates = new Set(variants(path));
+    if (candidates.size > 1) {
+      for (const candidate of candidates) if (existsSync(candidate)) return candidate;
+    }
+    return path;
+  }
+
+  const absolute = resolveToCwd(raw, cwd);
+  if (absolute === undefined || tool === "write") return absolute;
+
+  // Vary the supplied name, not the cwd or expanded home. File URLs name
+  // absolute paths and their variants apply to the decoded spelling.
+  const spelling = raw.startsWith("file://") ? absolute : raw;
+  const candidates = new Set(variants(spelling));
+  const plain = spelling.replace(unicodeSpaces, " ");
+  if (plain !== spelling) {
+    for (const variant of variants(plain)) candidates.add(variant);
+  }
+  if (candidates.size === 1) return absolute;
+  for (const candidate of candidates) {
+    const path = candidate === spelling ? absolute : resolveToCwd(candidate, cwd);
+    if (path !== undefined && hasEntry(path)) return path;
+  }
+  return absolute;
 }

@@ -32,16 +32,27 @@ test("a Pi file rule does not rename a literal Bash operand or survive removal",
   expect(evaluate(base, "read", { path: report }, project).kind).toBe("allow");
 });
 
-for (const [tool, path, spelling, op] of [
-  ["read", "@report #1.txt", "@ prefix", "read"],
-  ["write", "report\u00a0#1.txt", "non-breaking space", "write"],
-  ["edit", pathToFileURL(report).href, "file URL", "write"],
-]) {
-  test(`${tool} checks and names Pi's target (${spelling})`, () => {
-    const decision = evaluate(review, tool, { path }, project);
-    expect(decision).toMatchObject({ kind: "prompt", label: `${op} ${report}` });
-  });
-}
+test("edit checks and names the decoded file URL", () => {
+  const decision = evaluate(review, "edit", { path: pathToFileURL(report).href }, project);
+  expect(decision).toMatchObject({ kind: "prompt", label: `write ${report}` });
+});
+
+test("write checks the spelling Pi creates, even when a plain-space name exists", async () => {
+  const { createWriteTool } = await import("@earendil-works/pi-coding-agent");
+  let selected = "";
+  const write = createWriteTool(project, { operations: {
+    mkdir: async () => {},
+    writeFile: async (path) => { selected = path; },
+  } });
+  for (const path of ["@report #1.txt", "report\u00a0#1.txt"]) {
+    selected = "";
+    await write.execute("fixture", { path, content: "demo" });
+    expect(selected).not.toBe("");
+    const paths = compilePathRules([{ id: "target", action: "ask", patterns: [selected] }]).rules;
+    const decision = evaluate({ ...base, paths }, "write", { path }, project);
+    expect(decision, path).toMatchObject({ kind: "prompt", label: `write ${selected}` });
+  }
+});
 
 if (process.platform !== "win32") {
   test("a trailing space distinguishes POSIX file names", () => {

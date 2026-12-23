@@ -151,7 +151,7 @@ The gate checks nested Bash commands, recognizable wrappers and readable shell s
 
 **Links:** Rules check both the written name and the destination. Workspace patterns require both to be inside. For `ask` and `deny`, an exception covers only the matching name: `.env.example` pointing to `.env` is still protected. For `allow`, an exception on either name cancels the grant.
 
-**Pi file tools:** `read`, `write`, `edit`, `ls`, `find` and `grep` use Pi's path conventions, including `@` and `file://`. Only `read` tries alternate spellings. Omitting a directory for `ls`, `find` or `grep` selects the working directory.
+**Pi file tools:** Paths follow the host Pi version, including `file://` URLs. Pi 1.11 preserves a leading `@` and Unicode spaces. `write` uses the path as given; `read`, `edit`, `ls`, `find` and `grep` try alternate spellings if the entry is missing. Pi 1.10 strips a leading `@`, converts Unicode spaces to ordinary spaces and only tries alternate spellings for `read`. Omitting a directory for `ls`, `find` or `grep` selects the working directory.
 
 **Bash:** Paths follow `cd`, `pushd`, local assignments and quoting. `cat '$X'` reads a literal name. In `cat "$DIR/notes.txt"`, only the basename is known. For `touch "../$OUT"`, the workspace check can still resolve the parent directory.
 

@@ -1,5 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { win32 } from "node:path";
+// Load the host SDK before replacing the platform and filesystem.
+import "@earendil-works/pi-coding-agent";
 
 import type { ResolvedConfig } from "../../src/types";
 
