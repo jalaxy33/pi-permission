@@ -85,7 +85,7 @@ describe("composition", () => {
     const config = item.load();
     expect(config.warnings).toEqual([]);
     expect(ids(config.commands.ask)).toContain("git-push");
-    expect(ids(config.commands.ask)).toContain("rm-recursive");
+    expect(ids(config.commands.ask)).not.toContain("rm-recursive");
     expect(ids(config.commands.ask)).not.toContain("git-commit");
   });
 
@@ -101,6 +101,7 @@ describe("composition", () => {
     const item = project();
     item.config({ preset: "paranoid" });
     const config = item.load();
+    expect(ids(config.commands.ask)).toContain("rm-recursive");
     expect(ids(config.commands.ask)).toContain("git-commit");
     expect(ids(config.commands.ask)).toContain("git-merge");
     // Staging and committing are separate checkpoints, each approved per line.
@@ -109,12 +110,12 @@ describe("composition", () => {
 
   test("a preset entry can drop a ruleset", () => {
     const item = project();
-    item.config({ preset: { id: "cautious", remove: ["bulk-delete"] } });
+    item.config({ preset: { id: "cautious", remove: ["database"] } });
     const config = item.load();
     expect(config.warnings).toEqual([]);
-    expect(ids(config.commands.ask)).not.toContain("rm-recursive");
+    expect(ids(config.commands.ask)).not.toContain("dropdb");
     expect(ids(config.commands.ask)).toContain("git-push");
-    expect(config.rulesets.map((entry) => entry.id)).not.toContain("bulk-delete");
+    expect(config.rulesets.map((entry) => entry.id)).not.toContain("database");
   });
 
   test("dropping a ruleset that is not in the preset warns", () => {

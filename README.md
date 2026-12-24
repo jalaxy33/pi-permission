@@ -28,8 +28,8 @@ A preset only selects [rulesets](docs/configuration.md#rulesets). Each row adds 
 |---|---|
 | `minimal` | `irreversible`, `secrets` |
 | `standard` (default) | `privilege`, `remote-exec` |
-| `cautious` | `bulk-delete`, `database`, `infra`, `remote-write`, `publish` |
-| `paranoid` | `record`, `git-state`, `migrate`, `deploy`, `dynamic-exec`, `runtime-args`, `unreadable` |
+| `cautious` | `database`, `infra`, `remote-write`, `publish` |
+| `paranoid` | `bulk-delete`, `record`, `git-state`, `migrate`, `deploy`, `dynamic-exec`, `runtime-args`, `unreadable` |
 
 Unmatched commands and paths default to `allow`. The separate check for [writes outside the workspace](docs/configuration.md#outsidecwd) also defaults to `allow`.
 

@@ -40,13 +40,12 @@
     },
     "cautious": {
       "level": 3,
-      "description": "Adds bulk deletes, database drops and resets, infrastructure changes, remote writes and publishing.",
+      "description": "Adds database drops and resets, infrastructure changes, remote writes and publishing.",
       "include": [
         "irreversible",
         "secrets",
         "privilege",
         "remote-exec",
-        "bulk-delete",
         "database",
         "infra",
         "remote-write",
@@ -55,7 +54,7 @@
     },
     "paranoid": {
       "level": 4,
-      "description": "Adds Git state changes, routine migrations and deployments, dynamic execution and unreadable code.",
+      "description": "Adds bulk deletes, Git state changes, routine migrations and deployments, dynamic execution and unreadable code.",
       "include": [
         "irreversible",
         "secrets",

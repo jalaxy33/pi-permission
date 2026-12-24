@@ -24,8 +24,8 @@ test("preset membership and actions are independent of matching examples", () =>
   const levels = {
     minimal: ["irreversible", "secrets"],
     standard: ["privilege", "remote-exec"],
-    cautious: ["bulk-delete", "database", "infra", "remote-write", "publish"],
-    paranoid: ["record", "git-state", "migrate", "deploy", "dynamic-exec", "runtime-args", "unreadable"],
+    cautious: ["database", "infra", "remote-write", "publish"],
+    paranoid: ["bulk-delete", "record", "git-state", "migrate", "deploy", "dynamic-exec", "runtime-args", "unreadable"],
   };
   expect(Object.keys(builtin.presets ?? {}).sort()).toEqual(Object.keys(levels).sort());
   const denied = new Set(["git-history", "git-reflog", "git-update-ref", "git-gc-prune", "secrets-env", "private-keys"]);
